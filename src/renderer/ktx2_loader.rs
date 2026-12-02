@@ -1,5 +1,5 @@
-use std::{fs, path::Path, sync::Arc};
-use ktx2::{Format as KtxFormat, Reader};
+use std::{borrow::Cow, fs, path::Path, sync::Arc};
+use ktx2::{Format as KtxFormat, Reader, SupercompressionScheme};
 use vulkano::{
     buffer::BufferUsage,
     command_buffer::CopyBufferToImageInfo,
@@ -8,7 +8,7 @@ use vulkano::{
 };
 use ui::vulkan::{default, from_iter, Commands, Context, Result};
 
-/// Loads a BC4/BC5/BC7 .ktx2 file into a Vulkano ImageView ready for bindless descriptors.
+/// Loads a BC4/BC5/BC7 .ktx2 file (with optional Zstd supercompression) into a Vulkano ImageView.
 pub fn load_ktx2(context: &Context, commands: &mut Commands, path: impl AsRef<Path>) -> Result<Arc<ImageView>> {
     let bytes = fs::read(path)?;
     let reader = Reader::new(&bytes)?;
@@ -22,8 +22,15 @@ pub fn load_ktx2(context: &Context, commands: &mut Commands, path: impl AsRef<Pa
         other => return Err(format!("Unsupported KTX2 format: {other:?}").into()),
     };
 
-    // Grab base mip level (level 0)
     let level0 = reader.levels().next().ok_or("KTX2 contains no mip levels")?;
+
+    let payload: Cow<[u8]> = match header.supercompression_scheme {
+        None => Cow::Borrowed(level0.data),
+        Some(SupercompressionScheme::Zstandard) => {
+            Cow::Owned(zstd::bulk::decompress(level0.data, level0.uncompressed_byte_length as usize)?)
+        }
+        Some(other) => return Err(format!("Unsupported KTX2 supercompression: {other:?}").into()),
+    };
 
     let image = Image::new(
         &context.memory_allocator,
@@ -37,8 +44,7 @@ pub fn load_ktx2(context: &Context, commands: &mut Commands, path: impl AsRef<Pa
         &default(),
     )?;
 
-    // Upload raw BC4/BC5/BC7 block bytes via your ui::vulkan::from_iter helper
-    let staging = from_iter(context, BufferUsage::TRANSFER_SRC, level0.data.iter().copied())?;
+    let staging = from_iter(context, BufferUsage::TRANSFER_SRC, payload.iter().copied())?;
     commands.copy_buffer_to_image(CopyBufferToImageInfo::new(staging, image.clone()))?;
 
     Ok(ImageView::new_default(&image)?)

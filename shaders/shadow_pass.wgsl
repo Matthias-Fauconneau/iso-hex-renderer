@@ -32,7 +32,7 @@ fn vertex(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
 
     // Shift quad center along horizontal sun projection based on caster height
-    let sun_horiz = in.sun_dir.xz / max(in.sun_dir.y, 0.15);
+    let sun_horiz = u.sun_dir.xz / max(u.sun_dir.y, 0.15);
     let projected_center = in.caster_pos.xz - sun_horiz * (in.caster_height * 0.5);
     let world_xz = projected_center + in.corner * in.quad_size;
 
