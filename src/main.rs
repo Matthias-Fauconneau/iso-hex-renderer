@@ -103,8 +103,10 @@ impl Widget for App {
         let height = (size.y as f32).max(1.0);
 
         let tile_px = 160.0 * self.zoom;
-        let hex_w = tile_px * (57.0 / 160.0);
-        let iso_sin = 1.0 / 3.0f32.sqrt();
+        let hex_w = tile_px;
+        let iso_pitch = std::f32::consts::FRAC_PI_3; // 60° elevation, matching bake.fish ISO_ANGLE=60
+        let iso_sin = iso_pitch.sin();
+        let iso_cos = iso_pitch.cos();
 
         // World bounds -> [0, 1] shadow buffer UV
         let shadow_world_span = 24.0f32;
@@ -128,7 +130,7 @@ impl Widget for App {
             sun_dir: self.sun_dir,
             ambient_strength: 0.45,
             sun_color: [1.0, 0.96, 0.88],
-            iso_y_scale: tile_px * (1.0 - iso_sin * iso_sin).sqrt(),
+            iso_y_scale: tile_px * iso_cos,
             sky_ambient: [0.55, 0.72, 0.95],
             _pad0: 0.0,
             ground_ambient: [0.28, 0.24, 0.18],
@@ -138,10 +140,11 @@ impl Widget for App {
         let mut shadow_casters = Vec::with_capacity(self.cells.len());
         let mut tiles = Vec::with_capacity(self.cells.len());
 
+        let row_dy = hex_w * (3.0f32.sqrt() * 0.5) * iso_sin;
         for cell in &self.cells {
             let [_wx, wy, _wz] = cell.world_pos;
             let sx = hex_w * (cell.q as f32 + cell.r as f32 * 0.5);
-            let sy = -hex_w * 0.44 * (cell.r as f32) + wy * tile_uniforms.iso_y_scale;
+            let sy = -row_dy * (cell.r as f32) + wy * tile_uniforms.iso_y_scale;
             let tex = &self.renderer.yaw_textures[cell.yaw_index % self.renderer.yaw_textures.len()];
 
             shadow_casters.push(ShadowCasterInstance {
