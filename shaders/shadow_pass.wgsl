@@ -41,7 +41,7 @@ fn vertex(in: VertexInput) -> VertexOutput {
     // Map world XZ into [-1, 1] NDC for the shadow buffer render target
     let shadow_uv = world_xz * u.world_to_shadow_uv.xy + u.world_to_shadow_uv.zw;
     out.clip_pos = vec4<f32>(shadow_uv * 2.0 - 1.0, 0.0, 1.0);
-    out.uv = in.corner + 0.5;
+    out.uv = vec2<f32>(in.corner.x + 0.5, 0.5 - in.corner.y);
     out.world_xz = world_xz;
     out.caster_top_y = in.caster_pos.y + in.caster_height;
     out.sdf_tex_id = in.sdf_tex_id;

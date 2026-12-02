@@ -21,6 +21,8 @@ use vulkano::{
 };
 
 struct HexCell {
+    q: i32,
+    r: i32,
     world_pos: [f32; 3],
     yaw_index: usize,
     caster_height: f32,
@@ -53,18 +55,16 @@ fn build_sample_grid(radius: i32) -> Vec<HexCell> {
             let z = 1.5 * r as f32;
             let yaw_index = ((q * 7 + r * 13).rem_euclid(6)) as usize;
             cells.push(HexCell {
+                q,
+                r,
                 world_pos: [x, 0.0, z],
                 yaw_index,
-                caster_height: 0.85,
+                caster_height: 0.0,
             });
         }
     }
-    // Painter's order (back-to-front along isometric view vector)
-    cells.sort_by(|a, b| {
-        let depth_a = a.world_pos[0] + a.world_pos[2];
-        let depth_b = b.world_pos[0] + b.world_pos[2];
-        depth_a.total_cmp(&depth_b)
-    });
+    // Painter's order (back-to-front along +Z / screen Y)
+    cells.sort_by_key(|c| (c.r, c.q));
     cells
 }
 
@@ -72,8 +72,8 @@ impl App {
     fn new(context: &Context, commands: &mut Commands) -> Result<Self> {
         let renderer = HexRenderer::new(context, commands, Path::new("assets/baked/mangrove"))?;
         let cells = build_sample_grid(3);
-        // Sun from south, 13 deg elevation (~match bake.fish)
-        let elev = 13.0f32.to_radians();
+        // Sun at 13 deg zenith angle (77 deg elevation), matching bake.fish (90 - 13)
+        let elev = (90.0f32 - 13.0f32).to_radians();
         let sun_dir = normalize3([0.0, elev.sin(), -elev.cos()]);
 
         Ok(Self {
@@ -101,8 +101,8 @@ impl Widget for App {
         let height = (size.y as f32).max(1.0);
 
         let tile_px = 160.0 * self.zoom;
+        let hex_w = tile_px * (57.0 / 160.0);
         let iso_sin = 1.0 / 3.0f32.sqrt();
-        let cos45 = std::f32::consts::FRAC_1_SQRT_2;
 
         // World bounds -> [0, 1] shadow buffer UV
         let shadow_world_span = 24.0f32;
@@ -124,7 +124,7 @@ impl Widget for App {
             camera_offset: self.camera_offset,
             world_to_shadow_uv,
             sun_dir: self.sun_dir,
-            ambient_strength: 0.35,
+            ambient_strength: 0.45,
             sun_color: [1.0, 0.96, 0.88],
             iso_y_scale: tile_px * (1.0 - iso_sin * iso_sin).sqrt(),
             sky_ambient: [0.55, 0.72, 0.95],
@@ -137,15 +137,15 @@ impl Widget for App {
         let mut tiles = Vec::with_capacity(self.cells.len());
 
         for cell in &self.cells {
-            let [wx, wy, wz] = cell.world_pos;
-            let sx = (wx - wz) * cos45 * (tile_px * 0.5);
-            let sy = (wx + wz) * cos45 * iso_sin * (tile_px * 0.5) - wy * tile_uniforms.iso_y_scale;
+            let [_wx, wy, _wz] = cell.world_pos;
+            let sx = hex_w * (cell.q as f32 + cell.r as f32 * 0.5);
+            let sy = hex_w * 0.5 * (cell.r as f32) - wy * tile_uniforms.iso_y_scale;
             let tex = &self.renderer.yaw_textures[cell.yaw_index % self.renderer.yaw_textures.len()];
 
             shadow_casters.push(ShadowCasterInstance {
                 caster_pos: cell.world_pos,
                 caster_height: cell.caster_height,
-                quad_size: [2.2, 2.2],
+                quad_size: [1.6, 1.6],
                 sdf_tex_id: self.renderer.sdf_tex_id,
                 receiver_h_tex_id: u32::MAX,
             });
