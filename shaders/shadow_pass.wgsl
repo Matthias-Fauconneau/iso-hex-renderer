@@ -1,3 +1,5 @@
+enable wgpu_binding_array;
+
 struct Uniforms {
     world_to_shadow_uv: vec4<f32>, // xy = scale, zw = offset to map world XZ -> [0, 1] shadow buffer
     sun_dir: vec3<f32>,            // Normalized direction TOWARD the sun

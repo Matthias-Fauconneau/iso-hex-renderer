@@ -1,3 +1,5 @@
+enable wgpu_binding_array;
+
 struct Uniforms {
     view_proj_scale: vec2<f32>,    // Screen scale (2.0 / viewport_size)
     camera_offset: vec2<f32>,      // Camera pan in screen pixels

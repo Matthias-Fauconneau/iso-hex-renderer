@@ -3,7 +3,7 @@ package= { name= 'iso-hex-renderer', version= '0.1.0', edition= "2024" }
 [dependencies]
 bytemuck= { version='*', features= ['derive'] }
 vector= { git='https://github.com/Matthias-Fauconneau/vector' }
-vulkano= '*'
+vulkano= { git= 'https://github.com/vulkano-rs/vulkano', default-features= false, features= ['macros'] }
 ui= { git= 'https://github.com/Matthias-Fauconneau/ui' }
 vulkano-spirv= { git= 'https://github.com/Matthias-Fauconneau/vulkano-spirv' }
 ktx2= '*'
