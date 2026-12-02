@@ -1,0 +1,97 @@
+struct Uniforms {
+    view_proj_scale: vec2<f32>,    // Screen scale (2.0 / viewport_size)
+    camera_offset: vec2<f32>,      // Camera pan in screen pixels
+    world_to_shadow_uv: vec4<f32>, // Must match shadow_pass Uniforms
+    sun_dir: vec3<f32>,            // Normalized direction TOWARD the sun
+    ambient_strength: f32,
+    sun_color: vec3<f32>,
+    iso_y_scale: f32,              // Vertical screen pixels per 1.0 unit of World Y
+    sky_ambient: vec3<f32>,
+    _pad0: f32,
+    ground_ambient: vec3<f32>,
+    _pad1: f32,
+};
+
+@group(0) @binding(0) var<uniform> u: Uniforms;
+
+@group(1) @binding(0) var textures: binding_array<texture_2d<f32>>;
+@group(1) @binding(1) var linear_sampler: sampler;
+@group(1) @binding(2) var shadow_buffer: texture_2d<f32>;
+
+struct VertexInput {
+    @location(0) corner: vec2<f32>,        // Sprite quad corner [-0.5 .. 0.5]
+    @location(1) screen_pos: vec2<f32>,    // Pre-projected isometric screen center
+    @location(2) world_pos: vec3<f32>,     // World base (x, y_floor, z) for shadow lookup & depth
+    @location(3) sprite_size: vec2<f32>,   // Sprite dimensions in screen pixels
+    @location(4) yaw_radians: f32,         // Tile rotation (0, pi/3, 2*pi/3, ...)
+    @location(5) albedo_tex_id: u32,       // Bindless index for _albedo.ktx2 (BC7 sRGB)
+    @location(6) normal_tex_id: u32,       // Bindless index for _normal.ktx2 (BC5)
+    @location(7) height_tex_id: u32,       // Bindless index for _height.ktx2 (BC4)
+};
+
+struct VertexOutput {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) world_base: vec3<f32>,
+    @location(2) yaw_radians: f32,
+    @location(3) @interpolate(flat) albedo_tex_id: u32,
+    @location(4) @interpolate(flat) normal_tex_id: u32,
+    @location(5) @interpolate(flat) height_tex_id: u32,
+};
+
+@vertex
+fn vertex(in: VertexInput) -> VertexOutput {
+    var out: VertexOutput;
+
+    let pixel_pos = in.screen_pos + in.corner * in.sprite_size - u.camera_offset;
+    let ndc = pixel_pos * u.view_proj_scale;
+
+    // Depth sorted via isometric painter's order (or refined in fragment using height_tex)
+    out.clip_pos = vec4<f32>(ndc, 0.5, 1.0);
+    out.uv = in.corner + 0.5;
+    out.world_base = in.world_pos;
+    out.yaw_radians = in.yaw_radians;
+    out.albedo_tex_id = in.albedo_tex_id;
+    out.normal_tex_id = in.normal_tex_id;
+    out.height_tex_id = in.height_tex_id;
+
+    return out;
+}
+
+@fragment
+fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    // 1. Sample Albedo (BC7 sRGB -> hardware automatically decodes to linear RGB)
+    let albedo = textureSample(textures[in.albedo_tex_id], linear_sampler, in.uv);
+    if (albedo.a < 0.05) {
+        discard;
+    }
+
+    // 2. Unpack BC5 World Normal (X, Z) and reconstruct Y (Up)
+    let n_xz = textureSample(textures[in.normal_tex_id], linear_sampler, in.uv).rg * 2.0 - 1.0;
+    let n_y = sqrt(max(0.0, 1.0 - dot(n_xz, n_xz)));
+
+    // Rotate (n.x, n.z) by tile yaw around the Y-axis so rotated hexes face the fixed sun
+    let c = cos(in.yaw_radians);
+    let s = sin(in.yaw_radians);
+    let rot_nx = n_xz.x * c - n_xz.y * s;
+    let rot_nz = n_xz.x * s + n_xz.y * c;
+    let world_normal = normalize(vec3<f32>(rot_nx, n_y, rot_nz));
+
+    // 3. Sample World Y Height (BC4) & reconstruct pixel's 3D world XZ for shadow lookup
+    let local_y = textureSample(textures[in.height_tex_id], linear_sampler, in.uv).r;
+    let pixel_world_y = in.world_base.y + local_y;
+
+    // Offset shadow lookup along sun ray by pixel height so tall walls self-receive shadows accurately
+    let sun_horiz = u.sun_dir.xz / max(u.sun_dir.y, 0.15);
+    let sample_world_xz = in.world_base.xz + sun_horiz * pixel_world_y;
+    let shadow_uv = sample_world_xz * u.world_to_shadow_uv.xy + u.world_to_shadow_uv.zw;
+    let cast_shadow = textureSample(shadow_buffer, linear_sampler, shadow_uv).r;
+
+    // 4. Hemisphere Ambient + Directional Sun Lighting
+    let n_dot_l = max(dot(world_normal, normalize(u.sun_dir)), 0.0);
+    let direct = u.sun_color * n_dot_l * (1.0 - cast_shadow);
+    let ambient = mix(u.ground_ambient, u.sky_ambient, world_normal.y * 0.5 + 0.5) * u.ambient_strength;
+
+    let lit_rgb = albedo.rgb * (direct + ambient);
+    return vec4<f32>(lit_rgb, albedo.a);
+}
