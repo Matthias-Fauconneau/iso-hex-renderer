@@ -1,43 +1,78 @@
-#!/usr/bin/fish
-set -l assets ~/iso-hex-renderer/assets
+#!/usr/bin/env fish
 set -l name mangrove
+set -l res 1024
+set -l sun 180,(math 90-13) # south, 13° latitude
+set -l scale 6 # center to side of 3d glb hexagons (allows ulam scripts to keep their own spatial scale, in this case 6 meters)
+set -l assets ~/iso-hex-renderer/assets
 set -l glb $assets/3d/$name.glb
 set -l target $assets/baked/$name
-mkdir -p $target
 set -l tmp $XDG_RUNTIME_DIR/oven
+#set -l ISO_ANGLE (math "asin(1 / sqrt(3)) * 180 / pi") #~35
+#set -l ISO_ANGLE 45
+set -l ISO_ANGLE 60
+
 mkdir -p $tmp
+mkdir -p $target
 
-npx @morphosource/gltf-scale $glb $tmp/tile.glb (math 1/6)
+function run
+    if set -q _EXECUTE_FOR_GOOD
+        $argv
+    else
+        string escape -- $argv | string join ' ' | bat -l fish -p
+    end
+end
 
-set -l glb $tmp/tile.glb
-
-set -g ISO_ANGLE (math "asin(1 / sqrt(3)) * 180 / pi")
-set -l sun 180,(math 90-13) # south, 13° latitude
-
-set -l base $tmp/sun
-rm $base.png
-glbviewer $glb --ortho --view $sun --output $base.png --light $sun
-viu $base.png
-magick $base.png -alpha extract -bordercolor black -border 20 -threshold 50% -depth 16 \
-  \( +clone -morphology Distance Euclidean:4,16! \) \
-  \( +clone -negate -morphology Distance Euclidean:4,16! \) \
-  -delete 0 -compose Mathematics -define compose:args="0,0.5,-0.5,0.5" -composite \
-  -colorspace Gray -depth 16 {$base}_sdf_16bit.png
-viu {$base}_sdf_16bit.png
-ctt --zstd {$base}_sdf_16bit.png -o $target/sun_sdf_16bit.ktx2 -f bc4 --input-color-space linear
+clear
 
 for yaw in (seq 0 60 300)
 	set -l base $tmp/$yaw
 
-    glbviewer $glb --ortho --view $yaw,$ISO_ANGLE --output {$base}_albedo.png --albedo
-    viu {$base}_albedo.png
-	ctt --zstd {$base}_albedo.png -o $target/{$yaw}_albedo.ktx2 -f intel_bc7 --input-color-space srgb
+	rm -f {$base}_albedo.png
+    run glbviewer $glb --ortho --view $yaw,$ISO_ANGLE --output {$base}_albedo.png --mode albedo --scale "1/2/$scale" --size $res
+    run image {$base}_albedo.png
+	run ctt --zstd {$base}_albedo.png -o $target/{$yaw}_albedo.ktx2 -f intel_bc7 --input-color-space srgb
 
-	glbviewer $glb --ortho --view $yaw,$ISO_ANGLE --output {$base}_normal_16.png --normals
-    viu {$base}_normal_16.png
-	ctt --zstd {$base}_normal_16.png -o $target/{$yaw}_normal.ktx2 -f bc5 --input-color-space linear
+	rm -f {$base}_normal_16.png
+	run glbviewer $glb --ortho --view $yaw,$ISO_ANGLE --output {$base}_normal_16.png --mode normals --scale "1/2/$scale" --size $res
+    run image {$base}_normal_16.png
+	run ctt --zstd {$base}_normal_16.png -o $target/{$yaw}_normal.ktx2 -f bc5 --input-color-space linear
 	
-	glbviewer $glb --ortho --view $yaw,$ISO_ANGLE --output {$base}_height.png --world-y
-    viu {$base}_height.png
-	ctt --zstd {$base}_height.png -o $target/{$yaw}_height.ktx2 -f bc4 --input-color-space linear
+	rm -f {$base}_height.png
+	run glbviewer $glb --ortho --view $yaw,$ISO_ANGLE --output {$base}_height.png --mode world-y --scale "1/2/$scale" --size $res
+    run image {$base}_height.png
+	run ctt --zstd {$base}_height.png -o $target/{$yaw}_height.ktx2 -f bc4 --input-color-space linear
+end
+
+# with an arbitrary sun direction, the hexagonal sides are not tight along the vertical
+# need to extend the width i.e
+# scale out to avoid clipping and increase resolution as much to keep same resolution as tight side to side renders
+# FIXME: lot of maths for fish
+set -l base $tmp/sun
+set -l size (math "2/sqrt(3)*$res")
+set -l ceil_size (math -s 0 -m ceiling "2/sqrt(3)*$res")
+set -l tight (math 'sqrt(3)/2')
+echo "$ceil_size/$size*$tight"
+set -l correct (math "$ceil_size/$size*$tight")
+rm -f $base.png
+run glbviewer $glb --ortho --view $sun --output $base.png --light $sun --scale "$correct/2/$scale" --size $ceil_size
+run image $base.png
+run magick $base.png -alpha extract -bordercolor black -border 20 -threshold 50% -depth 16 \
+  \( +clone -morphology Distance Euclidean:4,16! \) \
+  \( +clone -negate -morphology Distance Euclidean:4,16! \) \
+  -delete 0 -compose Mathematics -define compose:args="0,0.5,-0.5,0.5" -composite \
+  -colorspace Gray -depth 16 {$base}_sdf_16bit.png
+run image {$base}_sdf_16bit.png
+run ctt --zstd {$base}_sdf_16bit.png -o $target/sun_sdf_16bit.ktx2 -f bc4 --input-color-space linear
+
+run image $tmp/*.png
+
+if not set -q _EXECUTE_FOR_GOOD
+    echo "----------------------------------"
+    read -l -P "Run these commands for good? [y/N] " confirm
+    if string match -qi 'y*' -- $confirm
+        set -x _EXECUTE_FOR_GOOD 1
+        exec fish (status filename) $argv
+    else
+        exit 0
+    end
 end
