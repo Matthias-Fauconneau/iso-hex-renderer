@@ -19,7 +19,7 @@ use vulkano::{
         DescriptorSet,
     },
     device::Device,
-    image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo},
+    image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo, SamplerMipmapMode},
     pipeline::{
         graphics::{
             color_blend::{AttachmentBlend, BlendFactor, BlendOp, ColorBlendAttachmentState, ColorBlendState},
@@ -361,7 +361,10 @@ impl HexRenderer {
             &SamplerCreateInfo {
                 mag_filter: Filter::Linear,
                 min_filter: Filter::Linear,
+                mipmap_mode: SamplerMipmapMode::Linear,
                 address_mode: [SamplerAddressMode::ClampToEdge; 3],
+                min_lod: 0.0,
+                max_lod: None,
                 ..default()
             },
         )?;
