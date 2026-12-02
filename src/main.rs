@@ -63,8 +63,8 @@ fn build_sample_grid(radius: i32) -> Vec<HexCell> {
             });
         }
     }
-    // Painter's order (back-to-front along +Z / screen Y)
-    cells.sort_by_key(|c| (c.r, c.q));
+    // Painter's order: top-to-bottom (-r? or +r)
+    cells.sort_by_key(|c| (-c.r, c.q));
     cells
 }
 
@@ -139,7 +139,7 @@ impl Widget for App {
         for cell in &self.cells {
             let [_wx, wy, _wz] = cell.world_pos;
             let sx = hex_w * (cell.q as f32 + cell.r as f32 * 0.5);
-            let sy = hex_w * 0.5 * (cell.r as f32) - wy * tile_uniforms.iso_y_scale;
+            let sy = -hex_w * 0.44 * (cell.r as f32) + wy * tile_uniforms.iso_y_scale;
             let tex = &self.renderer.yaw_textures[cell.yaw_index % self.renderer.yaw_textures.len()];
 
             shadow_casters.push(ShadowCasterInstance {
@@ -189,7 +189,7 @@ impl Widget for App {
             Event::Motion { position, .. } if self.dragging => {
                 if let Some(prev) = self.last_pointer {
                     self.camera_offset[0] -= (position.x - prev.x) as f32;
-                    self.camera_offset[1] -= (position.y - prev.y) as f32;
+                    self.camera_offset[1] += (position.y - prev.y) as f32;
                 }
                 self.last_pointer = Some(position);
                 Ok(true)
@@ -202,8 +202,8 @@ impl Widget for App {
             Event::Key(ch) => {
                 let step = 24.0;
                 match ch {
-                    'w' => self.camera_offset[1] -= step,
-                    's' => self.camera_offset[1] += step,
+                    'w' => self.camera_offset[1] += step,
+                    's' => self.camera_offset[1] -= step,
                     'a' => self.camera_offset[0] -= step,
                     'd' => self.camera_offset[0] += step,
                     _ => return Ok(false),

@@ -46,11 +46,11 @@ fn vertex(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
 
     let pixel_pos = in.screen_pos + in.corner * in.sprite_size - u.camera_offset;
-    let ndc = pixel_pos * u.view_proj_scale;
+    let ndc = vec2<f32>(pixel_pos.x * u.view_proj_scale.x, -pixel_pos.y * u.view_proj_scale.y);
 
     // Depth sorted via isometric painter's order (or refined in fragment using height_tex)
     out.clip_pos = vec4<f32>(ndc, 0.5, 1.0);
-    out.uv = vec2<f32>(in.corner.x + 0.5, 0.5 - in.corner.y);
+    out.uv = in.corner + 0.5;
     out.world_base = in.world_pos;
     out.yaw_radians = in.yaw_radians;
     out.albedo_tex_id = in.albedo_tex_id;
