@@ -4,3 +4,4 @@ Cargo.lock
 *.glb
 *.ktx2
 assets
+ui

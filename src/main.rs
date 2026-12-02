@@ -101,8 +101,9 @@ impl Widget for App {
     ) -> Result {
         let width = (size.x as f32).max(1.0);
         let height = (size.y as f32).max(1.0);
+        let viewport_scale = height / 720.0;
 
-        let tile_px = 160.0 * self.zoom;
+        let tile_px = 160.0 * viewport_scale * self.zoom;
         let hex_w = tile_px;
         let iso_pitch = self.renderer.iso_pitch;
         let iso_sin = iso_pitch.sin();
@@ -125,7 +126,10 @@ impl Widget for App {
 
         let tile_uniforms = HexTileUniforms {
             view_proj_scale: [2.0 / width, 2.0 / height],
-            camera_offset: self.camera_offset,
+            camera_offset: [
+                self.camera_offset[0] * viewport_scale,
+                self.camera_offset[1] * viewport_scale,
+            ],
             world_to_shadow_uv,
             sun_dir: self.sun_dir,
             ambient_strength: 0.45,
@@ -181,20 +185,21 @@ impl Widget for App {
         &mut self,
         _context: &Context,
         _commands: &mut Commands,
-        _size: size,
+        size: size,
         _event_context: &mut EventContext,
         event: &Event,
     ) -> Result<bool> {
+        let viewport_scale = (size.y as f32 / 720.0).max(1e-3);
         match *event {
-            Event::Button { position, button: 1, state } => {
+            Event::Button { position, button: 0, state } => {
                 self.dragging = state != 0;
                 self.last_pointer = if self.dragging { Some(position) } else { None };
                 Ok(false)
             }
             Event::Motion { position, .. } if self.dragging => {
                 if let Some(prev) = self.last_pointer {
-                    self.camera_offset[0] -= (position.x - prev.x) as f32;
-                    self.camera_offset[1] += (position.y - prev.y) as f32;
+                    self.camera_offset[0] -= (position.x - prev.x) as f32 / viewport_scale;
+                    self.camera_offset[1] -= (position.y - prev.y) as f32 / viewport_scale;
                 }
                 self.last_pointer = Some(position);
                 Ok(true)
@@ -205,12 +210,14 @@ impl Widget for App {
                 Ok(true)
             }
             Event::Key(ch) => {
-                let step = 24.0;
+                let step = 4.0;
                 match ch {
                     'w' => self.camera_offset[1] += step,
                     's' => self.camera_offset[1] -= step,
                     'a' => self.camera_offset[0] -= step,
                     'd' => self.camera_offset[0] += step,
+                    '=' | '+' => self.zoom = (self.zoom * 1.05).clamp(0.25, 4.0),
+                    '-' => self.zoom = (self.zoom / 1.05).clamp(0.25, 4.0),
                     _ => return Ok(false),
                 }
                 Ok(true)
