@@ -124,6 +124,7 @@ pub struct HexRenderer {
     textures: Vec<Arc<ImageView>>,
     pub sdf_tex_id: u32,
     pub yaw_textures: Vec<TileTextureSet>,
+    pub iso_pitch: f32,
 }
 
 shader!(shadow_pass);
@@ -426,6 +427,15 @@ impl HexRenderer {
 
         assert!(textures.len() <= MAX_BINDLESS_TEXTURES as usize);
 
+        let pitch_path = asset_dir.join("iso_pitch");
+        let pitch_str = std::fs::read_to_string(&pitch_path)
+            .map_err(|e| format!("Failed to read {}: {e}", pitch_path.display()))?;
+        let iso_pitch = pitch_str
+            .trim()
+            .parse::<f32>()
+            .map_err(|e| format!("Failed to parse {}: {e}", pitch_path.display()))?
+            .to_radians();
+
         Ok(Self {
             shadow_pipeline,
             hex_pipeline,
@@ -436,6 +446,7 @@ impl HexRenderer {
             textures,
             sdf_tex_id,
             yaw_textures,
+            iso_pitch,
         })
     }
 

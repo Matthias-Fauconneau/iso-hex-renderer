@@ -7,12 +7,13 @@ set -l assets ~/iso-hex-renderer/assets
 set -l glb $assets/3d/$name.glb
 set -l target $assets/baked/$name
 set -l tmp $XDG_RUNTIME_DIR/oven
-#set -l ISO_ANGLE (math "asin(1 / sqrt(3)) * 180 / pi") #~35
-#set -l ISO_ANGLE 45
-set -l ISO_ANGLE 60
+#set -l iso_pitch (math "asin(1 / sqrt(3)) * 180 / pi") #~35
+set -l iso_pitch 45
+#set -l iso_pitch 60 #pi/3
 
 mkdir -p $tmp
 mkdir -p $target
+echo $iso_pitch > $target/iso_pitch
 
 function run
     if set -q _EXECUTE_FOR_GOOD
@@ -28,18 +29,26 @@ for yaw in (seq 0 60 300)
 	set -l base $tmp/$yaw
 
 	rm -f {$base}_albedo.png
-    run glbviewer $glb --ortho --view $yaw,$ISO_ANGLE --output {$base}_albedo.png --mode albedo --scale "1/2/$scale" --size $res
+    run glbviewer $glb --ortho --view $yaw,$iso_pitch --output {$base}_albedo.png --mode albedo --scale "1/2/$scale" --size $res
     run image {$base}_albedo.png
-	run ctt --zstd {$base}_albedo.png -o $target/{$yaw}_albedo.ktx2 -f intel_bc7 --input-color-space srgb
+	magick {$base}_albedo.png -background black -alpha background \
+		\( +clone -alpha off -morphology Dilate Octagon:8 \) \
+		\( -clone 0 -alpha extract \) \
+		\( -clone 1 -clone 0 -compose Over -composite -alpha off \) \
+		-delete 0,1 +swap -compose CopyOpacity -composite \
+		{$base}_albedo_padded.png
+	run ctt --zstd {$base}_albedo_padded.png -o $target/{$yaw}_albedo.ktx2 -f intel_bc7 --input-color-space srgb --mipmap --mipmap-count 5 --mipmap-filter lanczos3
 
 	rm -f {$base}_normal_16.png
-	run glbviewer $glb --ortho --view $yaw,$ISO_ANGLE --output {$base}_normal_16.png --mode normals --scale "1/2/$scale" --size $res
+	run glbviewer $glb --ortho --view $yaw,$iso_pitch --output {$base}_normal_16.png --mode normals --scale "1/2/$scale" --size $res
     run image {$base}_normal_16.png
+	# FIXME: bleed
 	run ctt --zstd {$base}_normal_16.png -o $target/{$yaw}_normal.ktx2 -f bc5 --input-color-space linear
 	
 	rm -f {$base}_height.png
-	run glbviewer $glb --ortho --view $yaw,$ISO_ANGLE --output {$base}_height.png --mode world-y --scale "1/2/$scale" --size $res
+	run glbviewer $glb --ortho --view $yaw,$iso_pitch --output {$base}_height.png --mode world-y --scale "1/2/$scale" --size $res
     run image {$base}_height.png
+	# FIXME: bleed
 	run ctt --zstd {$base}_height.png -o $target/{$yaw}_height.ktx2 -f bc4 --input-color-space linear
 end
 

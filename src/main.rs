@@ -104,7 +104,7 @@ impl Widget for App {
 
         let tile_px = 160.0 * self.zoom;
         let hex_w = tile_px;
-        let iso_pitch = std::f32::consts::FRAC_PI_3; // 60° elevation, matching bake.fish ISO_ANGLE=60
+        let iso_pitch = self.renderer.iso_pitch;
         let iso_sin = iso_pitch.sin();
         let iso_cos = iso_pitch.cos();
 
