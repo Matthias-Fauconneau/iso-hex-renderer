@@ -38,15 +38,15 @@ fn main() {
         fs::write(&spv_path, &spv_bytes).unwrap();
 
         // 3. Wrap .spv in an object file exposing _binary_<stem>_spv_start / _end
-        let obj_path = format!("{out_dir}/{stem}_spv.o");
+        let spv_file = format!("{stem}.spv");
+        let obj_file = format!("{stem}_spv.o");
         let status = Command::new("ld")
-            .args(["-r", "-b", "binary", "-o", &obj_path, &spv_path])
+            .current_dir(&out_dir)
+            .args(["-r", "-b", "binary", "-o", &obj_file, &spv_file])
             .status()
             .expect("Failed to run ld to embed SPIR-V");
         assert!(status.success());
 
-        // Note: ld -r -b binary names symbols after the full input path; using objcopy or
-        // running ld inside OUT_DIR keeps symbol names clean (_binary_<stem>_spv_start)
-        println!("cargo:rustc-link-arg={obj_path}");
+        println!("cargo:rustc-link-arg={out_dir}/{obj_file}");
     }
 }

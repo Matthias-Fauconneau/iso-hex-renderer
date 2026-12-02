@@ -1,10 +1,13 @@
 pub mod ktx2_loader;
 
 use std::{path::Path, sync::Arc};
-use ui::vulkan::{
-    default, from_iter, BufferContents, BufferUsage, Commands, Context, DescriptorBufferInfo,
-    DescriptorImageInfo, Format, Image, ImageCreateInfo, ImageType, ImageUsage, ImageView,
-    Result, Subbuffer, Vertex, WriteDescriptorSet,
+use ui::{
+    shader,
+    vulkan::{
+        default, from_iter, BufferContents, BufferUsage, Commands, Context,
+        DescriptorBufferInfo, DescriptorImageInfo, Format, Image, ImageCreateInfo, ImageType,
+        ImageUsage, ImageView, Result, Shader as _, Subbuffer, Vertex, WriteDescriptorSet,
+    },
 };
 use vulkano::{
     buffer::IndexBuffer,
@@ -33,7 +36,7 @@ use vulkano::{
         PipelineShaderStageCreateInfo,
     },
     render_pass::{AttachmentLoadOp, AttachmentStoreOp},
-    shader::{ShaderModule, ShaderModuleCreateInfo, ShaderStages},
+    shader::ShaderStages,
 };
 
 pub const SHADOW_BUFFER_SIZE: u32 = 1024;
@@ -123,10 +126,8 @@ pub struct HexRenderer {
     pub yaw_textures: Vec<TileTextureSet>,
 }
 
-fn load_spv_module(device: &Arc<Device>, spv_bytes: &[u8]) -> Result<Arc<ShaderModule>> {
-    let words = bytemuck::allocation::pod_collect_to_vec::<u8, u32>(spv_bytes);
-    Ok(unsafe { ShaderModule::new(device, &ShaderModuleCreateInfo::new(&words)) }?)
-}
+shader!(shadow_pass);
+shader!(hex_tile);
 
 fn create_solid_texture(
     context: &Context,
@@ -216,14 +217,8 @@ impl HexRenderer {
     pub fn new(context: &Context, commands: &mut Commands, asset_dir: &Path) -> Result<Self> {
         let device = &context.device;
 
-        let shadow_module = load_spv_module(
-            device,
-            include_bytes!(concat!(env!("OUT_DIR"), "/shadow_pass.spv")),
-        )?;
-        let hex_module = load_spv_module(
-            device,
-            include_bytes!(concat!(env!("OUT_DIR"), "/hex_tile.spv")),
-        )?;
+        let shadow_module = shadow_pass::Shader::load(device)?;
+        let hex_module = hex_tile::Shader::load(device)?;
 
         let shadow_vs = shadow_module.entry_point("vertex").unwrap();
         let shadow_fs = shadow_module.entry_point("fragment").unwrap();

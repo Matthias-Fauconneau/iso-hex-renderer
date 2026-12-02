@@ -1,3 +1,5 @@
+#![feature(slice_from_ptr_range)]
+
 mod renderer;
 
 use std::{path::Path, sync::Arc};
