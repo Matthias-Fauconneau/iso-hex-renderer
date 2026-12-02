@@ -8,6 +8,7 @@ ui= { git= 'https://github.com/Matthias-Fauconneau/ui' }
 vulkano-spirv= { git= 'https://github.com/Matthias-Fauconneau/vulkano-spirv' }
 ktx2= '*'
 zstd= '*'
+image= { version= '*', default-features= false, features= ['png'] }
 
 [build-dependencies]
 naga= { version= '*', features= ['wgsl-in', 'spv-out'] }

@@ -181,11 +181,13 @@ fn create_set_layouts(
 
     let mut set1_bindings = vec![
         DescriptorSetLayoutBinding {
+            binding: 0,
             descriptor_count: MAX_BINDLESS_TEXTURES,
             stages: ShaderStages::FRAGMENT,
             ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
         },
         DescriptorSetLayoutBinding {
+            binding: 1,
             stages: ShaderStages::FRAGMENT,
             ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler)
         },
@@ -193,6 +195,7 @@ fn create_set_layouts(
 
     if include_shadow_buffer {
         set1_bindings.push(DescriptorSetLayoutBinding {
+            binding: 2,
             stages: ShaderStages::FRAGMENT,
             ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
         });
