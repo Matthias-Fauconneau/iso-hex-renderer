@@ -385,9 +385,9 @@ impl HexRenderer {
         let linear_sampler = Sampler::new(
             device,
             &SamplerCreateInfo {
-                mag_filter: Filter::Linear,
-                min_filter: Filter::Linear,
-                mipmap_mode: SamplerMipmapMode::Linear,
+                mag_filter: Filter::Nearest,
+                min_filter: Filter::Nearest,
+                mipmap_mode: SamplerMipmapMode::Nearest,
                 address_mode: [SamplerAddressMode::ClampToEdge; 3],
                 min_lod: 0.0,
                 max_lod: None,
