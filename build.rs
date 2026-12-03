@@ -23,11 +23,13 @@ fn main() {
         .validate(&module)
         .unwrap();
 
-        // 2. Emit SPIR-V binary
+        // 2. Emit SPIR-V binary (keep DEBUG names so vulkano vertex reflection & vulkano-spirv work in release)
+        let mut spv_options = naga::back::spv::Options::default();
+        spv_options.flags |= naga::back::spv::WriterFlags::DEBUG;
         let spv_words = naga::back::spv::write_vec(
             &module,
             &info,
-            &naga::back::spv::Options::default(),
+            &spv_options,
             None,
         )
         .unwrap();
