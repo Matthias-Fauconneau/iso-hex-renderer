@@ -1,5 +1,5 @@
 #!/usr/bin/env fish
-set -l name mangrove
+set -l name (string replace -r '.glb$' '' $argv[1])
 set -l res 1024
 set -l sun 180,(math 90-13) # south, 13° latitude
 set -l scale 6 # center to side of 3d glb hexagons (allows ulam scripts to keep their own spatial scale, in this case 6 meters)
@@ -15,15 +15,20 @@ mkdir -p $tmp
 mkdir -p $target
 echo $iso_pitch > $target/iso_pitch
 
+set -g _dry_run (contains -- --dry-run $argv; or contains -- -n $argv; and echo 1)
+set -g _queued_cmds
+
 function run
-    if set -q _EXECUTE_FOR_GOOD
-        $argv
+    if set -q _dry_run[1]
+        set -ga _queued_cmds (string escape -- $argv | string join ' ')
     else
-        string escape -- $argv | string join ' ' | bat -l fish -p
+        $argv; or begin
+            set -l st $status
+            echo "Error (exit $st): "(string escape -- $argv) >&2
+            exit $st
+        end
     end
 end
-
-clear
 
 for yaw in (seq 0 60 300)
 	set -l base $tmp/$yaw
@@ -31,7 +36,7 @@ for yaw in (seq 0 60 300)
 	rm -f {$base}_albedo.png
     run glbviewer $glb --ortho --view $yaw,$iso_pitch --output {$base}_albedo.png --mode albedo --scale "1/2/$scale" --size $res
     run image {$base}_albedo.png
-	magick {$base}_albedo.png -background black -alpha background \
+	run magick {$base}_albedo.png -background black -alpha background \
 		\( +clone -alpha off -morphology Dilate Octagon:8 \) \
 		\( -clone 0 -alpha extract \) \
 		\( -clone 1 -clone 0 -compose Over -composite -alpha off \) \
@@ -75,13 +80,18 @@ run ctt --zstd {$base}_sdf_16bit.png -o $target/sun_sdf_16bit.ktx2 -f bc4 --inpu
 
 run image $tmp/*.png
 
-if not set -q _EXECUTE_FOR_GOOD
-    echo "----------------------------------"
-    read -l -P "Run these commands for good? [y/N] " confirm
+if set -q _dry_run[1]
+    printf '%s\n' $_queued_cmds | bat -l fish -p --paging=never
+    read -l -P "[y/N] " confirm
     if string match -qi 'y*' -- $confirm
-        set -x _EXECUTE_FOR_GOOD 1
-        exec fish (status filename) $argv
+        for cmd in $_queued_cmds
+            eval $cmd; or begin
+                set -l st $status
+                echo "Error (exit $st): $cmd" >&2
+                exit $st
+            end
+        end
     else
-        exit 0
+        exit 1
     end
 end
