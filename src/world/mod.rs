@@ -1,0 +1,145 @@
+use std::collections::HashSet;
+
+/// Pointy-top axial neighbor offsets in clockwise screen order:
+/// 0: E  (+1,  0)
+/// 1: SE (+1, -1)
+/// 2: SW ( 0, -1)
+/// 3: W  (-1,  0)
+/// 4: NW (-1, +1)
+/// 5: NE ( 0, +1)
+pub const HEX_DIRS: [(i32, i32); 6] = [
+    (1, 0),
+    (1, -1),
+    (0, -1),
+    (-1, 0),
+    (-1, 1),
+    (0, 1),
+];
+
+/// Canonical 6-bit river neighbor masks at yaw = 0, indexed to match `TILE_VARIANT_DIRS`.
+pub const CANONICAL_MASKS: [u8; 14] = [
+    0b00_0000, // 0: tile_00_none
+    0b00_0001, // 1: tile_01_single   {E}
+    0b00_0011, // 2: tile_02_bend60   {E, SE}
+    0b00_0101, // 3: tile_03_bend120  {E, SW}
+    0b00_1001, // 4: tile_04_straight {E, W}
+    0b00_0111, // 5: tile_05_tri_adj  {E, SE, SW}
+    0b00_1011, // 6: tile_06_tri_asym_a {E, SE, W}
+    0b00_1101, // 7: tile_07_tri_asym_b {E, SW, W}
+    0b01_0101, // 8: tile_08_tri_sym  {E, SW, NW}
+    0b00_1111, // 9: tile_09_quad_adj {E, SE, SW, W}
+    0b01_0111, // 10: tile_10_quad_skew {E, SE, SW, NW}
+    0b01_1011, // 11: tile_11_quad_opp {E, SE, W, NW}
+    0b01_1111, // 12: tile_12_five    {E, SE, SW, W, NW}
+    0b11_1111, // 13: tile_13_six     {E, SE, SW, W, NW, NE}
+];
+
+pub struct HexCell {
+    pub q: i32,
+    pub r: i32,
+    pub world_pos: [f32; 3],
+    pub variant_index: usize,
+    pub yaw_index: usize,
+    pub caster_height: f32,
+}
+
+/// Rotate a 6-bit mask left (clockwise in screen-space yaw) by `steps` (mod 6).
+#[inline]
+pub fn rot6_left(mask: u8, steps: usize) -> u8 {
+    let s = (steps % 6) as u32;
+    let m = mask & 0b11_1111;
+    ((m << s) | (m >> ((6 - s) % 6))) & 0b11_1111
+}
+
+/// Resolve a 6-bit active river neighbor mask to `(variant_index, yaw_index)` where
+/// `rot6_left(CANONICAL_MASKS[variant_index], yaw_index) == (mask & 0b11_1111)`.
+pub fn resolve_river_variant(mask: u8) -> (usize, usize) {
+    let target = mask & 0b11_1111;
+    for (variant_index, &canonical) in CANONICAL_MASKS.iter().enumerate() {
+        for yaw_index in 0..6 {
+            if rot6_left(canonical, yaw_index) == target {
+                return (variant_index, yaw_index);
+            }
+        }
+    }
+    unreachable!("all 6-bit masks belong to one of the 14 canonical orbits")
+}
+
+/// Build a pointy-top axial hex grid of `radius` containing a meandering river with bends and a junction.
+pub fn build_river_grid(radius: i32) -> Vec<HexCell> {
+    // Winding main channel (NW -> E -> SE) + tributary junction at (0, 0) from SW
+    let river_coords: HashSet<(i32, i32)> = [
+        // Main channel
+        (-4, 3),
+        (-3, 2),
+        (-2, 2),
+        (-1, 1),
+        (0, 0), // 3-way symmetric junction {E, SW, NW}
+        (1, 0),
+        (1, 1),
+        (2, 1),
+        (3, 0),
+        (4, -1),
+        // Tributary from SW
+        (0, -1),
+        (0, -2),
+        (-1, -2),
+        (-2, -2),
+    ]
+    .into_iter()
+    .collect();
+
+    let sqrt3 = 3.0f32.sqrt();
+    let mut cells = Vec::new();
+
+    for q in -radius..=radius {
+        let r1 = (-radius).max(-q - radius);
+        let r2 = radius.min(-q + radius);
+        for r in r1..=r2 {
+            let x = sqrt3 * (q as f32 + r as f32 * 0.5);
+            let z = 1.5 * r as f32;
+
+            let (variant_index, yaw_index) = if river_coords.contains(&(q, r)) {
+                let mut mask = 0u8;
+                for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
+                    if river_coords.contains(&(q + dq, r + dr)) {
+                        mask |= 1 << bit;
+                    }
+                }
+                resolve_river_variant(mask)
+            } else {
+                // Solid mangrove tile with deterministic yaw variation
+                let yaw = ((q * 7 + r * 13).rem_euclid(6)) as usize;
+                (0, yaw)
+            };
+
+            cells.push(HexCell {
+                q,
+                r,
+                world_pos: [x, 0.0, z],
+                variant_index,
+                yaw_index,
+                caster_height: 0.0,
+            });
+        }
+    }
+
+    // Painter's order: top-to-bottom on screen (+r is up on screen, so draw highest r first)
+    cells.sort_by_key(|c| (-c.r, c.q));
+    cells
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_64_masks_resolve_and_roundtrip() {
+        for mask in 0u8..64 {
+            let (variant, yaw) = resolve_river_variant(mask);
+            assert!(variant < CANONICAL_MASKS.len());
+            assert!(yaw < 6);
+            assert_eq!(rot6_left(CANONICAL_MASKS[variant], yaw), mask);
+        }
+    }
+}

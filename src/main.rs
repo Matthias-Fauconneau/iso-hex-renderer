@@ -1,6 +1,7 @@
 #![feature(slice_from_ptr_range)]
 
 mod renderer;
+mod world;
 
 use std::{path::Path, sync::Arc};
 use renderer::{
@@ -22,13 +23,7 @@ use vulkano::{
     VulkanLibrary,
 };
 
-struct HexCell {
-    q: i32,
-    r: i32,
-    world_pos: [f32; 3],
-    yaw_index: usize,
-    caster_height: f32,
-}
+use world::{build_river_grid, HexCell};
 
 struct App {
     renderer: HexRenderer,
@@ -45,35 +40,10 @@ fn normalize3(v: [f32; 3]) -> [f32; 3] {
     [v[0] / len, v[1] / len, v[2] / len]
 }
 
-fn build_sample_grid(radius: i32) -> Vec<HexCell> {
-    let sqrt3 = 3.0f32.sqrt();
-    let mut cells = Vec::new();
-    for q in -radius..=radius {
-        let r1 = (-radius).max(-q - radius);
-        let r2 = radius.min(-q + radius);
-        for r in r1..=r2 {
-            // Pointy-top hex axial -> world XZ
-            let x = sqrt3 * (q as f32 + r as f32 * 0.5);
-            let z = 1.5 * r as f32;
-            let yaw_index = ((q * 7 + r * 13).rem_euclid(6)) as usize;
-            cells.push(HexCell {
-                q,
-                r,
-                world_pos: [x, 0.0, z],
-                yaw_index,
-                caster_height: 0.0,
-            });
-        }
-    }
-    // Painter's order: top-to-bottom (-r? or +r)
-    cells.sort_by_key(|c| (-c.r, c.q));
-    cells
-}
-
 impl App {
     fn new(context: &Context, commands: &mut Commands) -> Result<Self> {
-        let renderer = HexRenderer::new(context, commands, Path::new("assets/baked/mangrove"))?;
-        let cells = build_sample_grid(3);
+        let renderer = HexRenderer::new(context, commands, Path::new("assets/baked"))?;
+        let cells = build_river_grid(4);
         // Sun at 13 deg zenith angle (77 deg elevation), matching bake.fish (90 - 13)
         let elev = (90.0f32 - 13.0f32).to_radians();
         let sun_dir = normalize3([0.0, elev.sin(), -elev.cos()]);
@@ -82,6 +52,7 @@ impl App {
             renderer,
             cells,
             camera_offset: [0.0, 0.0],
+            // Initial camera zoom must stay 1.0; frame the grid by adjusting BASE_TILE_PX instead.
             zoom: 1.0,
             dragging: false,
             last_pointer: None,
@@ -103,7 +74,9 @@ impl Widget for App {
         let height = (size.y as f32).max(1.0);
         let viewport_scale = height / 720.0;
 
-        let tile_px = 160.0 * viewport_scale * self.zoom;
+        // Base tile width in pixels at 720p reference height (adjust this, not initial zoom, to frame the grid).
+        const BASE_TILE_PX: f32 = 128.0;
+        let tile_px = BASE_TILE_PX * viewport_scale * self.zoom;
         let hex_w = tile_px;
         let iso_pitch = self.renderer.iso_pitch;
         let iso_sin = iso_pitch.sin();
@@ -149,13 +122,14 @@ impl Widget for App {
             let [_wx, wy, _wz] = cell.world_pos;
             let sx = hex_w * (cell.q as f32 + cell.r as f32 * 0.5);
             let sy = -row_dy * (cell.r as f32) + wy * tile_uniforms.iso_y_scale;
-            let tex = &self.renderer.yaw_textures[cell.yaw_index % self.renderer.yaw_textures.len()];
+            let variant = &self.renderer.variants[cell.variant_index];
+            let tex = &variant.yaw_textures[cell.yaw_index % variant.yaw_textures.len()];
 
             shadow_casters.push(ShadowCasterInstance {
                 caster_pos: cell.world_pos,
                 caster_height: cell.caster_height,
                 quad_size: [1.6, 1.6],
-                sdf_tex_id: self.renderer.sdf_tex_id,
+                sdf_tex_id: variant.sdf_tex_id,
                 receiver_h_tex_id: u32::MAX,
             });
 

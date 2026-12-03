@@ -41,7 +41,7 @@ use vulkano::{
 
 pub const SHADOW_BUFFER_SIZE: u32 = 1024;
 pub const SHADOW_FORMAT: Format = Format::R16_UNORM;
-pub const MAX_BINDLESS_TEXTURES: u32 = 64;
+pub const MAX_BINDLESS_TEXTURES: u32 = 512;
 
 #[repr(C)]
 #[derive(Clone, Copy, BufferContents, Vertex)]
@@ -114,6 +114,28 @@ pub struct TileTextureSet {
     pub height_id: u32,
 }
 
+pub struct TileVariant {
+    pub sdf_tex_id: u32,
+    pub yaw_textures: [TileTextureSet; 6],
+}
+
+pub const TILE_VARIANT_DIRS: [&str; 14] = [
+    "tile_00_none",
+    "tile_01_single",
+    "tile_02_bend60",
+    "tile_03_bend120",
+    "tile_04_straight",
+    "tile_05_tri_adj",
+    "tile_06_tri_asym_a",
+    "tile_07_tri_asym_b",
+    "tile_08_tri_sym",
+    "tile_09_quad_adj",
+    "tile_10_quad_skew",
+    "tile_11_quad_opp",
+    "tile_12_five",
+    "tile_13_six",
+];
+
 pub struct HexRenderer {
     shadow_pipeline: Arc<GraphicsPipeline>,
     hex_pipeline: Arc<GraphicsPipeline>,
@@ -122,8 +144,7 @@ pub struct HexRenderer {
     linear_sampler: Arc<Sampler>,
     shadow_buffer: Arc<ImageView>,
     textures: Vec<Arc<ImageView>>,
-    pub sdf_tex_id: u32,
-    pub yaw_textures: Vec<TileTextureSet>,
+    pub variants: Vec<TileVariant>,
     pub iso_pitch: f32,
 }
 
@@ -215,7 +236,7 @@ fn create_set_layouts(
 }
 
 impl HexRenderer {
-    pub fn new(context: &Context, commands: &mut Commands, asset_dir: &Path) -> Result<Self> {
+    pub fn new(context: &Context, commands: &mut Commands, asset_root: &Path) -> Result<Self> {
         let device = &context.device;
 
         let shadow_module = shadow_pass::Shader::load(device)?;
@@ -383,61 +404,80 @@ impl HexRenderer {
         let shadow_buffer = ImageView::new_default(&shadow_image)?;
 
         let mut textures = Vec::new();
-        let sdf_tex_id = textures.len() as u32;
-        textures.push(load_texture_or_fallback(
-            context,
-            commands,
-            &asset_dir.join("sun_sdf_16bit.ktx2"),
-            Format::R8_UNORM,
-            &[0],
-        )?);
+        let mut variants = Vec::with_capacity(TILE_VARIANT_DIRS.len());
+        let mut iso_pitch = None;
 
-        let mut yaw_textures = Vec::with_capacity(6);
-        for yaw in (0..360).step_by(60) {
-            let albedo_id = textures.len() as u32;
+        for dir_name in TILE_VARIANT_DIRS {
+            let asset_dir = asset_root.join(dir_name);
+            let sdf_tex_id = textures.len() as u32;
             textures.push(load_texture_or_fallback(
                 context,
                 commands,
-                &asset_dir.join(format!("{yaw}_albedo.ktx2")),
-                Format::R8G8B8A8_SRGB,
-                &[76, 130, 88, 255],
-            )?);
-
-            let normal_id = textures.len() as u32;
-            textures.push(load_texture_or_fallback(
-                context,
-                commands,
-                &asset_dir.join(format!("{yaw}_normal.ktx2")),
-                Format::R8G8_UNORM,
-                &[128, 128],
-            )?);
-
-            let height_id = textures.len() as u32;
-            textures.push(load_texture_or_fallback(
-                context,
-                commands,
-                &asset_dir.join(format!("{yaw}_height.ktx2")),
+                &asset_dir.join("sun_sdf_16bit.ktx2"),
                 Format::R8_UNORM,
                 &[0],
             )?);
 
-            yaw_textures.push(TileTextureSet {
-                albedo_id,
-                normal_id,
-                height_id,
+            let mut yaw_textures = Vec::with_capacity(6);
+            for yaw in (0..360).step_by(60) {
+                let albedo_id = textures.len() as u32;
+                textures.push(load_texture_or_fallback(
+                    context,
+                    commands,
+                    &asset_dir.join(format!("{yaw}_albedo.ktx2")),
+                    Format::R8G8B8A8_SRGB,
+                    &[76, 130, 88, 255],
+                )?);
+
+                let normal_id = textures.len() as u32;
+                textures.push(load_texture_or_fallback(
+                    context,
+                    commands,
+                    &asset_dir.join(format!("{yaw}_normal.ktx2")),
+                    Format::R8G8_UNORM,
+                    &[128, 128],
+                )?);
+
+                let height_id = textures.len() as u32;
+                textures.push(load_texture_or_fallback(
+                    context,
+                    commands,
+                    &asset_dir.join(format!("{yaw}_height.ktx2")),
+                    Format::R8_UNORM,
+                    &[0],
+                )?);
+
+                yaw_textures.push(TileTextureSet {
+                    albedo_id,
+                    normal_id,
+                    height_id,
+                });
+            }
+
+            let yaw_textures: [TileTextureSet; 6] = yaw_textures
+                .try_into()
+                .map_err(|_| "Expected 6 yaw texture sets")?;
+            variants.push(TileVariant {
+                sdf_tex_id,
+                yaw_textures,
             });
+
+            if iso_pitch.is_none() {
+                let pitch_path = asset_dir.join("iso_pitch");
+                let pitch_str = std::fs::read_to_string(&pitch_path)
+                    .map_err(|e| format!("Failed to read {}: {e}", pitch_path.display()))?;
+                iso_pitch = Some(
+                    pitch_str
+                        .trim()
+                        .parse::<f32>()
+                        .map_err(|e| format!("Failed to parse {}: {e}", pitch_path.display()))?
+                        .to_radians(),
+                );
+            }
         }
 
         assert!(textures.len() <= MAX_BINDLESS_TEXTURES as usize);
-
-        let pitch_path = asset_dir.join("iso_pitch");
-        let pitch_str = std::fs::read_to_string(&pitch_path)
-            .map_err(|e| format!("Failed to read {}: {e}", pitch_path.display()))?;
-        let iso_pitch = pitch_str
-            .trim()
-            .parse::<f32>()
-            .map_err(|e| format!("Failed to parse {}: {e}", pitch_path.display()))?
-            .to_radians();
+        let iso_pitch = iso_pitch.ok_or("No tile variants configured")?;
 
         Ok(Self {
             shadow_pipeline,
@@ -447,8 +487,7 @@ impl HexRenderer {
             linear_sampler,
             shadow_buffer,
             textures,
-            sdf_tex_id,
-            yaw_textures,
+            variants,
             iso_pitch,
         })
     }
