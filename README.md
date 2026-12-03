@@ -1,3 +1,5 @@
+![mangrove](https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/iso-hex-renderer/mangrove.png)
+
 # μλ (`ulam`) Isometric Mangrove Demo
 
 A real-time 2.5D isometric hex world built to showcase procedural 3D asset generation with **[μλ (`ulam`)](https://github.com/Matthias-Fauconneau/ulam)**.
