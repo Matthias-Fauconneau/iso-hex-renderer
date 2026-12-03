@@ -53,6 +53,14 @@ Procedural `.glb` mangrove and river tiles are pre-baked into GPU-compressed `.k
 # Optional: Re-bake ulam .glb models in assets/3d/ into assets/baked/
 ./scripts/bake.fish assets/3d/*
 
-# Compile WGSL shaders via naga and launch the Vulkano renderer
-cargo run --release
+# Render a headless 1280x720 frame to output.png
+cargo run --release -- --mode shadowed
+
+# Launch interactive window (modes: albedo, diffuse-only, shadowed)
+cargo run --release -- --interactive --mode shadowed
 ```
+
+### Controls (Interactive)
+- `WASD` / Left-drag: Pan camera
+- `+` / `-` / Scroll: Zoom
+- `m`: Cycle lighting mode (`albedo` → `diffuse-only` → `shadowed`)

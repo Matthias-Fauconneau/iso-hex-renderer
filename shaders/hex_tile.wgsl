@@ -9,7 +9,7 @@ struct Uniforms {
     sun_color: vec3<f32>,
     iso_y_scale: f32,              // Vertical screen pixels per 1.0 unit of World Y
     sky_ambient: vec3<f32>,
-    _pad0: f32,
+    lighting_mode: u32,            // 0 = albedo, 1 = diffuse-only, 2 = shadowed
     ground_ambient: vec3<f32>,
     _pad1: f32,
 };
@@ -29,6 +29,7 @@ struct VertexInput {
     @location(5) albedo_tex_id: u32,       // Bindless index for _albedo.ktx2 (BC7 sRGB)
     @location(6) normal_tex_id: u32,       // Bindless index for _normal.ktx2 (BC5)
     @location(7) height_tex_id: u32,       // Bindless index for _height.ktx2 (BC4)
+    @location(8) shadow_tex_id: u32,       // Bindless index for _shadow.ktx2 (BC4, 1=lit, 0=shadow)
 };
 
 struct VertexOutput {
@@ -39,6 +40,7 @@ struct VertexOutput {
     @location(3) @interpolate(flat) albedo_tex_id: u32,
     @location(4) @interpolate(flat) normal_tex_id: u32,
     @location(5) @interpolate(flat) height_tex_id: u32,
+    @location(6) @interpolate(flat) shadow_tex_id: u32,
 };
 
 @vertex
@@ -56,6 +58,7 @@ fn vertex(in: VertexInput) -> VertexOutput {
     out.albedo_tex_id = in.albedo_tex_id;
     out.normal_tex_id = in.normal_tex_id;
     out.height_tex_id = in.height_tex_id;
+    out.shadow_tex_id = in.shadow_tex_id;
 
     return out;
 }
@@ -67,27 +70,38 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (albedo.a < 0.05) {
         discard;
     }
+    if (u.lighting_mode == 0u) {
+        return albedo;
+    }
 
     // 2. Unpack BC5 World Normal (X, Z) and reconstruct Y (Up)
     let n_xz = textureSample(textures[in.normal_tex_id], linear_sampler, in.uv).rg * 2.0 - 1.0;
     let n_y = sqrt(max(0.0, 1.0 - dot(n_xz, n_xz)));
 
-    // Rotate (n.x, n.z) by tile yaw around the Y-axis so rotated hexes face the fixed sun
+    // Rotate (n.x, n.z) clockwise by tile yaw around the Y-axis so rotated hexes face the fixed sun
     let c = cos(in.yaw_radians);
     let s = sin(in.yaw_radians);
-    let rot_nx = n_xz.x * c - n_xz.y * s;
-    let rot_nz = n_xz.x * s + n_xz.y * c;
+    let rot_nx = n_xz.x * c + n_xz.y * s;
+    let rot_nz = -n_xz.x * s + n_xz.y * c;
     let world_normal = normalize(vec3<f32>(rot_nx, n_y, rot_nz));
 
-    // 3. Sample World Y Height (BC4) & reconstruct pixel's 3D world XZ for shadow lookup
-    let local_y = textureSample(textures[in.height_tex_id], linear_sampler, in.uv).r;
-    let pixel_world_y = in.world_base.y + local_y;
+    // 3. Combine pre-baked per-yaw intra-tile shadow with offscreen inter-tile shadow buffer
+    var cast_shadow = 0.0;
+    if (u.lighting_mode == 2u) {
+        let intra_visibility = textureSample(textures[in.shadow_tex_id], linear_sampler, in.uv).r;
+        let intra_shadow = 1.0 - intra_visibility;
 
-    // Offset shadow lookup along sun ray by pixel height so tall walls self-receive shadows accurately
-    let sun_horiz = u.sun_dir.xz / max(u.sun_dir.y, 0.15);
-    let sample_world_xz = in.world_base.xz + sun_horiz * pixel_world_y;
-    let shadow_uv = sample_world_xz * u.world_to_shadow_uv.xy + u.world_to_shadow_uv.zw;
-    let cast_shadow = textureSample(shadow_buffer, linear_sampler, shadow_uv).r;
+        let local_y = textureSample(textures[in.height_tex_id], linear_sampler, in.uv).r;
+        let pixel_world_y = in.world_base.y + local_y;
+
+        // Offset shadow lookup along sun ray by pixel height so tall walls self-receive shadows accurately
+        let sun_horiz = u.sun_dir.xz / max(u.sun_dir.y, 0.15);
+        let sample_world_xz = in.world_base.xz + sun_horiz * pixel_world_y;
+        let shadow_uv = sample_world_xz * u.world_to_shadow_uv.xy + u.world_to_shadow_uv.zw;
+        let inter_shadow = textureSample(shadow_buffer, linear_sampler, shadow_uv).r;
+
+        cast_shadow = max(intra_shadow, inter_shadow);
+    }
 
     // 4. Hemisphere Ambient + Directional Sun Lighting
     let n_dot_l = max(dot(world_normal, normalize(u.sun_dir)), 0.0);

@@ -63,6 +63,8 @@ pub struct ShadowCasterInstance {
     pub sdf_tex_id: u32,
     #[format(R32_UINT)]
     pub receiver_h_tex_id: u32,
+    #[format(R32_SFLOAT)]
+    pub yaw_radians: f32,
 }
 
 #[repr(C)]
@@ -82,6 +84,8 @@ pub struct HexTileInstance {
     pub normal_tex_id: u32,
     #[format(R32_UINT)]
     pub height_tex_id: u32,
+    #[format(R32_UINT)]
+    pub shadow_tex_id: u32,
 }
 
 #[repr(C)]
@@ -103,7 +107,7 @@ pub struct HexTileUniforms {
     pub sun_color: [f32; 3],
     pub iso_y_scale: f32,
     pub sky_ambient: [f32; 3],
-    pub _pad0: f32,
+    pub lighting_mode: u32,
     pub ground_ambient: [f32; 3],
     pub _pad1: f32,
 }
@@ -112,6 +116,7 @@ pub struct TileTextureSet {
     pub albedo_id: u32,
     pub normal_id: u32,
     pub height_id: u32,
+    pub shadow_id: u32,
 }
 
 pub struct TileVariant {
@@ -410,12 +415,18 @@ impl HexRenderer {
         for dir_name in TILE_VARIANT_DIRS {
             let asset_dir = asset_root.join(dir_name);
             let sdf_tex_id = textures.len() as u32;
+            let sun_caster_path = asset_dir.join("sun_caster.ktx2");
+            let sun_tex_path = if sun_caster_path.exists() {
+                sun_caster_path
+            } else {
+                asset_dir.join("sun_sdf_16bit.ktx2")
+            };
             textures.push(load_texture_or_fallback(
                 context,
                 commands,
-                &asset_dir.join("sun_sdf_16bit.ktx2"),
-                Format::R8_UNORM,
-                &[0],
+                &sun_tex_path,
+                Format::R8G8_UNORM,
+                &[0, 0],
             )?);
 
             let mut yaw_textures = Vec::with_capacity(6);
@@ -447,10 +458,20 @@ impl HexRenderer {
                     &[0],
                 )?);
 
+                let shadow_id = textures.len() as u32;
+                textures.push(load_texture_or_fallback(
+                    context,
+                    commands,
+                    &asset_dir.join(format!("{yaw}_shadow.ktx2")),
+                    Format::R8_UNORM,
+                    &[255],
+                )?);
+
                 yaw_textures.push(TileTextureSet {
                     albedo_id,
                     normal_id,
                     height_id,
+                    shadow_id,
                 });
             }
 

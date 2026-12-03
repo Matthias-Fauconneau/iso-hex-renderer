@@ -44,17 +44,32 @@ for yaw in (seq 0 60 300)
 		{$base}_albedo_padded.png
 	run ctt --zstd {$base}_albedo_padded.png -o $target/{$yaw}_albedo.ktx2 -f intel_bc7 --input-color-space srgb --mipmap --mipmap-count 5 --mipmap-filter lanczos3
 
-	rm -f {$base}_normal_16.png
+	rm -f {$base}_normal_16.png {$base}_normal_xz.png
 	run glbviewer $glb --ortho --view $yaw,$iso_pitch --output {$base}_normal_16.png --mode normals --scale "1/2/$scale" --size $res
     run image {$base}_normal_16.png
+	# Swizzle (R=nx, G=ny, B=nz) -> (R=nx, G=nz, B=ny) so BC5 stores (nx, nz)
+	run magick {$base}_normal_16.png -color-matrix "1 0 0 0  0 0 1 0  0 1 0 0  0 0 0 1" {$base}_normal_xz.png
 	# FIXME: bleed
-	run ctt --zstd {$base}_normal_16.png -o $target/{$yaw}_normal.ktx2 -f bc5 --input-color-space linear
+	run ctt --zstd {$base}_normal_xz.png -o $target/{$yaw}_normal.ktx2 -f bc5 --input-color-space linear
 	
 	rm -f {$base}_height.png
 	run glbviewer $glb --ortho --view $yaw,$iso_pitch --output {$base}_height.png --mode world-y --scale "1/2/$scale" --size $res
     run image {$base}_height.png
 	# FIXME: bleed
 	run ctt --zstd {$base}_height.png -o $target/{$yaw}_height.ktx2 -f bc4 --input-color-space linear
+
+	# Per-yaw intra-tile shadow pass (sun rotated relative to tile yaw)
+	set -l light_yaw (math "180 + $yaw")
+	rm -f {$base}_shadow.png {$base}_shadow_padded.png
+	run glbviewer $glb --ortho --view $yaw,$iso_pitch --output {$base}_shadow.png --mode shadow --light $light_yaw,(math 90-13) --scale "1/2/$scale" --size $res
+	run image {$base}_shadow.png
+	run magick {$base}_shadow.png -background black -alpha background \
+		\( +clone -alpha off -morphology Dilate Octagon:8 \) \
+		\( -clone 0 -alpha extract \) \
+		\( -clone 1 -clone 0 -compose Over -composite -alpha off \) \
+		-delete 0,1 +swap -compose CopyOpacity -composite \
+		{$base}_shadow_padded.png
+	run ctt --zstd {$base}_shadow_padded.png -o $target/{$yaw}_shadow.ktx2 -f bc4 --input-color-space linear
 end
 
 # with an arbitrary sun direction, the hexagonal sides are not tight along the vertical
@@ -77,6 +92,14 @@ run magick $base.png -alpha extract -bordercolor black -border 20 -threshold 50%
   -colorspace Gray -depth 16 {$base}_sdf_16bit.png
 run image {$base}_sdf_16bit.png
 run ctt --zstd {$base}_sdf_16bit.png -o $target/sun_sdf_16bit.ktx2 -f bc4 --input-color-space linear
+
+# Sun-view world-Y heightmap (dilated) packed with sun SDF in BC5 (R=sdf, G=sun_world_y)
+rm -f {$base}_height.png {$base}_height_dilated.png {$base}_sun_bc5.png
+run glbviewer $glb --ortho --view $sun --output {$base}_height.png --mode world-y --scale "$correct/2/$scale" --size $ceil_size
+run magick {$base}_height.png -morphology Dilate Octagon:8 {$base}_height_dilated.png
+run magick {$base}_height_dilated.png -bordercolor black -border 20 {$base}_height_bordered.png
+run magick {$base}_sdf_16bit.png {$base}_height_bordered.png -channel RG -combine {$base}_sun_bc5.png
+run ctt --zstd {$base}_sun_bc5.png -o $target/sun_caster.ktx2 -f bc5 --input-color-space linear
 
 run image $tmp/*.png
 

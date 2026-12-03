@@ -16,17 +16,20 @@ struct VertexInput {
     @location(1) caster_pos: vec3<f32>,   // World (x, y_base, z) of the shadow caster
     @location(2) caster_height: f32,      // Top height of caster in world Y [0.0 .. 1.0+]
     @location(3) quad_size: vec2<f32>,    // Projected footprint size in world XZ
-    @location(4) sdf_tex_id: u32,         // Bindless index for sun_sdf_16bit.ktx2
+    @location(4) sdf_tex_id: u32,         // Bindless index for sun_caster.ktx2 (R=sdf, G=sun_world_y)
     @location(5) receiver_h_tex_id: u32,  // Bindless index for ground/tile height.ktx2 (or 0xFFFFFFFF if flat)
+    @location(6) yaw_radians: f32,        // Tile rotation around Y-axis
 };
 
 struct VertexOutput {
     @builtin(position) clip_pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) world_xz: vec2<f32>,
-    @location(2) caster_top_y: f32,
-    @location(3) @interpolate(flat) sdf_tex_id: u32,
-    @location(4) @interpolate(flat) receiver_h_tex_id: u32,
+    @location(2) caster_base_y: f32,
+    @location(3) caster_height: f32,
+    @location(4) @interpolate(flat) sdf_tex_id: u32,
+    @location(5) @interpolate(flat) receiver_h_tex_id: u32,
+    @location(6) yaw_radians: f32,
 };
 
 @vertex
@@ -43,17 +46,34 @@ fn vertex(in: VertexInput) -> VertexOutput {
     out.clip_pos = vec4<f32>(shadow_uv * 2.0 - 1.0, 0.0, 1.0);
     out.uv = vec2<f32>(in.corner.x + 0.5, 0.5 - in.corner.y);
     out.world_xz = world_xz;
-    out.caster_top_y = in.caster_pos.y + in.caster_height;
+    out.caster_base_y = in.caster_pos.y;
+    out.caster_height = in.caster_height;
     out.sdf_tex_id = in.sdf_tex_id;
     out.receiver_h_tex_id = in.receiver_h_tex_id;
+    out.yaw_radians = in.yaw_radians;
 
     return out;
 }
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) f32 {
-    // 1. Sample Sun-View SDF (0.5 = exact silhouette edge, >0.5 = inside shadow)
-    let sdf = textureSample(textures[in.sdf_tex_id], linear_sampler, in.uv).r;
+    if (in.caster_height <= 0.004) {
+        discard;
+    }
+
+    // Rotate UV into tile-local sun space
+    let centered = in.uv - 0.5;
+    let c = cos(in.yaw_radians);
+    let s = sin(in.yaw_radians);
+    let rot_uv = vec2<f32>(
+        centered.x * c - centered.y * s,
+        centered.x * s + centered.y * c
+    ) + 0.5;
+
+    // 1. Sample Sun-View Caster BC5 (R = SDF with 0.5 edge, G = dilated sun-view world Y)
+    let caster_sample = textureSample(textures[in.sdf_tex_id], linear_sampler, rot_uv);
+    let sdf = caster_sample.r;
+    let caster_top_y = in.caster_base_y + in.caster_height + caster_sample.g;
 
     // 2. Sample Receiver World Y (0.0 if flat ground plane)
     var receiver_y = 0.0;
@@ -62,7 +82,7 @@ fn fragment(in: VertexOutput) -> @location(0) f32 {
     }
 
     // 3. Height comparison: shadow only lands if caster is higher than receiver
-    let height_diff = in.caster_top_y - receiver_y;
+    let height_diff = caster_top_y - receiver_y;
     if (height_diff <= 0.004) {
         discard;
     }

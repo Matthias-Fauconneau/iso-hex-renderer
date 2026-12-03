@@ -25,6 +25,43 @@ use vulkano::{
 
 use world::{build_river_grid, HexCell};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+enum LightingMode {
+    Albedo = 0,
+    DiffuseOnly = 1,
+    Shadowed = 2,
+}
+
+impl LightingMode {
+    fn next(self) -> Self {
+        match self {
+            Self::Albedo => Self::DiffuseOnly,
+            Self::DiffuseOnly => Self::Shadowed,
+            Self::Shadowed => Self::Albedo,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Albedo => "albedo",
+            Self::DiffuseOnly => "diffuse-only",
+            Self::Shadowed => "shadowed",
+        }
+    }
+
+    fn parse(s: &str) -> std::result::Result<Self, String> {
+        match s {
+            "albedo" => Ok(Self::Albedo),
+            "diffuse-only" | "diffuse" => Ok(Self::DiffuseOnly),
+            "shadowed" | "shadow" => Ok(Self::Shadowed),
+            _ => Err(format!(
+                "Invalid --mode '{s}'. Expected one of: albedo, diffuse-only, shadowed"
+            )),
+        }
+    }
+}
+
 struct App {
     renderer: HexRenderer,
     cells: Vec<HexCell>,
@@ -33,6 +70,7 @@ struct App {
     dragging: bool,
     last_pointer: Option<int2>,
     sun_dir: [f32; 3],
+    lighting_mode: LightingMode,
 }
 
 fn normalize3(v: [f32; 3]) -> [f32; 3] {
@@ -41,12 +79,12 @@ fn normalize3(v: [f32; 3]) -> [f32; 3] {
 }
 
 impl App {
-    fn new(context: &Context, commands: &mut Commands) -> Result<Self> {
+    fn new(context: &Context, commands: &mut Commands, lighting_mode: LightingMode) -> Result<Self> {
         let renderer = HexRenderer::new(context, commands, Path::new("assets/baked"))?;
         let cells = build_river_grid(4);
-        // Sun at 13 deg zenith angle (77 deg elevation), matching bake.fish (90 - 13)
+        // Sun at 13 deg zenith angle (77 deg elevation), matching bake.fish --light (180 + yaw, 90 - 13)
         let elev = (90.0f32 - 13.0f32).to_radians();
-        let sun_dir = normalize3([0.0, elev.sin(), -elev.cos()]);
+        let sun_dir = normalize3([0.0, elev.sin(), elev.cos()]);
 
         Ok(Self {
             renderer,
@@ -57,6 +95,7 @@ impl App {
             dragging: false,
             last_pointer: None,
             sun_dir,
+            lighting_mode,
         })
     }
 }
@@ -109,7 +148,7 @@ impl Widget for App {
             sun_color: [1.0, 0.96, 0.88],
             iso_y_scale: tile_px * iso_cos,
             sky_ambient: [0.55, 0.72, 0.95],
-            _pad0: 0.0,
+            lighting_mode: self.lighting_mode as u32,
             ground_ambient: [0.28, 0.24, 0.18],
             _pad1: 0.0,
         };
@@ -125,22 +164,25 @@ impl Widget for App {
             let variant = &self.renderer.variants[cell.variant_index];
             let tex = &variant.yaw_textures[cell.yaw_index % variant.yaw_textures.len()];
 
+            let yaw_radians = (cell.yaw_index as f32) * std::f32::consts::FRAC_PI_3;
             shadow_casters.push(ShadowCasterInstance {
                 caster_pos: cell.world_pos,
                 caster_height: cell.caster_height,
                 quad_size: [1.6, 1.6],
                 sdf_tex_id: variant.sdf_tex_id,
                 receiver_h_tex_id: u32::MAX,
+                yaw_radians,
             });
 
             tiles.push(HexTileInstance {
                 screen_pos: [sx, sy],
                 world_pos: cell.world_pos,
                 sprite_size: [tile_px, tile_px],
-                yaw_radians: (cell.yaw_index as f32) * std::f32::consts::FRAC_PI_3,
+                yaw_radians,
                 albedo_tex_id: tex.albedo_id,
                 normal_tex_id: tex.normal_id,
                 height_tex_id: tex.height_id,
+                shadow_tex_id: tex.shadow_id,
             });
         }
 
@@ -192,6 +234,10 @@ impl Widget for App {
                     'd' => self.camera_offset[0] += step,
                     '=' | '+' => self.zoom = (self.zoom * 1.05).clamp(0.25, 4.0),
                     '-' => self.zoom = (self.zoom / 1.05).clamp(0.25, 4.0),
+                    'm' => {
+                        self.lighting_mode = self.lighting_mode.next();
+                        println!("Lighting mode: {}", self.lighting_mode.as_str());
+                    }
                     _ => return Ok(false),
                 }
                 Ok(true)
@@ -201,7 +247,7 @@ impl Widget for App {
     }
 }
 
-fn run_headless() -> Result {
+fn run_headless(lighting_mode: LightingMode) -> Result {
     let width = 1280u32;
     let height = 720u32;
 
@@ -263,7 +309,7 @@ fn run_headless() -> Result {
         CommandBufferUsage::OneTimeSubmit,
     )?;
 
-    let mut app = App::new(&context, &mut commands)?;
+    let mut app = App::new(&context, &mut commands, lighting_mode)?;
 
     let target_image = Image::new(
         &context.memory_allocator,
@@ -323,13 +369,48 @@ fn run_headless() -> Result {
 }
 
 fn main() -> Result {
-    let interactive = std::env::args().any(|a| a == "--interactive" || a == "-i");
+    let mut interactive = false;
+    let mut lighting_mode = LightingMode::Shadowed;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--help" | "-h" => {
+                println!(
+                    "Usage: iso-hex-renderer [OPTIONS]\n\n\
+                     Options:\n  \
+                       -i, --interactive                 Launch interactive window (default: headless output.png)\n  \
+                           --mode <MODE>                 Lighting mode: albedo, diffuse-only, shadowed (default: shadowed)\n  \
+                       -h, --help                        Show this help message\n\n\
+                     Interactive controls:\n  \
+                       WASD / Left-drag                  Pan camera\n  \
+                       + / - / Scroll                    Zoom\n  \
+                       m                                 Cycle lighting mode"
+                );
+                return Ok(());
+            }
+            "--interactive" | "-i" => interactive = true,
+            "--mode" => {
+                let val = args
+                    .next()
+                    .ok_or("Missing value for --mode (expected: albedo, diffuse-only, shadowed)")?;
+                lighting_mode = LightingMode::parse(&val)?;
+            }
+            _ if arg.starts_with("--mode=") => {
+                let val = &arg["--mode=".len()..];
+                lighting_mode = LightingMode::parse(val)?;
+            }
+            other => return Err(format!("Unknown argument: {other}").into()),
+        }
+    }
+
     if interactive {
         run(
             "iso-hex-renderer",
-            Box::new(|context, commands| Ok(Box::new(App::new(context, commands)?))),
+            Box::new(move |context, commands| {
+                Ok(Box::new(App::new(context, commands, lighting_mode)?))
+            }),
         )
     } else {
-        run_headless()
+        run_headless(lighting_mode)
     }
 }
