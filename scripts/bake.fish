@@ -1,5 +1,5 @@
 #!/usr/bin/env fish
-set -l name (string replace -r '.glb$' '' $argv[1])
+set -l name (string replace -r '.glb$' '' (basename $argv[1]))
 set -l res 1024
 set -l sun 180,(math 90-13) # south, 13° latitude
 set -l scale 6 # center to side of 3d glb hexagons (allows ulam scripts to keep their own spatial scale, in this case 6 meters)
