@@ -15,12 +15,17 @@ set -l runtime_dir /tmp
 if set -q XDG_RUNTIME_DIR[1]
     set runtime_dir $XDG_RUNTIME_DIR
 end
-set -l tmp $runtime_dir/oven
+set -l tmp (mktemp -d "$runtime_dir/oven.$name.XXXXXX"); or exit $status
+set -g _oven_tmp $tmp
+function _cleanup_oven --on-process-exit %self
+    if set -q _oven_tmp[1]
+        rm -rf -- $_oven_tmp
+    end
+end
 #set -l pitch (math "asin(1 / sqrt(3)) * 180 / pi") #~35
 set -l pitch 45
 #set -l pitch 60 #pi/3
 
-mkdir -p $tmp
 mkdir -p $target
 echo $pitch > $target/pitch
 
@@ -61,30 +66,23 @@ for yaw in $yaws
 end
 
 set -l base $tmp/tile
-find $tmp -maxdepth 1 \( -name '*.png' -o -name '*.json' \) -delete
-bench render run $glbviewer_bin $glb --ortho $view_args --mode albedo --mode normals --mode world-y --output {$base}"_{view}_{mode}.png" --scale "1/2/$scale" --resolution $res
-bench render run $glbviewer_bin $glb --ortho $view_args $light_args --mode shadow --output {$base}"_{view}_{light}_{mode}.png" --scale "1/2/$scale" --resolution $res
+bench render run $glbviewer_bin $glb --ortho $view_args $light_args \
+    --mode albedo --mode normals --mode world-y --mode shadow \
+    --output $base.ktx2 --scale "1/2/$scale" --resolution $res \
+    --zstd --mipmap-mode albedo --mipmap-count 5 --mipmap-filter lanczos3
 
 for yaw in $yaws
-    set -l view_prefix {$base}_{$yaw},{$pitch}
+    set -l view_prefix {$base}-{$yaw},{$pitch}
 
-    run cp {$view_prefix}_albedo.json $target/{$yaw}_meta.json
-
-    type -q image; and run image {$view_prefix}_albedo.png
-    bench ctt run ctt --zstd {$view_prefix}_albedo.png -o $target/{$yaw}_albedo.ktx2 -f intel_bc7 --input-color-space srgb --mipmap --mipmap-count 5 --mipmap-filter lanczos3
-
-    type -q image; and run image {$view_prefix}_normals.png
-    bench ctt run ctt --zstd {$view_prefix}_normals.png -o $target/{$yaw}_normal.ktx2 -f bc5 --input-color-space linear
-
-    type -q image; and run image {$view_prefix}_world-y.png
-    bench ctt run ctt --zstd {$view_prefix}_world-y.png -o $target/{$yaw}_height.ktx2 -f bc4 --input-color-space linear
+    run mv {$view_prefix}-albedo.json $target/{$yaw}_meta.json
+    run mv {$view_prefix}-albedo.ktx2 $target/{$yaw}_albedo.ktx2
+    run mv {$view_prefix}-normals.ktx2 $target/{$yaw}_normal.ktx2
+    run mv {$view_prefix}-world-y.ktx2 $target/{$yaw}_height.ktx2
 
     # Per-yaw intra-tile shadow passes for all 6 world-relative sun directions
     for sun_rel in (seq 0 5)
         set -l light_yaw (math "180 + $sun_rel * 60")
-        set -l shadow_png {$view_prefix}_{$light_yaw},{$light_pitch}_shadow.png
-        type -q image; and run image $shadow_png
-        bench ctt run ctt --zstd $shadow_png -o $target/{$yaw}_shadow_{$sun_rel}.ktx2 -f bc4 --input-color-space linear
+        run mv {$view_prefix}-{$light_yaw},{$light_pitch}-shadow.ktx2 $target/{$yaw}_shadow_{$sun_rel}.ktx2
     end
 end
 
