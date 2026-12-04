@@ -62,6 +62,8 @@ pub struct ShadowCasterInstance {
     pub caster_height: f32,
     #[format(R32G32_SFLOAT)]
     pub quad_size: [f32; 2],
+    #[format(R32G32_SFLOAT)]
+    pub center_offset: [f32; 2],
     #[format(R32_UINT)]
     pub sdf_tex_id: u32,
     #[format(R32_UINT)]
@@ -167,6 +169,7 @@ pub struct TileTextureSet {
 
 pub struct TileVariant {
     pub sdf_tex_id: u32,
+    pub sun_meta: TileMeta,
     pub yaw_textures: [TileTextureSet; 6],
 }
 
@@ -231,11 +234,11 @@ pub struct HexRenderer {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct TileMeta {
-    width: u32,
-    height: u32,
-    base_resolution: u32,
-    center_offset_px: [f32; 2],
+pub struct TileMeta {
+    pub width: u32,
+    pub height: u32,
+    pub base_resolution: u32,
+    pub center_offset_px: [f32; 2],
 }
 
 impl Default for TileMeta {
@@ -784,8 +787,10 @@ impl HexRenderer {
             let yaw_textures: [TileTextureSet; 6] = yaw_textures
                 .try_into()
                 .map_err(|_| "Expected 6 yaw texture sets")?;
+            let sun_meta = load_tile_meta_or_default(&asset_dir.join("sun_meta.json"));
             variants.push(TileVariant {
                 sdf_tex_id,
+                sun_meta,
                 yaw_textures,
             });
 

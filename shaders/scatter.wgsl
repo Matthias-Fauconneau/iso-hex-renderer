@@ -88,14 +88,13 @@ fn project_texel(gid: vec3<u32>) -> ProjectedTexel {
     }
 
     let pixel_world_y = tile.world_pos.y + local_y;
-    let cos_pitch = sqrt(max(0.0, 1.0 - u.sin_pitch * u.sin_pitch));
-    let cam_z_px = (tile.screen_pos.y + ry0) * (cos_pitch / u.sin_pitch)
-        + pixel_world_y * u.y_scale * (u.sin_pitch / max(cos_pitch, 0.05));
-    let depth_norm = clamp(0.5 - cam_z_px * 0.0002, 0.0, 1.0);
+    let depth_norm = clamp(0.5 - pixel_world_y * 0.1, 0.0, 0.9999);
+    let depth_22 = u32(depth_norm * 4194303.0);
+    let painter_tie = 1023u - min(gid.z, 1023u);
 
     res.valid = true;
     res.pixel = px;
-    res.depth_u32 = u32(depth_norm * 16777215.0);
+    res.depth_u32 = (depth_22 << 10u) | painter_tie;
     res.uv = uv;
     res.local_y = local_y;
     res.albedo = albedo;

@@ -16,9 +16,10 @@ struct VertexInput {
     @location(1) caster_pos: vec3<f32>,   // World (x, y_base, z) of the shadow caster
     @location(2) caster_height: f32,      // Top height of caster in world Y [0.0 .. 1.0+]
     @location(3) quad_size: vec2<f32>,    // Projected footprint size in world XZ
-    @location(4) sdf_tex_id: u32,         // Bindless index for sun_caster.ktx2 (R=sdf, G=sun_world_y)
-    @location(5) receiver_h_tex_id: u32,  // Bindless index for ground/tile height.ktx2 (or 0xFFFFFFFF if flat)
-    @location(6) yaw_radians: f32,        // Tile rotation around Y-axis
+    @location(4) center_offset: vec2<f32>,// Sun-view center offset in world XZ (tile-local)
+    @location(5) sdf_tex_id: u32,         // Bindless index for sun_caster.ktx2 (R=sdf, G=sun_world_y)
+    @location(6) receiver_h_tex_id: u32,  // Bindless index for ground/tile height.ktx2 (or 0xFFFFFFFF if flat)
+    @location(7) yaw_radians: f32,        // Tile rotation around Y-axis
 };
 
 struct VertexOutput {
@@ -36,9 +37,15 @@ struct VertexOutput {
 fn vertex(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
 
-    // Shift quad center along horizontal sun projection based on caster height
+    // Shift quad center along horizontal sun projection based on caster height and sun_meta center_offset
+    let c = cos(in.yaw_radians);
+    let s = sin(in.yaw_radians);
+    let rot_offset = vec2<f32>(
+        in.center_offset.x * c + in.center_offset.y * s,
+        -in.center_offset.x * s + in.center_offset.y * c,
+    );
     let sun_horiz = u.sun_dir.xz / max(u.sun_dir.y, 0.15);
-    let projected_center = in.caster_pos.xz - sun_horiz * (in.caster_height * 0.5);
+    let projected_center = in.caster_pos.xz + rot_offset - sun_horiz * (in.caster_height * 0.5);
     let world_xz = projected_center + in.corner * in.quad_size;
 
     // Map world XZ into [-1, 1] NDC for the shadow buffer render target

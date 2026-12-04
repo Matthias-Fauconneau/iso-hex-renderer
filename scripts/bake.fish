@@ -86,19 +86,10 @@ for yaw in $yaws
     bench ctt run ctt --zstd $shadow_png -o $target/{$yaw}_shadow.ktx2 -f bc4 --input-color-space linear
 end
 
-# with an arbitrary sun direction, the hexagonal sides are not tight along the vertical
-# need to extend the width i.e
-# scale out to avoid clipping and increase resolution as much to keep same resolution as tight side to side renders
-# FIXME: lot of maths for fish
 set -l base $tmp/sun
-set -l size (math "2/sqrt(3)*$res")
-set -l ceil_size (math -s 0 -m ceiling "2/sqrt(3)*$res")
-set -l tight (math 'sqrt(3)/2')
-echo "$ceil_size/$size*$tight"
-set -l correct (math "$ceil_size/$size*$tight")
-bench render run $glbviewer_bin $glb --ortho --view $sun --light $sun --mode lit --mode world-y --output {$base}"_{mode}.png" --scale "$correct/2/$scale" --size $ceil_size
-type -q image; and run image {$base}_lit.png
-bench magick run magick {$base}_lit.png -alpha extract -bordercolor black -border 20 -threshold 50% -depth 16 \
+bench render run $glbviewer_bin $glb --ortho --view $sun --mode world-y --output {$base}"_{mode}.png" --scale "1/2/$scale" --resolution $res
+run cp {$base}_world-y.json $target/sun_meta.json
+bench magick run magick {$base}_world-y.png -alpha extract -bordercolor black -border 20 -threshold 50% -depth 16 \
   \( +clone -morphology Distance Euclidean:4,16! \) \
   \( +clone -negate -morphology Distance Euclidean:4,16! \) \
   -delete 0 -compose Mathematics -define compose:args="0,0.5,-0.5,0.5" -composite \

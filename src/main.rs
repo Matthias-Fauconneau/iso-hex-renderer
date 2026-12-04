@@ -297,10 +297,19 @@ impl Widget for App {
                 let tex_b = &variant.yaw_textures[(cell.yaw_index + yaw_b_idx) % 6];
 
                 let yaw_radians = (cell.yaw_index as f32) * FRAC_PI_3 + view_angle;
+                let sun_base_res = variant.sun_meta.base_resolution.max(1) as f32;
+                let sun_world_scale = sqrt3 / sun_base_res;
                 shadow_casters.push(ShadowCasterInstance {
                     caster_pos: view_world_pos,
                     caster_height: cell.caster_height,
-                    quad_size: [1.6, 1.6],
+                    quad_size: [
+                        (variant.sun_meta.width + 40) as f32 * sun_world_scale,
+                        (variant.sun_meta.height + 40) as f32 * sun_world_scale,
+                    ],
+                    center_offset: [
+                        variant.sun_meta.center_offset_px[0] * sun_world_scale,
+                        variant.sun_meta.center_offset_px[1] * sun_world_scale,
+                    ],
                     sdf_tex_id: variant.sdf_tex_id,
                     receiver_h_tex_id: u32::MAX,
                     yaw_radians,
@@ -359,8 +368,7 @@ impl Widget for App {
                 sun_dir: self.sun_dir,
                 ambient_strength: 0.45,
                 sun_color: [1.0, 0.96, 0.88],
-                // Baked height.ktx2 stores world_position.y in meters [0..1], where 12m = tile_px.
-                y_scale: (tile_px / 12.0) * cos,
+                y_scale,
                 sky_ambient: [0.55, 0.72, 0.95],
                 lighting_mode: self.lighting_mode as u32,
                 ground_ambient: [0.28, 0.24, 0.18],
@@ -410,10 +418,19 @@ impl Widget for App {
                 let tex = &variant.yaw_textures[(cell.yaw_index + yaw_a_idx) % 6];
 
                 let yaw_radians = (cell.yaw_index as f32) * FRAC_PI_3 + view_angle;
+                let sun_base_res = variant.sun_meta.base_resolution.max(1) as f32;
+                let sun_world_scale = sqrt3 / sun_base_res;
                 shadow_casters.push(ShadowCasterInstance {
                     caster_pos: view_world_pos,
                     caster_height: cell.caster_height,
-                    quad_size: [1.6, 1.6],
+                    quad_size: [
+                        (variant.sun_meta.width + 40) as f32 * sun_world_scale,
+                        (variant.sun_meta.height + 40) as f32 * sun_world_scale,
+                    ],
+                    center_offset: [
+                        variant.sun_meta.center_offset_px[0] * sun_world_scale,
+                        variant.sun_meta.center_offset_px[1] * sun_world_scale,
+                    ],
                     sdf_tex_id: variant.sdf_tex_id,
                     receiver_h_tex_id: u32::MAX,
                     yaw_radians,
