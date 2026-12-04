@@ -29,7 +29,7 @@ use vulkano::{
     VulkanLibrary,
 };
 
-use world::{build_debug_grid, build_river_grid, print_used_tiles, HexCell};
+use world::{build_debug_grid, build_river_grid, print_used_tiles, HexCell, DEFAULT_WORLD_RADIUS};
 
 const REF_HEIGHT: f32 = 2400.0;
 const REF_TILE_PX: f32 = 512.0;
@@ -97,7 +97,7 @@ struct App {
     cells: Vec<HexCell>,
     debug_world: bool,
     supersample: bool,
-    /// Camera pan stored in base (yaw = 0) screen-pixel space.
+    /// Camera pan stored in base (yaw = 0, zoom = 1.0) screen-pixel space.
     camera_offset: [f32; 2],
     zoom: f32,
     view_yaw_index: usize,
@@ -166,9 +166,9 @@ impl App {
     ) -> Result<Self> {
         let renderer = HexRenderer::new(context, commands, Path::new("assets/baked"))?;
         let cells = if debug_world {
-            build_debug_grid(2)
+            build_debug_grid(DEFAULT_WORLD_RADIUS)
         } else {
-            build_river_grid(4)
+            build_river_grid(DEFAULT_WORLD_RADIUS)
         };
         // Sun at 13 deg zenith angle (77 deg elevation), matching bake.fish --light (180 + yaw, 90 - 13)
         let elev = (90.0f32 - 13.0f32).to_radians();
@@ -273,7 +273,7 @@ impl Widget for App {
         ];
 
         // World bounds -> [0, 1] shadow buffer UV
-        let shadow_world_span = 24.0f32;
+        let shadow_world_span = 32.0f32;
         let world_to_shadow_uv = [
             1.0 / shadow_world_span,
             1.0 / shadow_world_span,
@@ -289,8 +289,8 @@ impl Widget for App {
 
         let y_scale = tile_px * cos;
         let cam_off_px = [
-            screen_camera_offset[0] * viewport_scale,
-            screen_camera_offset[1] * viewport_scale,
+            screen_camera_offset[0] * viewport_scale * self.zoom,
+            screen_camera_offset[1] * viewport_scale * self.zoom,
         ];
 
         let mut shadow_casters = Vec::with_capacity(self.cells.len());
@@ -574,8 +574,8 @@ impl Widget for App {
                 if let Some(prev) = self.last_pointer {
                     if self.dragging {
                         let delta = [
-                            -(position.x - prev.x) as f32 / viewport_scale,
-                            -(position.y - prev.y) as f32 / viewport_scale,
+                            -(position.x - prev.x) as f32 / (viewport_scale * self.zoom),
+                            -(position.y - prev.y) as f32 / (viewport_scale * self.zoom),
                         ];
                         let base_delta = rotate_iso(delta, -view_angle, sin_pitch);
                         self.camera_offset[0] += base_delta[0];
@@ -595,7 +595,7 @@ impl Widget for App {
                 Ok(true)
             }
             Event::Key(ch) => {
-                let step = 4.0 * (REF_HEIGHT / 720.0);
+                let step = 4.0 * (REF_HEIGHT / 720.0) / self.zoom;
                 let mut pan_screen = None;
                 match ch {
                     'w' => pan_screen = Some([0.0, step]),
@@ -616,9 +616,9 @@ impl Widget for App {
                     't' => {
                         self.debug_world = !self.debug_world;
                         self.cells = if self.debug_world {
-                            build_debug_grid(2)
+                            build_debug_grid(DEFAULT_WORLD_RADIUS)
                         } else {
-                            build_river_grid(4)
+                            build_river_grid(DEFAULT_WORLD_RADIUS)
                         };
                     }
                     _ => return Ok(false),
@@ -844,7 +844,7 @@ fn main() -> Result {
     }
 
     if list_tiles {
-        let cells = build_river_grid(4);
+        let cells = build_river_grid(DEFAULT_WORLD_RADIUS);
         print_used_tiles(&cells);
         return Ok(());
     }

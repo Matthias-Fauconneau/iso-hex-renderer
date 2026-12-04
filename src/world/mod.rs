@@ -1,6 +1,8 @@
 use crate::renderer::{DEBUG_VARIANT_INDEX, DENSE_VARIANT_OFFSET, TILE_VARIANT_DIRS};
 use std::collections::HashSet;
 
+pub const DEFAULT_WORLD_RADIUS: i32 = 7;
+
 /// Pointy-top axial neighbor offsets in clockwise screen order:
 /// 0: E  (+1,  0)
 /// 1: SE (+1, -1)
@@ -82,7 +84,10 @@ pub fn resolve_river_variant(mask: u8) -> (usize, usize) {
 pub fn build_river_grid(radius: i32) -> Vec<HexCell> {
     // Winding main channel (NW -> E -> SE) + tributary junction at (0, 0) from SW
     let river_coords: HashSet<(i32, i32)> = [
-        // Main channel
+        // Main channel (NW -> center -> SE)
+        (-7, 4),
+        (-6, 4),
+        (-5, 3),
         (-4, 3),
         (-3, 2),
         (-2, 2),
@@ -93,11 +98,17 @@ pub fn build_river_grid(radius: i32) -> Vec<HexCell> {
         (2, 1),
         (3, 0),
         (4, -1),
+        (5, -2),
+        (6, -2),
+        (7, -3),
         // Tributary from SW
         (0, -1),
         (0, -2),
         (-1, -2),
         (-2, -2),
+        (-2, -3),
+        (-3, -3),
+        (-3, -4),
     ]
     .into_iter()
     .collect();
@@ -112,15 +123,28 @@ pub fn build_river_grid(radius: i32) -> Vec<HexCell> {
         (3, -3),
         (4, -2),
         (4, -3),
+        (4, -4),
+        (5, -3),
+        (5, -4),
         // Upper-left dense pocket
         (-2, 1),
         (-3, 1),
         (-2, 0),
         (-3, 0),
+        (-4, 1),
+        (-5, 1),
+        (-5, 2),
         // Lower dense island
         (1, 2),
         (2, 2),
         (0, 2),
+        (1, 3),
+        (2, 3),
+        (0, 3),
+        // Outer southern grove
+        (-4, -2),
+        (-5, -1),
+        (-5, -2),
         // Isolated single dense grove
         (-1, -3),
     ]
