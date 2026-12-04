@@ -63,35 +63,35 @@ fn vertex(in: VertexInput) -> VertexOutput {
     return out;
 }
 
-@fragment
-fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+fn shade_subpixel(
+    in: VertexOutput,
+    uv: vec2<f32>,
+    sun_dir_norm: vec3<f32>,
+    cos_yaw: f32,
+    sin_yaw: f32,
+) -> vec4<f32> {
     // 1. Sample Albedo (BC7 sRGB -> hardware automatically decodes to linear RGB)
-    let albedo = textureSample(textures[in.albedo_tex_id], linear_sampler, in.uv);
-    if (albedo.a < 0.05) {
-        discard;
-    }
+    let albedo = textureSample(textures[in.albedo_tex_id], linear_sampler, uv);
     if (u.lighting_mode == 0u) {
         return albedo;
     }
 
     // 2. Unpack BC5 World Normal (X, Z) and reconstruct Y (Up)
-    let n_xz = textureSample(textures[in.normal_tex_id], linear_sampler, in.uv).rg * 2.0 - 1.0;
+    let n_xz = textureSample(textures[in.normal_tex_id], linear_sampler, uv).rg * 2.0 - 1.0;
     let n_y = sqrt(max(0.0, 1.0 - dot(n_xz, n_xz)));
 
     // Rotate (n.x, n.z) clockwise by tile yaw around the Y-axis so rotated hexes face the fixed sun
-    let c = cos(in.yaw_radians);
-    let s = sin(in.yaw_radians);
-    let rot_nx = n_xz.x * c + n_xz.y * s;
-    let rot_nz = -n_xz.x * s + n_xz.y * c;
+    let rot_nx = n_xz.x * cos_yaw + n_xz.y * sin_yaw;
+    let rot_nz = -n_xz.x * sin_yaw + n_xz.y * cos_yaw;
     let world_normal = normalize(vec3<f32>(rot_nx, n_y, rot_nz));
 
     // 3. Combine pre-baked per-yaw intra-tile shadow with offscreen inter-tile shadow buffer
     var cast_shadow = 0.0;
     if (u.lighting_mode == 2u) {
-        let intra_visibility = textureSample(textures[in.shadow_tex_id], linear_sampler, in.uv).r;
+        let intra_visibility = textureSample(textures[in.shadow_tex_id], linear_sampler, uv).r;
         let intra_shadow = 1.0 - intra_visibility;
 
-        let local_y = textureSample(textures[in.height_tex_id], linear_sampler, in.uv).r;
+        let local_y = textureSample(textures[in.height_tex_id], linear_sampler, uv).r;
         let pixel_world_y = in.world_base.y + local_y;
 
         // Offset shadow lookup along sun ray by pixel height so tall walls self-receive shadows accurately
@@ -104,10 +104,43 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     // 4. Hemisphere Ambient + Directional Sun Lighting
-    let n_dot_l = max(dot(world_normal, normalize(u.sun_dir)), 0.0);
+    let n_dot_l = max(dot(world_normal, sun_dir_norm), 0.0);
     let direct = u.sun_color * n_dot_l * (1.0 - cast_shadow);
     let ambient = mix(u.ground_ambient, u.sky_ambient, world_normal.y * 0.5 + 0.5) * u.ambient_strength;
 
     let lit_rgb = albedo.rgb * (direct + ambient);
     return vec4<f32>(lit_rgb, albedo.a);
+}
+
+@fragment
+fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    let du = dpdx(in.uv) * 0.25;
+    let dv = dpdy(in.uv) * 0.25;
+
+    let sun_dir_norm = normalize(u.sun_dir);
+    let cos_yaw = cos(in.yaw_radians);
+    let sin_yaw = sin(in.yaw_radians);
+
+    let offsets = array<vec2<f32>, 4>(
+        -du - dv,
+         du - dv,
+        -du + dv,
+         du + dv,
+    );
+
+    var sum_rgb = vec3<f32>(0.0);
+    var sum_a = 0.0;
+    for (var i = 0u; i < 4u; i = i + 1u) {
+        let s = shade_subpixel(in, in.uv + offsets[i], sun_dir_norm, cos_yaw, sin_yaw);
+        if (s.a >= 0.05) {
+            sum_rgb += s.rgb * s.a;
+            sum_a += s.a;
+        }
+    }
+
+    if (sum_a < 0.05) {
+        discard;
+    }
+
+    return vec4<f32>(sum_rgb / sum_a, sum_a * 0.25);
 }
