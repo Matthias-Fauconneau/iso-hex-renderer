@@ -1,7 +1,6 @@
 struct ResolveUniforms {
-    viewport_size: vec2<u32>,
-    _pad0: u32,
-    _pad1: u32,
+    scatter_size: vec2<u32>,
+    inv_scale: vec2<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: ResolveUniforms;
@@ -25,8 +24,8 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
 }
 
 fn sample_buf(px: vec2<i32>) -> vec4<f32> {
-    let w = i32(u.viewport_size.x);
-    let h = i32(u.viewport_size.y);
+    let w = i32(u.scatter_size.x);
+    let h = i32(u.scatter_size.y);
     if (px.x < 0 || px.y < 0 || px.x >= w || px.y >= h) {
         return vec4<f32>(0.0);
     }
@@ -40,25 +39,45 @@ fn fill_color(px: vec2<i32>) -> vec4<f32> {
     if (c.a >= 0.05) {
         return vec4<f32>(c.rgb * c.a, c.a);
     }
-    var sum = vec4<f32>(0.0);
-    var count = 0.0;
-    let n0 = sample_buf(px + vec2<i32>(1, 0));
-    let n1 = sample_buf(px + vec2<i32>(-1, 0));
-    let n2 = sample_buf(px + vec2<i32>(0, 1));
-    let n3 = sample_buf(px + vec2<i32>(0, -1));
-    if (n0.a >= 0.05) { sum += vec4<f32>(n0.rgb * n0.a, n0.a); count += 1.0; }
-    if (n1.a >= 0.05) { sum += vec4<f32>(n1.rgb * n1.a, n1.a); count += 1.0; }
-    if (n2.a >= 0.05) { sum += vec4<f32>(n2.rgb * n2.a, n2.a); count += 1.0; }
-    if (n3.a >= 0.05) { sum += vec4<f32>(n3.rgb * n3.a, n3.a); count += 1.0; }
-    if (count >= 2.0) {
-        return sum / count;
+
+    // 4-connected neighbors: fill 1px holes when >= 2 orthogonal neighbors are opaque.
+    let e = sample_buf(px + vec2<i32>(1, 0));
+    let w = sample_buf(px + vec2<i32>(-1, 0));
+    let s = sample_buf(px + vec2<i32>(0, 1));
+    let n = sample_buf(px + vec2<i32>(0, -1));
+
+    var sum4 = vec4<f32>(0.0);
+    var count4 = 0.0;
+    if (e.a >= 0.05) { sum4 += vec4<f32>(e.rgb * e.a, e.a); count4 += 1.0; }
+    if (w.a >= 0.05) { sum4 += vec4<f32>(w.rgb * w.a, w.a); count4 += 1.0; }
+    if (s.a >= 0.05) { sum4 += vec4<f32>(s.rgb * s.a, s.a); count4 += 1.0; }
+    if (n.a >= 0.05) { sum4 += vec4<f32>(n.rgb * n.a, n.a); count4 += 1.0; }
+    if (count4 >= 2.0) {
+        return sum4 / count4;
     }
+
+    // 8-connected fallback: fill any remaining gap adjacent to an opaque pixel.
+    let se = sample_buf(px + vec2<i32>(1, 1));
+    let sw = sample_buf(px + vec2<i32>(-1, 1));
+    let ne = sample_buf(px + vec2<i32>(1, -1));
+    let nw = sample_buf(px + vec2<i32>(-1, -1));
+
+    var sum8 = sum4;
+    var count8 = count4;
+    if (se.a >= 0.05) { sum8 += vec4<f32>(se.rgb * se.a, se.a); count8 += 1.0; }
+    if (sw.a >= 0.05) { sum8 += vec4<f32>(sw.rgb * sw.a, sw.a); count8 += 1.0; }
+    if (ne.a >= 0.05) { sum8 += vec4<f32>(ne.rgb * ne.a, ne.a); count8 += 1.0; }
+    if (nw.a >= 0.05) { sum8 += vec4<f32>(nw.rgb * nw.a, nw.a); count8 += 1.0; }
+    if (count8 >= 1.0) {
+        return sum8 / count8;
+    }
+
     return vec4<f32>(0.0);
 }
 
 @fragment
 fn fragment(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
-    let px = vec2<i32>(floor(pos.xy));
+    let px = vec2<i32>(floor(pos.xy * u.inv_scale));
     let premul = fill_color(px);
     if (premul.a < 0.05) {
         discard;

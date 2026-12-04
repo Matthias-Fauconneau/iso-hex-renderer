@@ -151,8 +151,8 @@ pub struct ScatterTile {
 #[repr(C)]
 #[derive(Clone, Copy, BufferContents)]
 struct ResolveUniforms {
-    viewport_size: [u32; 2],
-    _pad: [u32; 2],
+    scatter_size: [u32; 2],
+    inv_scale: [f32; 2],
 }
 
 pub struct TileTextureSet {
@@ -1072,11 +1072,14 @@ impl HexRenderer {
 
         let extent = target.image().extent();
         let [w, h, _] = extent;
-        let pixel_count = (w * h).max(1) as u64;
+        let [sw, sh] = uniforms_a.viewport_size;
+        let sw = sw.max(1);
+        let sh = sh.max(1);
+        let pixel_count = (sw * sh) as u64;
 
         let (depth_buf, color_buf) = {
             let mut slot = self.scatter_buffers.borrow_mut();
-            let needs_new = slot.as_ref().is_none_or(|b| b.extent != [w, h]);
+            let needs_new = slot.as_ref().is_none_or(|b| b.extent != [sw, sh]);
             if needs_new {
                 let make_buf = || {
                     Buffer::new_slice::<u32>(
@@ -1093,7 +1096,7 @@ impl HexRenderer {
                     )
                 };
                 *slot = Some(ScatterBuffers {
-                    extent: [w, h],
+                    extent: [sw, sh],
                     depth: make_buf()?,
                     color: make_buf()?,
                 });
@@ -1211,8 +1214,8 @@ impl HexRenderer {
 
         // Pass 4: Resolve fullscreen pass -> target
         let resolve_u = ResolveUniforms {
-            viewport_size: [w, h],
-            _pad: [0, 0],
+            scatter_size: [sw, sh],
+            inv_scale: [sw as f32 / w.max(1) as f32, sh as f32 / h.max(1) as f32],
         };
         let resolve_u_buf = from_iter(context, BufferUsage::UNIFORM_BUFFER, [resolve_u])?;
         let resolve_layouts = self.resolve_pipeline.layout().set_layouts();

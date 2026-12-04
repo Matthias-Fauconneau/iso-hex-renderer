@@ -290,14 +290,25 @@ impl Widget for App {
         let row_dy = hex_w * (sqrt3 * 0.5) * sin;
 
         if is_rotating {
+            // Cap scatter tile size at 512px (1:1 with baked sprites); 8-connected pinhole fill handles gaps.
+            const MAX_SCATTER_TILE_PX: f32 = 512.0;
+            let scatter_scale = (MAX_SCATTER_TILE_PX / tile_px).min(1.0);
+            let scatter_w = ((size.x as f32 * scatter_scale).round() as u32).max(1);
+            let scatter_h = ((size.y as f32 * scatter_scale).round() as u32).max(1);
+            let sx_scale = scatter_w as f32 / width;
+            let sy_scale = scatter_h as f32 / height;
+            let scatter_tile_px = tile_px * sx_scale;
+            let scatter_y_scale = y_scale * sy_scale;
+            let scatter_cam_off = [cam_off_px[0] * sx_scale, cam_off_px[1] * sy_scale];
+
             let mut tiles_a = Vec::with_capacity(self.cells.len());
             let mut tiles_b = Vec::with_capacity(self.cells.len());
 
             for (wx, wz, cell) in view_cells {
                 let wy = cell.world_pos[1];
                 let view_world_pos = [wx, wy, wz];
-                let sx = (hex_w / sqrt3) * wx;
-                let sy = -(row_dy / 1.5) * wz + wy * y_scale;
+                let sx = (hex_w / sqrt3) * wx * sx_scale;
+                let sy = (-(row_dy / 1.5) * wz + wy * y_scale) * sy_scale;
                 let variant = &self.renderer.variants[cell.variant_index];
                 let tex_a = &variant.yaw_textures[(cell.yaw_index + yaw_a_idx) % 6];
                 let tex_b = &variant.yaw_textures[(cell.yaw_index + yaw_b_idx) % 6];
@@ -321,8 +332,8 @@ impl Widget for App {
                     yaw_radians,
                 });
 
-                let meta_scale_a = tile_px / tex_a.base_resolution.max(1) as f32;
-                let meta_scale_b = tile_px / tex_b.base_resolution.max(1) as f32;
+                let meta_scale_a = scatter_tile_px / tex_a.base_resolution.max(1) as f32;
+                let meta_scale_b = scatter_tile_px / tex_b.base_resolution.max(1) as f32;
 
                 tiles_a.push(ScatterTile {
                     screen_pos: [sx, sy],
@@ -368,13 +379,13 @@ impl Widget for App {
             }
 
             let make_uniforms = |delta: f32, view_tie: u32| ScatterUniforms {
-                viewport_size: [size.x, size.y],
-                camera_offset: cam_off_px,
+                viewport_size: [scatter_w, scatter_h],
+                camera_offset: scatter_cam_off,
                 world_to_shadow_uv,
                 sun_dir: sun_view,
                 ambient_strength: 0.45,
                 sun_color: [1.0, 0.96, 0.88],
-                y_scale,
+                y_scale: scatter_y_scale,
                 sky_ambient: [0.55, 0.72, 0.95],
                 lighting_mode: self.lighting_mode as u32,
                 ground_ambient: [0.28, 0.24, 0.18],
