@@ -105,7 +105,7 @@ pub struct HexTileUniforms {
     pub sun_dir: [f32; 3],
     pub ambient_strength: f32,
     pub sun_color: [f32; 3],
-    pub iso_y_scale: f32,
+    pub y_scale: f32,
     pub sky_ambient: [f32; 3],
     pub lighting_mode: u32,
     pub ground_ambient: [f32; 3],
@@ -150,7 +150,7 @@ pub struct HexRenderer {
     shadow_buffer: Arc<ImageView>,
     textures: Vec<Arc<ImageView>>,
     pub variants: Vec<TileVariant>,
-    pub iso_pitch: f32,
+    pub pitch: f32,
 }
 
 shader!(shadow_pass);
@@ -410,7 +410,7 @@ impl HexRenderer {
 
         let mut textures = Vec::new();
         let mut variants = Vec::with_capacity(TILE_VARIANT_DIRS.len());
-        let mut iso_pitch = None;
+        let mut pitch = None;
 
         for dir_name in TILE_VARIANT_DIRS {
             let asset_dir = asset_root.join(dir_name);
@@ -483,11 +483,11 @@ impl HexRenderer {
                 yaw_textures,
             });
 
-            if iso_pitch.is_none() {
-                let pitch_path = asset_dir.join("iso_pitch");
+            if pitch.is_none() {
+                let pitch_path = asset_dir.join("pitch");
                 let pitch_str = std::fs::read_to_string(&pitch_path)
                     .map_err(|e| format!("Failed to read {}: {e}", pitch_path.display()))?;
-                iso_pitch = Some(
+                pitch = Some(
                     pitch_str
                         .trim()
                         .parse::<f32>()
@@ -498,7 +498,7 @@ impl HexRenderer {
         }
 
         assert!(textures.len() <= MAX_BINDLESS_TEXTURES as usize);
-        let iso_pitch = iso_pitch.ok_or("No tile variants configured")?;
+        let pitch = pitch.ok_or("No tile variants configured")?;
 
         Ok(Self {
             shadow_pipeline,
@@ -509,7 +509,7 @@ impl HexRenderer {
             shadow_buffer,
             textures,
             variants,
-            iso_pitch,
+            pitch,
         })
     }
 

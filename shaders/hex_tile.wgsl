@@ -7,7 +7,7 @@ struct Uniforms {
     sun_dir: vec3<f32>,            // Normalized direction TOWARD the sun
     ambient_strength: f32,
     sun_color: vec3<f32>,
-    iso_y_scale: f32,              // Vertical screen pixels per 1.0 unit of World Y
+    y_scale: f32,              // Vertical screen pixels per 1.0 unit of World Y
     sky_ambient: vec3<f32>,
     lighting_mode: u32,            // 0 = albedo, 1 = diffuse-only, 2 = shadowed
     ground_ambient: vec3<f32>,

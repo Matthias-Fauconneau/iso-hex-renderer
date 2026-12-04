@@ -117,9 +117,9 @@ impl Widget for App {
         const BASE_TILE_PX: f32 = 128.0;
         let tile_px = BASE_TILE_PX * viewport_scale * self.zoom;
         let hex_w = tile_px;
-        let iso_pitch = self.renderer.iso_pitch;
-        let iso_sin = iso_pitch.sin();
-        let iso_cos = iso_pitch.cos();
+        let pitch = self.renderer.pitch;
+        let sin = pitch.sin();
+        let cos = pitch.cos();
 
         // World bounds -> [0, 1] shadow buffer UV
         let shadow_world_span = 24.0f32;
@@ -146,7 +146,7 @@ impl Widget for App {
             sun_dir: self.sun_dir,
             ambient_strength: 0.45,
             sun_color: [1.0, 0.96, 0.88],
-            iso_y_scale: tile_px * iso_cos,
+            y_scale: tile_px * cos,
             sky_ambient: [0.55, 0.72, 0.95],
             lighting_mode: self.lighting_mode as u32,
             ground_ambient: [0.28, 0.24, 0.18],
@@ -156,11 +156,11 @@ impl Widget for App {
         let mut shadow_casters = Vec::with_capacity(self.cells.len());
         let mut tiles = Vec::with_capacity(self.cells.len());
 
-        let row_dy = hex_w * (3.0f32.sqrt() * 0.5) * iso_sin;
+        let row_dy = hex_w * (3.0f32.sqrt() * 0.5) * sin;
         for cell in &self.cells {
             let [_wx, wy, _wz] = cell.world_pos;
             let sx = hex_w * (cell.q as f32 + cell.r as f32 * 0.5);
-            let sy = -row_dy * (cell.r as f32) + wy * tile_uniforms.iso_y_scale;
+            let sy = -row_dy * (cell.r as f32) + wy * tile_uniforms.y_scale;
             let variant = &self.renderer.variants[cell.variant_index];
             let tex = &variant.yaw_textures[cell.yaw_index % variant.yaw_textures.len()];
 
