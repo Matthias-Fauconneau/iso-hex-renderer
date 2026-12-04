@@ -10,7 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 use renderer::{
-    HexRenderer, HexTileInstance, HexTileUniforms, ShadowCasterInstance, ShadowUniforms,
+    HexRenderer, HexTileInstance, HexTileUniforms, ScatterTile, ScatterUniforms,
+    ShadowCasterInstance, ShadowUniforms,
 };
 use ui::{
     int2, run, size,
@@ -223,17 +224,17 @@ impl Widget for App {
         let view_angle = self.current_view_angle(now);
         let screen_camera_offset = rotate_iso(self.camera_offset, view_angle, sin);
 
-        let (yaw_a_idx, yaw_b_idx, transition_blend, delta_a, delta_b) =
-            if self.rotating || self.yaw_transition.is_some() {
-                let step_pos = view_angle / FRAC_PI_3;
-                let k = step_pos.floor();
-                let blend = (step_pos - k).clamp(0.0, 1.0);
-                let a = (k as i32).rem_euclid(6) as usize;
-                let b = (a + 1) % 6;
-                (a, b, blend, view_angle - k * FRAC_PI_3, view_angle - (k + 1.0) * FRAC_PI_3)
-            } else {
-                (self.view_yaw_index, self.view_yaw_index, 0.0, 0.0, 0.0)
-            };
+        let is_rotating = self.rotating || self.yaw_transition.is_some();
+        let (yaw_a_idx, yaw_b_idx, transition_blend, delta_a, delta_b) = if is_rotating {
+            let step_pos = view_angle / FRAC_PI_3;
+            let k = step_pos.floor();
+            let blend = (step_pos - k).clamp(0.0, 1.0);
+            let a = (k as i32).rem_euclid(6) as usize;
+            let b = (a + 1) % 6;
+            (a, b, blend, view_angle - k * FRAC_PI_3, view_angle - (k + 1.0) * FRAC_PI_3)
+        } else {
+            (self.view_yaw_index, self.view_yaw_index, 0.0, 0.0, 0.0)
+        };
 
         // World bounds -> [0, 1] shadow buffer UV
         let shadow_world_span = 24.0f32;
@@ -250,30 +251,13 @@ impl Widget for App {
             penumbra_scale: 0.08,
         };
 
-        let tile_uniforms = HexTileUniforms {
-            view_proj_scale: [2.0 / width, 2.0 / height],
-            camera_offset: [
-                screen_camera_offset[0] * viewport_scale,
-                screen_camera_offset[1] * viewport_scale,
-            ],
-            world_to_shadow_uv,
-            sun_dir: self.sun_dir,
-            ambient_strength: 0.45,
-            sun_color: [1.0, 0.96, 0.88],
-            y_scale: tile_px * cos,
-            sky_ambient: [0.55, 0.72, 0.95],
-            lighting_mode: self.lighting_mode as u32,
-            ground_ambient: [0.28, 0.24, 0.18],
-            sin_pitch: sin,
-            rot_a_sin_cos: [delta_a.sin(), delta_a.cos()],
-            rot_b_sin_cos: [delta_b.sin(), delta_b.cos()],
-            transition_blend,
-            _pad: [0.0; 3],
-        };
+        let y_scale = tile_px * cos;
+        let cam_off_px = [
+            screen_camera_offset[0] * viewport_scale,
+            screen_camera_offset[1] * viewport_scale,
+        ];
 
         let mut shadow_casters = Vec::with_capacity(self.cells.len());
-        let mut tiles = Vec::with_capacity(self.cells.len());
-
         let sqrt3 = 3.0f32.sqrt();
         let (sin_v, cos_v) = view_angle.sin_cos();
         let mut view_cells: Vec<(f32, f32, &HexCell)> = self
@@ -291,68 +275,170 @@ impl Widget for App {
         view_cells.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.total_cmp(&b.0)));
 
         let row_dy = hex_w * (sqrt3 * 0.5) * sin;
-        for (wx, wz, cell) in view_cells {
-            let wy = cell.world_pos[1];
-            let view_world_pos = [wx, wy, wz];
-            let sx = (hex_w / sqrt3) * wx;
-            let sy = -(row_dy / 1.5) * wz + wy * tile_uniforms.y_scale;
-            let variant = &self.renderer.variants[cell.variant_index];
-            let tex_a = &variant.yaw_textures[(cell.yaw_index + yaw_a_idx) % 6];
-            let tex_b = &variant.yaw_textures[(cell.yaw_index + yaw_b_idx) % 6];
 
-            let yaw_radians = (cell.yaw_index as f32) * FRAC_PI_3 + view_angle;
-            shadow_casters.push(ShadowCasterInstance {
-                caster_pos: view_world_pos,
-                caster_height: cell.caster_height,
-                quad_size: [1.6, 1.6],
-                sdf_tex_id: variant.sdf_tex_id,
-                receiver_h_tex_id: u32::MAX,
-                yaw_radians,
-            });
+        if is_rotating {
+            let mut tiles_a = Vec::with_capacity(self.cells.len());
+            let mut tiles_b = Vec::with_capacity(self.cells.len());
 
-            let meta_scale_a = tile_px / tex_a.base_resolution.max(1) as f32;
-            let meta_scale_b = tile_px / tex_b.base_resolution.max(1) as f32;
+            for (wx, wz, cell) in view_cells {
+                let wy = cell.world_pos[1];
+                let view_world_pos = [wx, wy, wz];
+                let sx = (hex_w / sqrt3) * wx;
+                let sy = -(row_dy / 1.5) * wz + wy * y_scale;
+                let variant = &self.renderer.variants[cell.variant_index];
+                let tex_a = &variant.yaw_textures[(cell.yaw_index + yaw_a_idx) % 6];
+                let tex_b = &variant.yaw_textures[(cell.yaw_index + yaw_b_idx) % 6];
 
-            tiles.push(HexTileInstance {
-                screen_pos: [sx, sy],
-                world_pos: view_world_pos,
-                yaw_radians,
-                sprite_sizes: [
-                    tex_a.width as f32 * meta_scale_a,
-                    tex_a.height as f32 * meta_scale_a,
-                    tex_b.width as f32 * meta_scale_b,
-                    tex_b.height as f32 * meta_scale_b,
-                ],
-                center_offsets: [
-                    tex_a.center_offset_px[0] * meta_scale_a,
-                    tex_a.center_offset_px[1] * meta_scale_a,
-                    tex_b.center_offset_px[0] * meta_scale_b,
-                    tex_b.center_offset_px[1] * meta_scale_b,
-                ],
-                tex_ids_a: [
-                    tex_a.albedo_id,
-                    tex_a.normal_id,
-                    tex_a.height_id,
-                    tex_a.shadow_id,
-                ],
-                tex_ids_b: [
-                    tex_b.albedo_id,
-                    tex_b.normal_id,
-                    tex_b.height_id,
-                    tex_b.shadow_id,
-                ],
-            });
+                let yaw_radians = (cell.yaw_index as f32) * FRAC_PI_3 + view_angle;
+                shadow_casters.push(ShadowCasterInstance {
+                    caster_pos: view_world_pos,
+                    caster_height: cell.caster_height,
+                    quad_size: [1.6, 1.6],
+                    sdf_tex_id: variant.sdf_tex_id,
+                    receiver_h_tex_id: u32::MAX,
+                    yaw_radians,
+                });
+
+                let meta_scale_a = tile_px / tex_a.base_resolution.max(1) as f32;
+                let meta_scale_b = tile_px / tex_b.base_resolution.max(1) as f32;
+
+                tiles_a.push(ScatterTile {
+                    screen_pos: [sx, sy],
+                    sprite_size: [
+                        tex_a.width as f32 * meta_scale_a,
+                        tex_a.height as f32 * meta_scale_a,
+                    ],
+                    world_pos: view_world_pos,
+                    yaw_radians,
+                    center_offset: [
+                        tex_a.center_offset_px[0] * meta_scale_a,
+                        tex_a.center_offset_px[1] * meta_scale_a,
+                    ],
+                    tex_size: [tex_a.width, tex_a.height],
+                    tex_ids: [
+                        tex_a.albedo_id,
+                        tex_a.normal_id,
+                        tex_a.height_id,
+                        tex_a.shadow_id,
+                    ],
+                });
+
+                tiles_b.push(ScatterTile {
+                    screen_pos: [sx, sy],
+                    sprite_size: [
+                        tex_b.width as f32 * meta_scale_b,
+                        tex_b.height as f32 * meta_scale_b,
+                    ],
+                    world_pos: view_world_pos,
+                    yaw_radians,
+                    center_offset: [
+                        tex_b.center_offset_px[0] * meta_scale_b,
+                        tex_b.center_offset_px[1] * meta_scale_b,
+                    ],
+                    tex_size: [tex_b.width, tex_b.height],
+                    tex_ids: [
+                        tex_b.albedo_id,
+                        tex_b.normal_id,
+                        tex_b.height_id,
+                        tex_b.shadow_id,
+                    ],
+                });
+            }
+
+            let make_uniforms = |delta: f32| ScatterUniforms {
+                viewport_size: [size.x, size.y],
+                camera_offset: cam_off_px,
+                world_to_shadow_uv,
+                sun_dir: self.sun_dir,
+                ambient_strength: 0.45,
+                sun_color: [1.0, 0.96, 0.88],
+                y_scale,
+                sky_ambient: [0.55, 0.72, 0.95],
+                lighting_mode: self.lighting_mode as u32,
+                ground_ambient: [0.28, 0.24, 0.18],
+                sin_pitch: sin,
+                rot_sin_cos: [delta.sin(), delta.cos()],
+                tile_count: tiles_a.len() as u32,
+                _pad: 0,
+            };
+
+            let uniforms_a = make_uniforms(delta_a);
+            let uniforms_b = make_uniforms(delta_b);
+
+            self.renderer.render_scatter(
+                context,
+                commands,
+                target,
+                &shadow_uniforms,
+                &shadow_casters,
+                &uniforms_a,
+                &tiles_a,
+                &uniforms_b,
+                &tiles_b,
+                transition_blend,
+            )
+        } else {
+            let tile_uniforms = HexTileUniforms {
+                view_proj_scale: [2.0 / width, 2.0 / height],
+                camera_offset: cam_off_px,
+                world_to_shadow_uv,
+                sun_dir: self.sun_dir,
+                ambient_strength: 0.45,
+                sun_color: [1.0, 0.96, 0.88],
+                y_scale,
+                sky_ambient: [0.55, 0.72, 0.95],
+                lighting_mode: self.lighting_mode as u32,
+                ground_ambient: [0.28, 0.24, 0.18],
+                _pad1: 0.0,
+            };
+
+            let mut tiles = Vec::with_capacity(self.cells.len());
+            for (wx, wz, cell) in view_cells {
+                let wy = cell.world_pos[1];
+                let view_world_pos = [wx, wy, wz];
+                let sx = (hex_w / sqrt3) * wx;
+                let sy = -(row_dy / 1.5) * wz + wy * y_scale;
+                let variant = &self.renderer.variants[cell.variant_index];
+                let tex = &variant.yaw_textures[(cell.yaw_index + yaw_a_idx) % 6];
+
+                let yaw_radians = (cell.yaw_index as f32) * FRAC_PI_3 + view_angle;
+                shadow_casters.push(ShadowCasterInstance {
+                    caster_pos: view_world_pos,
+                    caster_height: cell.caster_height,
+                    quad_size: [1.6, 1.6],
+                    sdf_tex_id: variant.sdf_tex_id,
+                    receiver_h_tex_id: u32::MAX,
+                    yaw_radians,
+                });
+
+                let meta_scale = tile_px / tex.base_resolution.max(1) as f32;
+                let sprite_w = tex.width as f32 * meta_scale;
+                let sprite_h = tex.height as f32 * meta_scale;
+                let offset_x = tex.center_offset_px[0] * meta_scale;
+                let offset_y = tex.center_offset_px[1] * meta_scale;
+
+                tiles.push(HexTileInstance {
+                    screen_pos: [sx + offset_x, sy + offset_y],
+                    world_pos: view_world_pos,
+                    sprite_size: [sprite_w, sprite_h],
+                    yaw_radians,
+                    albedo_tex_id: tex.albedo_id,
+                    normal_tex_id: tex.normal_id,
+                    height_tex_id: tex.height_id,
+                    shadow_tex_id: tex.shadow_id,
+                });
+            }
+
+            self.renderer.render(
+                context,
+                commands,
+                target,
+                &shadow_uniforms,
+                &shadow_casters,
+                &tile_uniforms,
+                &tiles,
+            )
         }
-
-        self.renderer.render(
-            context,
-            commands,
-            target,
-            &shadow_uniforms,
-            &shadow_casters,
-            &tile_uniforms,
-            &tiles,
-        )
     }
 
     fn event(

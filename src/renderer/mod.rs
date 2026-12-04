@@ -10,7 +10,7 @@ use ui::{
     },
 };
 use vulkano::{
-    buffer::IndexBuffer,
+    buffer::{Buffer, BufferCreateInfo, IndexBuffer},
     command_buffer::{
         CopyBufferToImageInfo, RenderingAttachmentInfo, RenderingInfo,
     },
@@ -20,7 +20,9 @@ use vulkano::{
     },
     device::Device,
     image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo, SamplerMipmapMode},
+    memory::allocator::{AllocationCreateInfo, MemoryTypeFilter},
     pipeline::{
+        compute::ComputePipelineCreateInfo,
         graphics::{
             color_blend::{AttachmentBlend, BlendFactor, BlendOp, ColorBlendAttachmentState, ColorBlendState},
             depth_stencil::{CompareOp, DepthState, DepthStencilState},
@@ -28,16 +30,16 @@ use vulkano::{
             multisample::MultisampleState,
             rasterization::{CullMode, RasterizationState},
             subpass::PipelineRenderingCreateInfo,
-            vertex_input::VertexDefinition,
+            vertex_input::{VertexDefinition, VertexInputState},
             viewport::Viewport,
             GraphicsPipelineCreateInfo,
         },
         layout::{PipelineLayoutCreateInfo, PushConstantRange},
-        DynamicState, GraphicsPipeline, PipelineBindPoint, PipelineLayout,
+        ComputePipeline, DynamicState, GraphicsPipeline, PipelineBindPoint, PipelineLayout,
         PipelineShaderStageCreateInfo,
     },
     render_pass::{AttachmentLoadOp, AttachmentStoreOp},
-    shader::ShaderStages,
+    shader::{spirv::bytes_to_words, ShaderModule, ShaderModuleCreateInfo, ShaderStages},
 };
 
 pub const SHADOW_BUFFER_SIZE: u32 = 1024;
@@ -75,16 +77,18 @@ pub struct HexTileInstance {
     pub screen_pos: [f32; 2],
     #[format(R32G32B32_SFLOAT)]
     pub world_pos: [f32; 3],
+    #[format(R32G32_SFLOAT)]
+    pub sprite_size: [f32; 2],
     #[format(R32_SFLOAT)]
     pub yaw_radians: f32,
-    #[format(R32G32B32A32_SFLOAT)]
-    pub sprite_sizes: [f32; 4],
-    #[format(R32G32B32A32_SFLOAT)]
-    pub center_offsets: [f32; 4],
-    #[format(R32G32B32A32_UINT)]
-    pub tex_ids_a: [u32; 4],
-    #[format(R32G32B32A32_UINT)]
-    pub tex_ids_b: [u32; 4],
+    #[format(R32_UINT)]
+    pub albedo_tex_id: u32,
+    #[format(R32_UINT)]
+    pub normal_tex_id: u32,
+    #[format(R32_UINT)]
+    pub height_tex_id: u32,
+    #[format(R32_UINT)]
+    pub shadow_tex_id: u32,
 }
 
 #[repr(C)]
@@ -108,11 +112,46 @@ pub struct HexTileUniforms {
     pub sky_ambient: [f32; 3],
     pub lighting_mode: u32,
     pub ground_ambient: [f32; 3],
+    pub _pad1: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, BufferContents)]
+pub struct ScatterUniforms {
+    pub viewport_size: [u32; 2],
+    pub camera_offset: [f32; 2],
+    pub world_to_shadow_uv: [f32; 4],
+    pub sun_dir: [f32; 3],
+    pub ambient_strength: f32,
+    pub sun_color: [f32; 3],
+    pub y_scale: f32,
+    pub sky_ambient: [f32; 3],
+    pub lighting_mode: u32,
+    pub ground_ambient: [f32; 3],
     pub sin_pitch: f32,
-    pub rot_a_sin_cos: [f32; 2],
-    pub rot_b_sin_cos: [f32; 2],
-    pub transition_blend: f32,
-    pub _pad: [f32; 3],
+    pub rot_sin_cos: [f32; 2],
+    pub tile_count: u32,
+    pub _pad: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, BufferContents)]
+pub struct ScatterTile {
+    pub screen_pos: [f32; 2],
+    pub sprite_size: [f32; 2],
+    pub world_pos: [f32; 3],
+    pub yaw_radians: f32,
+    pub center_offset: [f32; 2],
+    pub tex_size: [u32; 2],
+    pub tex_ids: [u32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, BufferContents)]
+struct ResolveUniforms {
+    viewport_size: [u32; 2],
+    transition_blend: f32,
+    _pad: f32,
 }
 
 pub struct TileTextureSet {
@@ -164,14 +203,26 @@ pub const TILE_VARIANT_DIRS: [&str; 28] = [
     "dense_trans_13_six",
 ];
 
+struct ScatterBuffers {
+    extent: [u32; 2],
+    depth_a: Subbuffer<[u32]>,
+    color_a: Subbuffer<[u32]>,
+    depth_b: Subbuffer<[u32]>,
+    color_b: Subbuffer<[u32]>,
+}
+
 pub struct HexRenderer {
     shadow_pipeline: Arc<GraphicsPipeline>,
     hex_pipeline: Arc<GraphicsPipeline>,
+    scatter_depth_pipeline: Arc<ComputePipeline>,
+    scatter_color_pipeline: Arc<ComputePipeline>,
+    resolve_pipeline: Arc<GraphicsPipeline>,
     quad_vb: Subbuffer<[QuadCornerVertex]>,
     quad_ib: Subbuffer<[u16]>,
     linear_sampler: Arc<Sampler>,
     shadow_buffer: Arc<ImageView>,
     depth_buffer: RefCell<Option<Arc<ImageView>>>,
+    scatter_buffers: RefCell<Option<ScatterBuffers>>,
     textures: Vec<Arc<ImageView>>,
     pub variants: Vec<TileVariant>,
     pub pitch: f32,
@@ -235,6 +286,11 @@ fn load_tile_meta_or_default(path: &Path) -> TileMeta {
 
 shader!(shadow_pass);
 shader!(hex_tile);
+
+fn load_spv_module(device: &Arc<Device>, bytes: &[u8]) -> Result<Arc<ShaderModule>> {
+    let words = bytes_to_words(bytes)?;
+    unsafe { Ok(ShaderModule::new(device, &ShaderModuleCreateInfo::new(&words))?) }
+}
 
 fn create_solid_texture(
     context: &Context,
@@ -454,6 +510,160 @@ impl HexRenderer {
             },
         )?;
 
+        let scatter_module = load_spv_module(device, include_bytes!(concat!(env!("OUT_DIR"), "/scatter.spv")))?;
+        let scatter_depth_cs = scatter_module.entry_point("scatter_depth").unwrap();
+        let scatter_color_cs = scatter_module.entry_point("scatter_color").unwrap();
+        let scatter_set0 = DescriptorSetLayout::new(
+            device,
+            &DescriptorSetLayoutCreateInfo {
+                bindings: &[
+                    DescriptorSetLayoutBinding {
+                        binding: 0,
+                        stages: ShaderStages::COMPUTE,
+                        ..DescriptorSetLayoutBinding::new(DescriptorType::UniformBuffer)
+                    },
+                    DescriptorSetLayoutBinding {
+                        binding: 1,
+                        stages: ShaderStages::COMPUTE,
+                        ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
+                    },
+                    DescriptorSetLayoutBinding {
+                        binding: 2,
+                        stages: ShaderStages::COMPUTE,
+                        ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
+                    },
+                    DescriptorSetLayoutBinding {
+                        binding: 3,
+                        stages: ShaderStages::COMPUTE,
+                        ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
+                    },
+                ],
+                ..default()
+            },
+        )?;
+        let scatter_set1 = DescriptorSetLayout::new(
+            device,
+            &DescriptorSetLayoutCreateInfo {
+                bindings: &[
+                    DescriptorSetLayoutBinding {
+                        binding: 0,
+                        descriptor_count: MAX_BINDLESS_TEXTURES,
+                        stages: ShaderStages::COMPUTE,
+                        ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
+                    },
+                    DescriptorSetLayoutBinding {
+                        binding: 1,
+                        stages: ShaderStages::COMPUTE,
+                        ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler)
+                    },
+                    DescriptorSetLayoutBinding {
+                        binding: 2,
+                        stages: ShaderStages::COMPUTE,
+                        ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
+                    },
+                ],
+                ..default()
+            },
+        )?;
+        let scatter_layout = PipelineLayout::new(
+            device,
+            &PipelineLayoutCreateInfo {
+                set_layouts: &[&scatter_set0, &scatter_set1],
+                push_constant_ranges: &[] as &[PushConstantRange],
+                ..default()
+            },
+        )?;
+        let scatter_depth_pipeline = ComputePipeline::new(
+            device,
+            None,
+            &ComputePipelineCreateInfo::new(
+                PipelineShaderStageCreateInfo::new(&scatter_depth_cs),
+                &scatter_layout,
+            ),
+        )?;
+        let scatter_color_pipeline = ComputePipeline::new(
+            device,
+            None,
+            &ComputePipelineCreateInfo::new(
+                PipelineShaderStageCreateInfo::new(&scatter_color_cs),
+                &scatter_layout,
+            ),
+        )?;
+
+        let resolve_module = load_spv_module(device, include_bytes!(concat!(env!("OUT_DIR"), "/scatter_resolve.spv")))?;
+        let resolve_vs = resolve_module.entry_point("vertex").unwrap();
+        let resolve_fs = resolve_module.entry_point("fragment").unwrap();
+        let resolve_stages = [
+            PipelineShaderStageCreateInfo::new(&resolve_vs),
+            PipelineShaderStageCreateInfo::new(&resolve_fs),
+        ];
+        let resolve_set0 = DescriptorSetLayout::new(
+            device,
+            &DescriptorSetLayoutCreateInfo {
+                bindings: &[
+                    DescriptorSetLayoutBinding {
+                        binding: 0,
+                        stages: ShaderStages::FRAGMENT,
+                        ..DescriptorSetLayoutBinding::new(DescriptorType::UniformBuffer)
+                    },
+                    DescriptorSetLayoutBinding {
+                        binding: 1,
+                        stages: ShaderStages::FRAGMENT,
+                        ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
+                    },
+                    DescriptorSetLayoutBinding {
+                        binding: 2,
+                        stages: ShaderStages::FRAGMENT,
+                        ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
+                    },
+                ],
+                ..default()
+            },
+        )?;
+        let resolve_layout = PipelineLayout::new(
+            device,
+            &PipelineLayoutCreateInfo {
+                set_layouts: &[&resolve_set0],
+                push_constant_ranges: &[] as &[PushConstantRange],
+                ..default()
+            },
+        )?;
+        let resolve_vertex_input = VertexInputState::new();
+        let resolve_pipeline = GraphicsPipeline::new(
+            device,
+            None,
+            &GraphicsPipelineCreateInfo {
+                stages: &resolve_stages,
+                vertex_input_state: Some(&resolve_vertex_input),
+                input_assembly_state: Some(&InputAssemblyState {
+                    topology: PrimitiveTopology::TriangleList,
+                    ..default()
+                }),
+                viewport_state: Some(&default()),
+                rasterization_state: Some(&RasterizationState {
+                    cull_mode: CullMode::None,
+                    ..default()
+                }),
+                multisample_state: Some(&MultisampleState::default()),
+                color_blend_state: Some(&ColorBlendState {
+                    attachments: &[ColorBlendAttachmentState {
+                        blend: Some(AttachmentBlend::alpha()),
+                        ..default()
+                    }],
+                    ..default()
+                }),
+                dynamic_state: &[DynamicState::Viewport],
+                subpass: Some(
+                    (&PipelineRenderingCreateInfo {
+                        color_attachment_formats: &[Some(context.format)],
+                        ..default()
+                    })
+                        .into(),
+                ),
+                ..GraphicsPipelineCreateInfo::new(&resolve_layout)
+            },
+        )?;
+
         let quad_vb = from_iter(
             context,
             BufferUsage::VERTEX_BUFFER,
@@ -597,11 +807,15 @@ impl HexRenderer {
         Ok(Self {
             shadow_pipeline,
             hex_pipeline,
+            scatter_depth_pipeline,
+            scatter_color_pipeline,
+            resolve_pipeline,
             quad_vb,
             quad_ib,
             linear_sampler,
             shadow_buffer,
             depth_buffer: RefCell::new(None),
+            scatter_buffers: RefCell::new(None),
             textures,
             variants,
             pitch,
@@ -621,23 +835,15 @@ impl HexRenderer {
             .collect()
     }
 
-    pub fn render(
+    fn render_shadow_pass(
         &self,
         context: &Context,
         commands: &mut Commands,
-        target: Arc<ImageView>,
+        tex_infos: &[DescriptorImageInfo<'_>],
+        sampler_info: &DescriptorImageInfo<'_>,
         shadow_uniforms: &ShadowUniforms,
         shadow_casters: &[ShadowCasterInstance],
-        tile_uniforms: &HexTileUniforms,
-        tiles: &[HexTileInstance],
     ) -> Result {
-        let tex_infos = self.texture_descriptors();
-        let sampler_info = DescriptorImageInfo {
-            sampler: Some(&self.linear_sampler),
-            ..default()
-        };
-
-        // Pass 1: Shadow Pass -> offscreen shadow buffer
         let shadow_u_buf = from_iter(context, BufferUsage::UNIFORM_BUFFER, [*shadow_uniforms])?;
         let shadow_u_info = DescriptorBufferInfo {
             buffer: Some(shadow_u_buf.buffer()),
@@ -655,8 +861,8 @@ impl HexRenderer {
             &context.descriptor_set_allocator,
             &shadow_layouts[1],
             &[
-                WriteDescriptorSet::image_array(0, 0, &tex_infos),
-                WriteDescriptorSet::image(1, &sampler_info),
+                WriteDescriptorSet::image_array(0, 0, tex_infos),
+                WriteDescriptorSet::image(1, sampler_info),
             ],
             &[],
         )?;
@@ -702,6 +908,34 @@ impl HexRenderer {
             }
         }
         commands.end_rendering()?;
+        Ok(())
+    }
+
+    pub fn render(
+        &self,
+        context: &Context,
+        commands: &mut Commands,
+        target: Arc<ImageView>,
+        shadow_uniforms: &ShadowUniforms,
+        shadow_casters: &[ShadowCasterInstance],
+        tile_uniforms: &HexTileUniforms,
+        tiles: &[HexTileInstance],
+    ) -> Result {
+        let tex_infos = self.texture_descriptors();
+        let sampler_info = DescriptorImageInfo {
+            sampler: Some(&self.linear_sampler),
+            ..default()
+        };
+
+        // Pass 1: Shadow Pass -> offscreen shadow buffer
+        self.render_shadow_pass(
+            context,
+            commands,
+            &tex_infos,
+            &sampler_info,
+            shadow_uniforms,
+            shadow_casters,
+        )?;
 
         // Pass 2: Hex Tile Pass -> target swapchain/dmabuf image
         let extent = target.image().extent();
@@ -796,6 +1030,255 @@ impl HexRenderer {
             unsafe {
                 commands.draw_indexed(6, tiles.len() as u32, 0, 0, 0)?;
             }
+        }
+        commands.end_rendering()?;
+
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_scatter(
+        &self,
+        context: &Context,
+        commands: &mut Commands,
+        target: Arc<ImageView>,
+        shadow_uniforms: &ShadowUniforms,
+        shadow_casters: &[ShadowCasterInstance],
+        uniforms_a: &ScatterUniforms,
+        tiles_a: &[ScatterTile],
+        uniforms_b: &ScatterUniforms,
+        tiles_b: &[ScatterTile],
+        transition_blend: f32,
+    ) -> Result {
+        let tex_infos = self.texture_descriptors();
+        let sampler_info = DescriptorImageInfo {
+            sampler: Some(&self.linear_sampler),
+            ..default()
+        };
+
+        // Pass 1: Shadow Pass -> offscreen shadow buffer
+        self.render_shadow_pass(
+            context,
+            commands,
+            &tex_infos,
+            &sampler_info,
+            shadow_uniforms,
+            shadow_casters,
+        )?;
+
+        let extent = target.image().extent();
+        let [w, h, _] = extent;
+        let pixel_count = (w * h).max(1) as u64;
+
+        let (depth_a, color_a, depth_b, color_b) = {
+            let mut slot = self.scatter_buffers.borrow_mut();
+            let needs_new = slot.as_ref().is_none_or(|b| b.extent != [w, h]);
+            if needs_new {
+                let make_buf = || {
+                    Buffer::new_slice::<u32>(
+                        &context.memory_allocator,
+                        &BufferCreateInfo {
+                            usage: BufferUsage::STORAGE_BUFFER | BufferUsage::TRANSFER_DST,
+                            ..default()
+                        },
+                        &AllocationCreateInfo {
+                            memory_type_filter: MemoryTypeFilter::PREFER_DEVICE,
+                            ..default()
+                        },
+                        pixel_count,
+                    )
+                };
+                *slot = Some(ScatterBuffers {
+                    extent: [w, h],
+                    depth_a: make_buf()?,
+                    color_a: make_buf()?,
+                    depth_b: make_buf()?,
+                    color_b: make_buf()?,
+                });
+            }
+            let b = slot.as_ref().unwrap();
+            (
+                b.depth_a.clone(),
+                b.color_a.clone(),
+                b.depth_b.clone(),
+                b.color_b.clone(),
+            )
+        };
+
+        let shadow_view_info = DescriptorImageInfo {
+            image_view: Some(&self.shadow_buffer),
+            ..default()
+        };
+        let scatter_layouts = self.scatter_depth_pipeline.layout().set_layouts();
+        let scatter_set1 = DescriptorSet::new(
+            &context.descriptor_set_allocator,
+            &scatter_layouts[1],
+            &[
+                WriteDescriptorSet::image_array(0, 0, &tex_infos),
+                WriteDescriptorSet::image(1, &sampler_info),
+                WriteDescriptorSet::image(2, &shadow_view_info),
+            ],
+            &[],
+        )?;
+
+        let run_scatter_pass = |commands: &mut Commands,
+                                uniforms: &ScatterUniforms,
+                                tiles: &[ScatterTile],
+                                depth_buf: &Subbuffer<[u32]>,
+                                color_buf: &Subbuffer<[u32]>|
+         -> Result {
+            commands
+                .fill_buffer(depth_buf.clone(), u32::MAX)?
+                .fill_buffer(color_buf.clone(), 0u32)?;
+            if tiles.is_empty() {
+                return Ok(());
+            }
+
+            let max_tex_w = tiles.iter().map(|t| t.tex_size[0]).max().unwrap_or(1);
+            let max_tex_h = tiles.iter().map(|t| t.tex_size[1]).max().unwrap_or(1);
+            let gx = max_tex_w.div_ceil(8);
+            let gy = max_tex_h.div_ceil(8);
+            let gz = tiles.len() as u32;
+
+            let u_buf = from_iter(context, BufferUsage::UNIFORM_BUFFER, [*uniforms])?;
+            let t_buf = from_iter(context, BufferUsage::STORAGE_BUFFER, tiles.iter().copied())?;
+            let set0 = DescriptorSet::new(
+                &context.descriptor_set_allocator,
+                &scatter_layouts[0],
+                &[
+                    WriteDescriptorSet::buffer(
+                        0,
+                        &DescriptorBufferInfo {
+                            buffer: Some(u_buf.buffer()),
+                            offset: u_buf.offset(),
+                            range: None,
+                        },
+                    ),
+                    WriteDescriptorSet::buffer(
+                        1,
+                        &DescriptorBufferInfo {
+                            buffer: Some(t_buf.buffer()),
+                            offset: t_buf.offset(),
+                            range: None,
+                        },
+                    ),
+                    WriteDescriptorSet::buffer(
+                        2,
+                        &DescriptorBufferInfo {
+                            buffer: Some(depth_buf.buffer()),
+                            offset: depth_buf.offset(),
+                            range: None,
+                        },
+                    ),
+                    WriteDescriptorSet::buffer(
+                        3,
+                        &DescriptorBufferInfo {
+                            buffer: Some(color_buf.buffer()),
+                            offset: color_buf.offset(),
+                            range: None,
+                        },
+                    ),
+                ],
+                &[],
+            )?;
+
+            commands
+                .bind_pipeline_compute(self.scatter_depth_pipeline.clone())?
+                .bind_descriptor_sets(
+                    PipelineBindPoint::Compute,
+                    self.scatter_depth_pipeline.layout().clone(),
+                    0,
+                    (set0.clone(), scatter_set1.clone()),
+                )?;
+            unsafe {
+                commands.dispatch([gx, gy, gz])?;
+            }
+
+            commands
+                .bind_pipeline_compute(self.scatter_color_pipeline.clone())?
+                .bind_descriptor_sets(
+                    PipelineBindPoint::Compute,
+                    self.scatter_color_pipeline.layout().clone(),
+                    0,
+                    (set0, scatter_set1.clone()),
+                )?;
+            unsafe {
+                commands.dispatch([gx, gy, gz])?;
+            }
+            Ok(())
+        };
+
+        run_scatter_pass(commands, uniforms_a, tiles_a, &depth_a, &color_a)?;
+        run_scatter_pass(commands, uniforms_b, tiles_b, &depth_b, &color_b)?;
+
+        // Pass 4: Resolve fullscreen pass -> target
+        let resolve_u = ResolveUniforms {
+            viewport_size: [w, h],
+            transition_blend,
+            _pad: 0.0,
+        };
+        let resolve_u_buf = from_iter(context, BufferUsage::UNIFORM_BUFFER, [resolve_u])?;
+        let resolve_layouts = self.resolve_pipeline.layout().set_layouts();
+        let resolve_set0 = DescriptorSet::new(
+            &context.descriptor_set_allocator,
+            &resolve_layouts[0],
+            &[
+                WriteDescriptorSet::buffer(
+                    0,
+                    &DescriptorBufferInfo {
+                        buffer: Some(resolve_u_buf.buffer()),
+                        offset: resolve_u_buf.offset(),
+                        range: None,
+                    },
+                ),
+                WriteDescriptorSet::buffer(
+                    1,
+                    &DescriptorBufferInfo {
+                        buffer: Some(color_a.buffer()),
+                        offset: color_a.offset(),
+                        range: None,
+                    },
+                ),
+                WriteDescriptorSet::buffer(
+                    2,
+                    &DescriptorBufferInfo {
+                        buffer: Some(color_b.buffer()),
+                        offset: color_b.offset(),
+                        range: None,
+                    },
+                ),
+            ],
+            &[],
+        )?;
+
+        commands
+            .begin_rendering(RenderingInfo {
+                color_attachments: vec![Some(RenderingAttachmentInfo {
+                    load_op: AttachmentLoadOp::Clear,
+                    store_op: AttachmentStoreOp::Store,
+                    clear_value: Some([0.04f32, 0.06, 0.08, 1.0].into()),
+                    ..RenderingAttachmentInfo::new(target)
+                })],
+                ..default()
+            })?
+            .set_viewport(
+                0,
+                [Viewport {
+                    extent: [w as f32, h as f32],
+                    ..default()
+                }]
+                .into_iter()
+                .collect(),
+            )?
+            .bind_pipeline_graphics(self.resolve_pipeline.clone())?
+            .bind_descriptor_sets(
+                PipelineBindPoint::Graphics,
+                self.resolve_pipeline.layout().clone(),
+                0,
+                resolve_set0,
+            )?;
+        unsafe {
+            commands.draw(3, 1, 0, 0)?;
         }
         commands.end_rendering()?;
 
