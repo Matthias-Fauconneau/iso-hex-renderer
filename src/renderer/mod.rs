@@ -44,7 +44,7 @@ use vulkano::{
 
 pub const SHADOW_BUFFER_SIZE: u32 = 1024;
 pub const SHADOW_FORMAT: Format = Format::R16_UNORM;
-pub const MAX_BINDLESS_TEXTURES: u32 = 1024;
+pub const MAX_BINDLESS_TEXTURES: u32 = 2048;
 
 #[repr(C)]
 #[derive(Clone, Copy, BufferContents, Vertex)]
@@ -159,7 +159,7 @@ pub struct TileTextureSet {
     pub albedo_id: u32,
     pub normal_id: u32,
     pub height_id: u32,
-    pub shadow_id: u32,
+    pub shadow_ids: [u32; 6],
     pub width: u32,
     pub height: u32,
     pub base_resolution: u32,
@@ -753,14 +753,20 @@ impl HexRenderer {
                     &[0],
                 )?);
 
-                let shadow_id = textures.len() as u32;
-                textures.push(load_texture_or_fallback(
-                    context,
-                    commands,
-                    &asset_dir.join(format!("{yaw}_shadow.ktx2")),
-                    Format::R8_UNORM,
-                    &[255],
-                )?);
+                let mut shadow_ids = [0u32; 6];
+                let legacy_shadow = asset_dir.join(format!("{yaw}_shadow.ktx2"));
+                for sun_rel in 0..6 {
+                    shadow_ids[sun_rel] = textures.len() as u32;
+                    let path = asset_dir.join(format!("{yaw}_shadow_{sun_rel}.ktx2"));
+                    let load_path = if path.exists() { &path } else { &legacy_shadow };
+                    textures.push(load_texture_or_fallback(
+                        context,
+                        commands,
+                        load_path,
+                        Format::R8_UNORM,
+                        &[255],
+                    )?);
+                }
 
                 let meta = load_tile_meta_or_default(&asset_dir.join(format!("{yaw}_meta.json")));
 
@@ -768,7 +774,7 @@ impl HexRenderer {
                     albedo_id,
                     normal_id,
                     height_id,
-                    shadow_id,
+                    shadow_ids,
                     width: meta.width,
                     height: meta.height,
                     base_resolution: meta.base_resolution,

@@ -79,11 +79,13 @@ for yaw in $yaws
     type -q image; and run image {$view_prefix}_world-y.png
     bench ctt run ctt --zstd {$view_prefix}_world-y.png -o $target/{$yaw}_height.ktx2 -f bc4 --input-color-space linear
 
-    # Per-yaw intra-tile shadow pass (sun rotated relative to tile yaw)
-    set -l light_yaw (math "180 + $yaw")
-    set -l shadow_png {$view_prefix}_{$light_yaw},{$light_pitch}_shadow.png
-    type -q image; and run image $shadow_png
-    bench ctt run ctt --zstd $shadow_png -o $target/{$yaw}_shadow.ktx2 -f bc4 --input-color-space linear
+    # Per-yaw intra-tile shadow passes for all 6 world-relative sun directions
+    for sun_rel in (seq 0 5)
+        set -l light_yaw (math "180 + $sun_rel * 60")
+        set -l shadow_png {$view_prefix}_{$light_yaw},{$light_pitch}_shadow.png
+        type -q image; and run image $shadow_png
+        bench ctt run ctt --zstd $shadow_png -o $target/{$yaw}_shadow_{$sun_rel}.ktx2 -f bc4 --input-color-space linear
+    end
 end
 
 set -l base $tmp/sun

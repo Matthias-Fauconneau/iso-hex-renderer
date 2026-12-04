@@ -32,7 +32,7 @@ struct ScatterTile {
 @group(0) @binding(2) var<storage, read_write> depth_buf: array<atomic<u32>>;
 @group(0) @binding(3) var<storage, read_write> color_buf: array<u32>;
 
-@group(1) @binding(0) var textures: binding_array<texture_2d<f32>, 1024>;
+@group(1) @binding(0) var textures: binding_array<texture_2d<f32>, 2048>;
 @group(1) @binding(1) var linear_sampler: sampler;
 @group(1) @binding(2) var shadow_buffer: texture_2d<f32>;
 

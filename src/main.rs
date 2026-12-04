@@ -243,6 +243,13 @@ impl Widget for App {
             (self.view_yaw_index, self.view_yaw_index, 0.0, 0.0, 0.0)
         };
 
+        let (sin_v, cos_v) = view_angle.sin_cos();
+        let sun_view = [
+            self.sun_dir[0] * cos_v + self.sun_dir[2] * sin_v,
+            self.sun_dir[1],
+            -self.sun_dir[0] * sin_v + self.sun_dir[2] * cos_v,
+        ];
+
         // World bounds -> [0, 1] shadow buffer UV
         let shadow_world_span = 24.0f32;
         let world_to_shadow_uv = [
@@ -254,7 +261,7 @@ impl Widget for App {
 
         let shadow_uniforms = ShadowUniforms {
             world_to_shadow_uv,
-            sun_dir: self.sun_dir,
+            sun_dir: sun_view,
             penumbra_scale: 0.08,
         };
 
@@ -266,7 +273,6 @@ impl Widget for App {
 
         let mut shadow_casters = Vec::with_capacity(self.cells.len());
         let sqrt3 = 3.0f32.sqrt();
-        let (sin_v, cos_v) = view_angle.sin_cos();
         let mut view_cells: Vec<(f32, f32, &HexCell)> = self
             .cells
             .iter()
@@ -335,7 +341,7 @@ impl Widget for App {
                         tex_a.albedo_id,
                         tex_a.normal_id,
                         tex_a.height_id,
-                        tex_a.shadow_id,
+                        tex_a.shadow_ids[cell.yaw_index % 6],
                     ],
                 });
 
@@ -356,7 +362,7 @@ impl Widget for App {
                         tex_b.albedo_id,
                         tex_b.normal_id,
                         tex_b.height_id,
-                        tex_b.shadow_id,
+                        tex_b.shadow_ids[cell.yaw_index % 6],
                     ],
                 });
             }
@@ -365,7 +371,7 @@ impl Widget for App {
                 viewport_size: [size.x, size.y],
                 camera_offset: cam_off_px,
                 world_to_shadow_uv,
-                sun_dir: self.sun_dir,
+                sun_dir: sun_view,
                 ambient_strength: 0.45,
                 sun_color: [1.0, 0.96, 0.88],
                 y_scale,
@@ -399,7 +405,7 @@ impl Widget for App {
                 view_proj_scale: [2.0 / width, 2.0 / height],
                 camera_offset: cam_off_px,
                 world_to_shadow_uv,
-                sun_dir: self.sun_dir,
+                sun_dir: sun_view,
                 ambient_strength: 0.45,
                 sun_color: [1.0, 0.96, 0.88],
                 y_scale,
@@ -451,7 +457,7 @@ impl Widget for App {
                     albedo_tex_id: tex.albedo_id,
                     normal_tex_id: tex.normal_id,
                     height_tex_id: tex.height_id,
-                    shadow_tex_id: tex.shadow_id,
+                    shadow_tex_id: tex.shadow_ids[cell.yaw_index % 6],
                 });
             }
 
