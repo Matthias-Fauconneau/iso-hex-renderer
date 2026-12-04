@@ -143,7 +143,7 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
         }
     }
 
-    if (sum_a < 2.0) {
+    if (sum_a < 0.5) {
         discard;
     }
 

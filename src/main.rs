@@ -23,7 +23,7 @@ use vulkano::{
     VulkanLibrary,
 };
 
-use world::{build_river_grid, print_used_tiles, HexCell};
+use world::{build_river_grid, print_used_tiles, rotate_axial_cw, HexCell};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -67,6 +67,7 @@ struct App {
     cells: Vec<HexCell>,
     camera_offset: [f32; 2],
     zoom: f32,
+    view_yaw_index: usize,
     dragging: bool,
     last_pointer: Option<int2>,
     sun_dir: [f32; 3],
@@ -78,8 +79,26 @@ fn normalize3(v: [f32; 3]) -> [f32; 3] {
     [v[0] / len, v[1] / len, v[2] / len]
 }
 
+fn parse_yaw_degrees(s: &str) -> std::result::Result<usize, String> {
+    let deg: i32 = s
+        .trim()
+        .parse()
+        .map_err(|_| format!("Invalid --yaw '{s}'. Expected a multiple of 60 degrees (0, 60, 120, 180, 240, 300)"))?;
+    if deg.rem_euclid(60) != 0 {
+        return Err(format!(
+            "Invalid --yaw '{s}'. Expected a multiple of 60 degrees (0, 60, 120, 180, 240, 300)"
+        ));
+    }
+    Ok((deg.rem_euclid(360) / 60) as usize)
+}
+
 impl App {
-    fn new(context: &Context, commands: &mut Commands, lighting_mode: LightingMode) -> Result<Self> {
+    fn new(
+        context: &Context,
+        commands: &mut Commands,
+        lighting_mode: LightingMode,
+        view_yaw_index: usize,
+    ) -> Result<Self> {
         let renderer = HexRenderer::new(context, commands, Path::new("assets/baked"))?;
         let cells = build_river_grid(4);
         // Sun at 13 deg zenith angle (77 deg elevation), matching bake.fish --light (180 + yaw, 90 - 13)
@@ -92,11 +111,31 @@ impl App {
             camera_offset: [0.0, 0.0],
             // Initial camera zoom must stay 1.0; frame the grid by adjusting BASE_TILE_PX instead.
             zoom: 1.0,
+            view_yaw_index: view_yaw_index % 6,
             dragging: false,
             last_pointer: None,
             sun_dir,
             lighting_mode,
         })
+    }
+
+    fn rotate_view_yaw(&mut self, delta_steps: isize) {
+        let step = delta_steps.rem_euclid(6) as usize;
+        if step == 0 {
+            return;
+        }
+        self.view_yaw_index = (self.view_yaw_index + step) % 6;
+
+        // Rotate camera_offset around the ground plane so view rotation orbits the screen center.
+        let sin_pitch = self.renderer.pitch.sin().max(1e-4);
+        let angle = (step as f32) * std::f32::consts::FRAC_PI_3;
+        let (sin_a, cos_a) = angle.sin_cos();
+        let ox = self.camera_offset[0];
+        let uy = self.camera_offset[1] / sin_pitch;
+        self.camera_offset = [
+            ox * cos_a - uy * sin_a,
+            (ox * sin_a + uy * cos_a) * sin_pitch,
+        ];
     }
 }
 
@@ -156,17 +195,35 @@ impl Widget for App {
         let mut shadow_casters = Vec::with_capacity(self.cells.len());
         let mut tiles = Vec::with_capacity(self.cells.len());
 
-        let row_dy = hex_w * (3.0f32.sqrt() * 0.5) * sin;
-        for cell in &self.cells {
-            let [_wx, wy, _wz] = cell.world_pos;
-            let sx = hex_w * (cell.q as f32 + cell.r as f32 * 0.5);
-            let sy = -row_dy * (cell.r as f32) + wy * tile_uniforms.y_scale;
-            let variant = &self.renderer.variants[cell.variant_index];
-            let tex = &variant.yaw_textures[cell.yaw_index % variant.yaw_textures.len()];
+        let mut view_cells: Vec<(i32, i32, &HexCell)> = self
+            .cells
+            .iter()
+            .map(|cell| {
+                let (vq, vr) = rotate_axial_cw(cell.q, cell.r, self.view_yaw_index);
+                (vq, vr, cell)
+            })
+            .collect();
+        // Painter's order in view space: top-to-bottom on screen (+vr is up, so draw highest vr first)
+        view_cells.sort_by_key(|&(vq, vr, _)| (-vr, vq));
 
-            let yaw_radians = (cell.yaw_index as f32) * std::f32::consts::FRAC_PI_3;
+        let sqrt3 = 3.0f32.sqrt();
+        let row_dy = hex_w * (sqrt3 * 0.5) * sin;
+        for (vq, vr, cell) in view_cells {
+            let wy = cell.world_pos[1];
+            let view_world_pos = [
+                sqrt3 * (vq as f32 + vr as f32 * 0.5),
+                wy,
+                1.5 * vr as f32,
+            ];
+            let sx = hex_w * (vq as f32 + vr as f32 * 0.5);
+            let sy = -row_dy * (vr as f32) + wy * tile_uniforms.y_scale;
+            let variant = &self.renderer.variants[cell.variant_index];
+            let display_yaw_index = (cell.yaw_index + self.view_yaw_index) % 6;
+            let tex = &variant.yaw_textures[display_yaw_index % variant.yaw_textures.len()];
+
+            let yaw_radians = (display_yaw_index as f32) * std::f32::consts::FRAC_PI_3;
             shadow_casters.push(ShadowCasterInstance {
-                caster_pos: cell.world_pos,
+                caster_pos: view_world_pos,
                 caster_height: cell.caster_height,
                 quad_size: [1.6, 1.6],
                 sdf_tex_id: variant.sdf_tex_id,
@@ -182,7 +239,7 @@ impl Widget for App {
 
             tiles.push(HexTileInstance {
                 screen_pos: [sx + offset_x, sy + offset_y],
-                world_pos: cell.world_pos,
+                world_pos: view_world_pos,
                 sprite_size: [sprite_w, sprite_h],
                 yaw_radians,
                 albedo_tex_id: tex.albedo_id,
@@ -240,9 +297,10 @@ impl Widget for App {
                     'd' => self.camera_offset[0] += step,
                     '=' | '+' => self.zoom = (self.zoom * 1.05).clamp(0.25, 4.0),
                     '-' => self.zoom = (self.zoom / 1.05).clamp(0.25, 4.0),
+                    'q' | 'Q' => self.rotate_view_yaw(-1),
+                    'e' | 'E' => self.rotate_view_yaw(1),
                     'm' => {
                         self.lighting_mode = self.lighting_mode.next();
-                        println!("Lighting mode: {}", self.lighting_mode.as_str());
                     }
                     _ => return Ok(false),
                 }
@@ -253,7 +311,7 @@ impl Widget for App {
     }
 }
 
-fn run_headless(lighting_mode: LightingMode) -> Result {
+fn run_headless(lighting_mode: LightingMode, view_yaw_index: usize) -> Result {
     let width = 1280u32;
     let height = 720u32;
 
@@ -315,7 +373,7 @@ fn run_headless(lighting_mode: LightingMode) -> Result {
         CommandBufferUsage::OneTimeSubmit,
     )?;
 
-    let mut app = App::new(&context, &mut commands, lighting_mode)?;
+    let mut app = App::new(&context, &mut commands, lighting_mode, view_yaw_index)?;
 
     let target_image = Image::new(
         &context.memory_allocator,
@@ -378,6 +436,7 @@ fn main() -> Result {
     let mut interactive = false;
     let mut list_tiles = false;
     let mut lighting_mode = LightingMode::Shadowed;
+    let mut view_yaw_index = 0usize;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -388,9 +447,11 @@ fn main() -> Result {
                        -i, --interactive                 Launch interactive window (default: headless output.png)\n  \
                        -l, --list-tiles                  List used tile variants after resolving the grid and exit\n  \
                            --mode <MODE>                 Lighting mode: albedo, diffuse-only, shadowed (default: shadowed)\n  \
+                           --yaw <DEG>                   Initial view yaw in degrees, multiple of 60 (default: 0)\n  \
                        -h, --help                        Show this help message\n\n\
                      Interactive controls:\n  \
                        WASD / Left-drag                  Pan camera\n  \
+                       q / e                             Rotate view yaw (-60° / +60°)\n  \
                        + / - / Scroll                    Zoom\n  \
                        m                                 Cycle lighting mode"
                 );
@@ -408,6 +469,16 @@ fn main() -> Result {
                 let val = &arg["--mode=".len()..];
                 lighting_mode = LightingMode::parse(val)?;
             }
+            "--yaw" => {
+                let val = args
+                    .next()
+                    .ok_or("Missing value for --yaw (expected multiple of 60 degrees)")?;
+                view_yaw_index = parse_yaw_degrees(&val)?;
+            }
+            _ if arg.starts_with("--yaw=") => {
+                let val = &arg["--yaw=".len()..];
+                view_yaw_index = parse_yaw_degrees(val)?;
+            }
             other => return Err(format!("Unknown argument: {other}").into()),
         }
     }
@@ -422,10 +493,10 @@ fn main() -> Result {
         run(
             "iso-hex-renderer",
             Box::new(move |context, commands| {
-                Ok(Box::new(App::new(context, commands, lighting_mode)?))
+                Ok(Box::new(App::new(context, commands, lighting_mode, view_yaw_index)?))
             }),
         )
     } else {
-        run_headless(lighting_mode)
+        run_headless(lighting_mode, view_yaw_index)
     }
 }

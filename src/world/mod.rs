@@ -52,6 +52,17 @@ pub fn rot6_left(mask: u8, steps: usize) -> u8 {
     ((m << s) | (m >> ((6 - s) % 6))) & 0b11_1111
 }
 
+/// Rotate pointy-top axial coordinates `(q, r)` clockwise on screen by `steps * 60°`.
+#[inline]
+pub fn rotate_axial_cw(q: i32, r: i32, steps: usize) -> (i32, i32) {
+    let mut vq = q;
+    let mut vr = r;
+    for _ in 0..(steps % 6) {
+        (vq, vr) = (vq + vr, -vq);
+    }
+    (vq, vr)
+}
+
 /// Resolve a 6-bit active river neighbor mask to `(variant_index, yaw_index)` where
 /// `rot6_left(CANONICAL_MASKS[variant_index], yaw_index) == (mask & 0b11_1111)`.
 pub fn resolve_river_variant(mask: u8) -> (usize, usize) {
@@ -255,5 +266,19 @@ mod tests {
         let summary = summarize_used_tiles(&cells);
         let total_counted: usize = summary.iter().map(|s| s.count).sum();
         assert_eq!(total_counted, cells.len());
+    }
+
+    #[test]
+    fn axial_cw_rotation_matches_hex_dirs_and_period_6() {
+        for (i, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
+            for steps in 0..6 {
+                assert_eq!(rotate_axial_cw(dq, dr, steps), HEX_DIRS[(i + steps) % 6]);
+            }
+        }
+        for q in -4..=4 {
+            for r in -4..=4 {
+                assert_eq!(rotate_axial_cw(q, r, 6), (q, r));
+            }
+        }
     }
 }

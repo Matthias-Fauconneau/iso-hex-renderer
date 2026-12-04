@@ -23,7 +23,7 @@ use vulkano::{
     pipeline::{
         graphics::{
             color_blend::{AttachmentBlend, BlendFactor, BlendOp, ColorBlendAttachmentState, ColorBlendState},
-            depth_stencil::{DepthState, DepthStencilState},
+            depth_stencil::{CompareOp, DepthState, DepthStencilState},
             input_assembly::{InputAssemblyState, PrimitiveTopology},
             multisample::MultisampleState,
             rasterization::{CullMode, RasterizationState},
@@ -426,7 +426,10 @@ impl HexRenderer {
                 }),
                 multisample_state: Some(&MultisampleState::default()),
                 depth_stencil_state: Some(&DepthStencilState {
-                    depth: Some(DepthState::simple()),
+                    depth: Some(DepthState {
+                        write_enable: true,
+                        compare_op: CompareOp::LessOrEqual,
+                    }),
                     ..default()
                 }),
                 color_blend_state: Some(&ColorBlendState {
