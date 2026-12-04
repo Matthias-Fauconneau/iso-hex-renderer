@@ -1,7 +1,16 @@
-package= { name= 'iso-hex-renderer', version= '0.1.0', edition= "2024" }
+[package]
+name = "iso-hex-renderer"
+version = "0.1.0"
+edition = "2024"
+default-run = "iso-hex-renderer"
 
 [dependencies]
 bytemuck= { version='*', features= ['derive'] }
+clap= { version= '4', features= ['derive'] }
+ctt= { version= '0.6.1', default-features= false, features= ['encoder-intel', 'encoder-bc7enc', 'ispc-prebuilt'] }
+gltf= '1.4.1'
+meval= '0.2.0'
+serde_json= '1'
 vector= { git='https://github.com/Matthias-Fauconneau/vector' }
 vulkano= { git= 'https://github.com/vulkano-rs/vulkano', default-features= false, features= ['macros'] }
 ui= { git= 'https://github.com/Matthias-Fauconneau/ui' }
