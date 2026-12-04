@@ -112,8 +112,13 @@ fn shade_subpixel(
     return vec4<f32>(lit_rgb, albedo.a);
 }
 
+struct FragmentOutput {
+    @location(0) color: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+};
+
 @fragment
-fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+fn fragment(in: VertexOutput) -> FragmentOutput {
     let du = dpdx(in.uv) * 0.25;
     let dv = dpdy(in.uv) * 0.25;
 
@@ -138,9 +143,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
-    if (sum_a < 0.05) {
+    if (sum_a < 2.0) {
         discard;
     }
 
-    return vec4<f32>(sum_rgb / sum_a, sum_a * 0.25);
+    let local_y = textureSample(textures[in.height_tex_id], linear_sampler, in.uv).r;
+    let pixel_world_y = in.world_base.y + local_y;
+    let depth = clamp(0.5 - pixel_world_y * 0.1, 0.0, 0.9999);
+
+    var out: FragmentOutput;
+    out.color = vec4<f32>(sum_rgb / sum_a, sum_a * 0.25);
+    out.depth = depth;
+    return out;
 }

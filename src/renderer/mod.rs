@@ -1,6 +1,6 @@
 pub mod ktx2_loader;
 
-use std::{path::Path, sync::Arc};
+use std::{cell::RefCell, path::Path, sync::Arc};
 use ui::{
     shader,
     vulkan::{
@@ -23,6 +23,7 @@ use vulkano::{
     pipeline::{
         graphics::{
             color_blend::{AttachmentBlend, BlendFactor, BlendOp, ColorBlendAttachmentState, ColorBlendState},
+            depth_stencil::{DepthState, DepthStencilState},
             input_assembly::{InputAssemblyState, PrimitiveTopology},
             multisample::MultisampleState,
             rasterization::{CullMode, RasterizationState},
@@ -117,6 +118,10 @@ pub struct TileTextureSet {
     pub normal_id: u32,
     pub height_id: u32,
     pub shadow_id: u32,
+    pub width: u32,
+    pub height: u32,
+    pub base_resolution: u32,
+    pub center_offset_px: [f32; 2],
 }
 
 pub struct TileVariant {
@@ -148,9 +153,66 @@ pub struct HexRenderer {
     quad_ib: Subbuffer<[u16]>,
     linear_sampler: Arc<Sampler>,
     shadow_buffer: Arc<ImageView>,
+    depth_buffer: RefCell<Option<Arc<ImageView>>>,
     textures: Vec<Arc<ImageView>>,
     pub variants: Vec<TileVariant>,
     pub pitch: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct TileMeta {
+    width: u32,
+    height: u32,
+    base_resolution: u32,
+    center_offset_px: [f32; 2],
+}
+
+impl Default for TileMeta {
+    fn default() -> Self {
+        Self {
+            width: 512,
+            height: 512,
+            base_resolution: 512,
+            center_offset_px: [0.0, 0.0],
+        }
+    }
+}
+
+fn load_tile_meta_or_default(path: &Path) -> TileMeta {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return TileMeta::default();
+    };
+    let mut meta = TileMeta::default();
+    for line in text.lines() {
+        let line = line.trim().trim_end_matches(',');
+        if let Some(val) = line.strip_prefix("\"width\":") {
+            if let Ok(v) = val.trim().parse::<u32>() {
+                meta.width = v;
+            }
+        } else if let Some(val) = line.strip_prefix("\"height\":") {
+            if let Ok(v) = val.trim().parse::<u32>() {
+                meta.height = v;
+            }
+        } else if let Some(val) = line.strip_prefix("\"base_resolution\":") {
+            if let Ok(v) = val.trim().parse::<u32>() {
+                meta.base_resolution = v;
+            }
+        }
+    }
+    if let Some(start) = text.find("\"center_offset_px\":") {
+        let rest = &text[start..];
+        if let (Some(l), Some(r)) = (rest.find('['), rest.find(']')) {
+            let inner = &rest[l + 1..r];
+            let nums: Vec<f32> = inner
+                .split(',')
+                .filter_map(|s| s.trim().parse::<f32>().ok())
+                .collect();
+            if nums.len() == 2 {
+                meta.center_offset_px = [nums[0], nums[1]];
+            }
+        }
+    }
+    meta
 }
 
 shader!(shadow_pass);
@@ -347,6 +409,10 @@ impl HexRenderer {
                     ..default()
                 }),
                 multisample_state: Some(&MultisampleState::default()),
+                depth_stencil_state: Some(&DepthStencilState {
+                    depth: Some(DepthState::simple()),
+                    ..default()
+                }),
                 color_blend_state: Some(&ColorBlendState {
                     attachments: &[ColorBlendAttachmentState {
                         blend: Some(AttachmentBlend::alpha()),
@@ -358,6 +424,7 @@ impl HexRenderer {
                 subpass: Some(
                     (&PipelineRenderingCreateInfo {
                         color_attachment_formats: &[Some(context.format)],
+                        depth_attachment_format: Some(Format::D32_SFLOAT),
                         ..default()
                     })
                         .into(),
@@ -467,11 +534,17 @@ impl HexRenderer {
                     &[255],
                 )?);
 
+                let meta = load_tile_meta_or_default(&asset_dir.join(format!("{yaw}_meta.json")));
+
                 yaw_textures.push(TileTextureSet {
                     albedo_id,
                     normal_id,
                     height_id,
                     shadow_id,
+                    width: meta.width,
+                    height: meta.height,
+                    base_resolution: meta.base_resolution,
+                    center_offset_px: meta.center_offset_px,
                 });
             }
 
@@ -507,6 +580,7 @@ impl HexRenderer {
             quad_ib,
             linear_sampler,
             shadow_buffer,
+            depth_buffer: RefCell::new(None),
             textures,
             variants,
             pitch,
@@ -609,7 +683,29 @@ impl HexRenderer {
         commands.end_rendering()?;
 
         // Pass 2: Hex Tile Pass -> target swapchain/dmabuf image
-        let [w, h, _] = target.image().extent().map(|v| v as f32);
+        let extent = target.image().extent();
+        let [w, h, _] = extent.map(|v| v as f32);
+        let depth_view = {
+            let mut slot = self.depth_buffer.borrow_mut();
+            let needs_new = slot
+                .as_ref()
+                .is_none_or(|v| v.image().extent() != extent);
+            if needs_new {
+                let depth_img = Image::new(
+                    &context.memory_allocator,
+                    &ImageCreateInfo {
+                        image_type: ImageType::Dim2d,
+                        format: Format::D32_SFLOAT,
+                        extent,
+                        usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT,
+                        ..default()
+                    },
+                    &default(),
+                )?;
+                *slot = Some(ImageView::new_default(&depth_img)?);
+            }
+            slot.as_ref().unwrap().clone()
+        };
         let hex_u_buf = from_iter(context, BufferUsage::UNIFORM_BUFFER, [*tile_uniforms])?;
         let hex_u_info = DescriptorBufferInfo {
             buffer: Some(hex_u_buf.buffer()),
@@ -646,6 +742,12 @@ impl HexRenderer {
                     clear_value: Some([0.04f32, 0.06, 0.08, 1.0].into()),
                     ..RenderingAttachmentInfo::new(target)
                 })],
+                depth_attachment: Some(RenderingAttachmentInfo {
+                    load_op: AttachmentLoadOp::Clear,
+                    store_op: AttachmentStoreOp::DontCare,
+                    clear_value: Some(1.0f32.into()),
+                    ..RenderingAttachmentInfo::new(depth_view)
+                }),
                 ..default()
             })?
             .set_viewport(

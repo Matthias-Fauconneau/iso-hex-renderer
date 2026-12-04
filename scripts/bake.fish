@@ -1,4 +1,9 @@
 #!/usr/bin/env fish
+argparse 'n/dry-run' 'glbviewer=' -- $argv; or exit $status
+set -l glbviewer_bin glbviewer
+if set -q _flag_glbviewer[1]
+    set glbviewer_bin $_flag_glbviewer[1]
+end
 set -l name (string replace -r '.glb$' '' (basename $argv[1]))
 set -l res 512
 set -l sun 180,(math 90-13) # south, 13° latitude
@@ -19,7 +24,7 @@ mkdir -p $tmp
 mkdir -p $target
 echo $pitch > $target/pitch
 
-set -g _dry_run (contains -- --dry-run $argv; or contains -- -n $argv; and echo 1)
+set -g _dry_run (set -q _flag_dry_run[1]; and echo 1)
 set -g _queued_cmds
 
 function run
@@ -56,12 +61,14 @@ for yaw in $yaws
 end
 
 set -l base $tmp/tile
-find $tmp -maxdepth 1 -name '*.png' -delete
-bench render run glbviewer $glb --ortho $view_args --mode albedo --mode normals --mode world-y --output {$base}"_{view}_{mode}.png" --scale "1/2/$scale" --size $res
-bench render run glbviewer $glb --ortho $view_args $light_args --mode shadow --output {$base}"_{view}_{light}_{mode}.png" --scale "1/2/$scale" --size $res
+find $tmp -maxdepth 1 \( -name '*.png' -o -name '*.json' \) -delete
+bench render run $glbviewer_bin $glb --ortho $view_args --mode albedo --mode normals --mode world-y --output {$base}"_{view}_{mode}.png" --scale "1/2/$scale" --resolution $res
+bench render run $glbviewer_bin $glb --ortho $view_args $light_args --mode shadow --output {$base}"_{view}_{light}_{mode}.png" --scale "1/2/$scale" --resolution $res
 
 for yaw in $yaws
     set -l view_prefix {$base}_{$yaw},{$pitch}
+
+    run cp {$view_prefix}_albedo.json $target/{$yaw}_meta.json
 
     type -q image; and run image {$view_prefix}_albedo.png
     bench ctt run ctt --zstd {$view_prefix}_albedo.png -o $target/{$yaw}_albedo.ktx2 -f intel_bc7 --input-color-space srgb --mipmap --mipmap-count 5 --mipmap-filter lanczos3
@@ -89,7 +96,7 @@ set -l ceil_size (math -s 0 -m ceiling "2/sqrt(3)*$res")
 set -l tight (math 'sqrt(3)/2')
 echo "$ceil_size/$size*$tight"
 set -l correct (math "$ceil_size/$size*$tight")
-bench render run glbviewer $glb --ortho --view $sun --light $sun --mode lit --mode world-y --output {$base}"_{mode}.png" --scale "$correct/2/$scale" --size $ceil_size
+bench render run $glbviewer_bin $glb --ortho --view $sun --light $sun --mode lit --mode world-y --output {$base}"_{mode}.png" --scale "$correct/2/$scale" --size $ceil_size
 type -q image; and run image {$base}_lit.png
 bench magick run magick {$base}_lit.png -alpha extract -bordercolor black -border 20 -threshold 50% -depth 16 \
   \( +clone -morphology Distance Euclidean:4,16! \) \

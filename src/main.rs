@@ -174,10 +174,16 @@ impl Widget for App {
                 yaw_radians,
             });
 
+            let meta_scale = tile_px / tex.base_resolution.max(1) as f32;
+            let sprite_w = tex.width as f32 * meta_scale;
+            let sprite_h = tex.height as f32 * meta_scale;
+            let offset_x = tex.center_offset_px[0] * meta_scale;
+            let offset_y = tex.center_offset_px[1] * meta_scale;
+
             tiles.push(HexTileInstance {
-                screen_pos: [sx, sy],
+                screen_pos: [sx + offset_x, sy + offset_y],
                 world_pos: cell.world_pos,
-                sprite_size: [tile_px, tile_px],
+                sprite_size: [sprite_w, sprite_h],
                 yaw_radians,
                 albedo_tex_id: tex.albedo_id,
                 normal_tex_id: tex.normal_id,
