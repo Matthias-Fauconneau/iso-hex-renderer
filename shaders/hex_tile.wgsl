@@ -45,6 +45,7 @@ struct VertexOutput {
     @location(3) yaw_radians: f32,
     @location(4) @interpolate(flat) tex_ids_a: vec4<u32>,
     @location(5) @interpolate(flat) tex_ids_b: vec4<u32>,
+    @location(6) @interpolate(flat) sprite_sizes: vec4<f32>,
 };
 
 fn inv_iso_rotate(rel_px: vec2<f32>, sin_cos: vec2<f32>, sin_pitch: f32) -> vec2<f32> {
@@ -84,8 +85,31 @@ fn vertex(in: VertexInput) -> VertexOutput {
     out.yaw_radians = in.yaw_radians;
     out.tex_ids_a = in.tex_ids_a;
     out.tex_ids_b = in.tex_ids_b;
+    out.sprite_sizes = in.sprite_sizes;
 
     return out;
+}
+
+fn reproject_uv(
+    uv_0: vec2<f32>,
+    height_tex_id: u32,
+    sin_cos: vec2<f32>,
+    sprite_size: vec2<f32>,
+) -> vec2<f32> {
+    let h_dir = (u.y_scale / sprite_size) * vec2<f32>(sin_cos.x / u.sin_pitch, sin_cos.y - 1.0);
+    var uv = uv_0;
+    for (var i = 0u; i < 3u; i = i + 1u) {
+        let h_raw = textureSampleLevel(
+            textures[height_tex_id],
+            linear_sampler,
+            clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)),
+            0.0,
+        ).r;
+        let h = max(pow(h_raw, 2.2) - 0.025, 0.0);
+        let next_uv = uv_0 + h * h_dir;
+        uv = mix(uv, next_uv, 0.75);
+    }
+    return uv;
 }
 
 fn shade_subpixel(
@@ -101,11 +125,8 @@ fn shade_subpixel(
 
     // 1. Sample Albedo (BC7 sRGB -> hardware automatically decodes to linear RGB)
     let albedo = textureSample(textures[tex_ids.x], linear_sampler, safe_uv);
-    if (!in_bounds) {
-        return vec4<f32>(0.0);
-    }
     if (u.lighting_mode == 0u) {
-        return albedo;
+        return select(vec4<f32>(0.0), albedo, in_bounds);
     }
 
     // 2. Unpack BC5 World Normal (X, Z) and reconstruct Y (Up)
@@ -141,7 +162,7 @@ fn shade_subpixel(
     let ambient = mix(u.ground_ambient, u.sky_ambient, world_normal.y * 0.5 + 0.5) * u.ambient_strength;
 
     let lit_rgb = albedo.rgb * (direct + ambient);
-    return vec4<f32>(lit_rgb, albedo.a);
+    return select(vec4<f32>(0.0), vec4<f32>(lit_rgb, albedo.a), in_bounds);
 }
 
 fn shade_tile_tex(
@@ -189,14 +210,21 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     let cos_yaw = cos(in.yaw_radians);
     let sin_yaw = sin(in.yaw_radians);
 
-    let premul_a = shade_tile_tex(in.world_base, in.tex_ids_a, in.uv_a, du_a, dv_a, sun_dir_norm, cos_yaw, sin_yaw);
-    let local_y_a = textureSample(textures[in.tex_ids_a.z], linear_sampler, clamp(in.uv_a, vec2<f32>(0.0), vec2<f32>(1.0))).r;
+    var uv_a = in.uv_a;
+    var uv_b = in.uv_b;
+    if (u.transition_blend > 0.0001) {
+        uv_a = reproject_uv(in.uv_a, in.tex_ids_a.z, u.rot_a_sin_cos, in.sprite_sizes.xy);
+        uv_b = reproject_uv(in.uv_b, in.tex_ids_b.z, u.rot_b_sin_cos, in.sprite_sizes.zw);
+    }
+
+    let premul_a = shade_tile_tex(in.world_base, in.tex_ids_a, uv_a, du_a, dv_a, sun_dir_norm, cos_yaw, sin_yaw);
+    let local_y_a = textureSample(textures[in.tex_ids_a.z], linear_sampler, clamp(uv_a, vec2<f32>(0.0), vec2<f32>(1.0))).r;
 
     var premul = premul_a;
     var local_y = local_y_a;
     if (u.transition_blend > 0.0001) {
-        let premul_b = shade_tile_tex(in.world_base, in.tex_ids_b, in.uv_b, du_b, dv_b, sun_dir_norm, cos_yaw, sin_yaw);
-        let local_y_b = textureSample(textures[in.tex_ids_b.z], linear_sampler, clamp(in.uv_b, vec2<f32>(0.0), vec2<f32>(1.0))).r;
+        let premul_b = shade_tile_tex(in.world_base, in.tex_ids_b, uv_b, du_b, dv_b, sun_dir_norm, cos_yaw, sin_yaw);
+        let local_y_b = textureSample(textures[in.tex_ids_b.z], linear_sampler, clamp(uv_b, vec2<f32>(0.0), vec2<f32>(1.0))).r;
         premul = mix(premul_a, premul_b, u.transition_blend);
         local_y = mix(local_y_a, local_y_b, u.transition_blend);
     }

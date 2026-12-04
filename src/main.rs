@@ -119,17 +119,15 @@ fn normalize3(v: [f32; 3]) -> [f32; 3] {
     [v[0] / len, v[1] / len, v[2] / len]
 }
 
-fn parse_yaw_degrees(s: &str) -> std::result::Result<usize, String> {
-    let deg: i32 = s
+fn parse_yaw_degrees(s: &str) -> std::result::Result<f32, String> {
+    let deg: f32 = s
         .trim()
         .parse()
-        .map_err(|_| format!("Invalid --yaw '{s}'. Expected a multiple of 60 degrees (0, 60, 120, 180, 240, 300)"))?;
-    if deg.rem_euclid(60) != 0 {
-        return Err(format!(
-            "Invalid --yaw '{s}'. Expected a multiple of 60 degrees (0, 60, 120, 180, 240, 300)"
-        ));
+        .map_err(|_| format!("Invalid --yaw '{s}'. Expected a finite angle in degrees"))?;
+    if !deg.is_finite() {
+        return Err(format!("Invalid --yaw '{s}'. Expected a finite angle in degrees"));
     }
-    Ok((deg.rem_euclid(360) / 60) as usize)
+    Ok(deg.rem_euclid(360.0))
 }
 
 impl App {
@@ -137,7 +135,7 @@ impl App {
         context: &Context,
         commands: &mut Commands,
         lighting_mode: LightingMode,
-        view_yaw_index: usize,
+        initial_yaw_deg: f32,
     ) -> Result<Self> {
         let renderer = HexRenderer::new(context, commands, Path::new("assets/baked"))?;
         let cells = build_river_grid(4);
@@ -145,17 +143,23 @@ impl App {
         let elev = (90.0f32 - 13.0f32).to_radians();
         let sun_dir = normalize3([0.0, elev.sin(), elev.cos()]);
 
+        let nearest_step = (initial_yaw_deg / 60.0).round() as isize;
+        let snapped_deg = (nearest_step as f32) * 60.0;
+        let is_exact_step = (initial_yaw_deg - snapped_deg).abs() < 1e-3;
+        let view_yaw_index = nearest_step.rem_euclid(6) as usize;
+        let drag_angle = initial_yaw_deg.to_radians();
+
         Ok(Self {
             renderer,
             cells,
             camera_offset: [0.0, 0.0],
             // Initial camera zoom must stay 1.0; frame the grid by adjusting BASE_TILE_PX instead.
             zoom: 1.0,
-            view_yaw_index: view_yaw_index % 6,
+            view_yaw_index,
             yaw_transition: None,
             dragging: false,
-            rotating: false,
-            drag_angle: (view_yaw_index % 6) as f32 * FRAC_PI_3,
+            rotating: !is_exact_step,
+            drag_angle,
             last_pointer: None,
             sun_dir,
             lighting_mode,
@@ -460,7 +464,7 @@ impl Widget for App {
     }
 }
 
-fn run_headless(lighting_mode: LightingMode, view_yaw_index: usize) -> Result {
+fn run_headless(lighting_mode: LightingMode, initial_yaw_deg: f32) -> Result {
     let width = 1280u32;
     let height = 720u32;
 
@@ -522,7 +526,7 @@ fn run_headless(lighting_mode: LightingMode, view_yaw_index: usize) -> Result {
         CommandBufferUsage::OneTimeSubmit,
     )?;
 
-    let mut app = App::new(&context, &mut commands, lighting_mode, view_yaw_index)?;
+    let mut app = App::new(&context, &mut commands, lighting_mode, initial_yaw_deg)?;
 
     let target_image = Image::new(
         &context.memory_allocator,
@@ -585,7 +589,7 @@ fn main() -> Result {
     let mut interactive = false;
     let mut list_tiles = false;
     let mut lighting_mode = LightingMode::Shadowed;
-    let mut view_yaw_index = 0usize;
+    let mut initial_yaw_deg = 0.0f32;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -596,7 +600,7 @@ fn main() -> Result {
                        -i, --interactive                 Launch interactive window (default: headless output.png)\n  \
                        -l, --list-tiles                  List used tile variants after resolving the grid and exit\n  \
                            --mode <MODE>                 Lighting mode: albedo, diffuse-only, shadowed (default: shadowed)\n  \
-                           --yaw <DEG>                   Initial view yaw in degrees, multiple of 60 (default: 0)\n  \
+                           --yaw <DEG>                   Initial view yaw in degrees (default: 0)\n  \
                        -h, --help                        Show this help message\n\n\
                      Interactive controls:\n  \
                        WASD / Left-drag                  Pan camera\n  \
@@ -621,12 +625,12 @@ fn main() -> Result {
             "--yaw" => {
                 let val = args
                     .next()
-                    .ok_or("Missing value for --yaw (expected multiple of 60 degrees)")?;
-                view_yaw_index = parse_yaw_degrees(&val)?;
+                    .ok_or("Missing value for --yaw (expected angle in degrees)")?;
+                initial_yaw_deg = parse_yaw_degrees(&val)?;
             }
             _ if arg.starts_with("--yaw=") => {
                 let val = &arg["--yaw=".len()..];
-                view_yaw_index = parse_yaw_degrees(val)?;
+                initial_yaw_deg = parse_yaw_degrees(val)?;
             }
             other => return Err(format!("Unknown argument: {other}").into()),
         }
@@ -642,11 +646,11 @@ fn main() -> Result {
         run(
             "iso-hex-renderer",
             Box::new(move |context, commands| {
-                Ok(Box::new(App::new(context, commands, lighting_mode, view_yaw_index)?))
+                Ok(Box::new(App::new(context, commands, lighting_mode, initial_yaw_deg)?))
             }),
         )
     } else {
-        run_headless(lighting_mode, view_yaw_index)
+        run_headless(lighting_mode, initial_yaw_deg)
     }
 }
 
