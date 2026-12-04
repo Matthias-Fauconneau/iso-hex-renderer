@@ -1,4 +1,5 @@
 pub mod ktx2_loader;
+pub mod mesh3d;
 
 use std::{cell::RefCell, path::Path, sync::Arc};
 use ui::{

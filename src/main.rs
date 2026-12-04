@@ -10,6 +10,10 @@ use std::{
     time::{Duration, Instant},
 };
 use renderer::{
+    mesh3d::{
+        build_iso_ortho_view_proj, build_sun_shadow_view_proj, Mesh3dCell, Mesh3dRenderer,
+        Mesh3dUniforms, GLB_TO_WORLD_SCALE,
+    },
     HexRenderer, HexTileInstance, HexTileUniforms, ScatterTile, ScatterUniforms,
     ShadowCasterInstance, ShadowUniforms,
 };
@@ -71,6 +75,42 @@ impl LightingMode {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RendererMode {
+    Sprite,
+    Scatter,
+    Mesh3d,
+}
+
+impl RendererMode {
+    fn next(self) -> Self {
+        match self {
+            Self::Sprite => Self::Scatter,
+            Self::Scatter => Self::Mesh3d,
+            Self::Mesh3d => Self::Sprite,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Sprite => "sprite",
+            Self::Scatter => "scatter",
+            Self::Mesh3d => "3d",
+        }
+    }
+
+    fn parse(s: &str) -> std::result::Result<Self, String> {
+        match s {
+            "sprite" | "sprites" => Ok(Self::Sprite),
+            "scatter" => Ok(Self::Scatter),
+            "3d" | "mesh3d" => Ok(Self::Mesh3d),
+            _ => Err(format!(
+                "Invalid --renderer '{s}'. Expected one of: sprite, scatter, 3d"
+            )),
+        }
+    }
+}
+
 struct YawTransition {
     from_angle: f32,
     to_angle: f32,
@@ -94,6 +134,8 @@ impl YawTransition {
 
 struct App {
     renderer: HexRenderer,
+    mesh3d_renderer: Option<Mesh3dRenderer>,
+    renderer_mode: RendererMode,
     cells: Vec<HexCell>,
     debug_world: bool,
     supersample: bool,
@@ -101,6 +143,7 @@ struct App {
     camera_offset: [f32; 2],
     zoom: f32,
     view_yaw_index: usize,
+    free_yaw: f32,
     yaw_transition: Option<YawTransition>,
     dragging: bool,
     rotating: bool,
@@ -160,11 +203,17 @@ impl App {
         context: &Context,
         commands: &mut Commands,
         lighting_mode: LightingMode,
+        renderer_mode: RendererMode,
         initial_yaw_deg: f32,
         debug_world: bool,
         supersample: bool,
     ) -> Result<Self> {
         let renderer = HexRenderer::new(context, commands, Path::new("assets/baked"))?;
+        let mesh3d_renderer = if renderer_mode == RendererMode::Mesh3d {
+            Some(Mesh3dRenderer::new(context, commands, Path::new("assets"))?)
+        } else {
+            None
+        };
         let cells = if debug_world {
             build_debug_grid(DEFAULT_WORLD_RADIUS)
         } else {
@@ -182,6 +231,8 @@ impl App {
 
         Ok(Self {
             renderer,
+            mesh3d_renderer,
+            renderer_mode,
             cells,
             debug_world,
             supersample,
@@ -189,9 +240,10 @@ impl App {
             // Initial camera zoom must stay 1.0; frame the grid by adjusting BASE_TILE_PX instead.
             zoom: 1.0,
             view_yaw_index,
+            free_yaw: drag_angle,
             yaw_transition: None,
             dragging: false,
-            rotating: !is_exact_step,
+            rotating: !is_exact_step && renderer_mode != RendererMode::Mesh3d,
             drag_angle,
             last_pointer: None,
             sun_dir,
@@ -205,6 +257,7 @@ impl App {
         } else {
             match &self.yaw_transition {
                 Some(tr) => tr.current_angle(now),
+                None if self.renderer_mode == RendererMode::Mesh3d => self.free_yaw,
                 None => (self.view_yaw_index as f32) * FRAC_PI_3,
             }
         }
@@ -217,6 +270,21 @@ impl App {
         let now = Instant::now();
         let from_angle = self.current_view_angle(now);
         self.rotating = false;
+        if self.renderer_mode == RendererMode::Mesh3d {
+            let base_target = match &self.yaw_transition {
+                Some(tr) => tr.to_angle,
+                None => self.free_yaw,
+            };
+            let to_angle = base_target + (delta_steps as f32) * FRAC_PI_3;
+            self.free_yaw = to_angle;
+            self.yaw_transition = Some(YawTransition {
+                from_angle,
+                to_angle,
+                start_time: now,
+                duration: Duration::from_millis(240),
+            });
+            return;
+        }
         let base_target = match &self.yaw_transition {
             Some(tr) => tr.to_angle,
             None => (self.view_yaw_index as f32) * FRAC_PI_3,
@@ -293,6 +361,55 @@ impl Widget for App {
             screen_camera_offset[1] * viewport_scale * self.zoom,
         ];
 
+        if self.renderer_mode == RendererMode::Mesh3d {
+            if self.mesh3d_renderer.is_none() {
+                self.mesh3d_renderer = Some(Mesh3dRenderer::new(
+                    context,
+                    commands,
+                    Path::new("assets"),
+                )?);
+            }
+            let mesh3d = self.mesh3d_renderer.as_ref().unwrap();
+            let sun_dir_3d = [self.sun_dir[0], self.sun_dir[1], -self.sun_dir[2]];
+            let view_proj = build_iso_ortho_view_proj(
+                width,
+                height,
+                tile_px,
+                pitch,
+                view_angle,
+                cam_off_px,
+            );
+            let uniforms = Mesh3dUniforms {
+                view_proj,
+                shadow_view_proj: build_sun_shadow_view_proj(sun_dir_3d, view_proj),
+                sun_dir: sun_dir_3d,
+                ambient_strength: 0.45,
+                sun_color: [1.0, 0.96, 0.88],
+                lighting_mode: self.lighting_mode as u32,
+                sky_ambient: [0.55, 0.72, 0.95],
+                glb_to_world: GLB_TO_WORLD_SCALE,
+                ground_ambient: [0.28, 0.24, 0.18],
+                _pad: 0.0,
+            };
+            let mesh_cells: Vec<Mesh3dCell> = self
+                .cells
+                .iter()
+                .map(|c| Mesh3dCell {
+                    variant_index: c.variant_index,
+                    world_pos: [c.world_pos[0], c.world_pos[1], -c.world_pos[2]],
+                    yaw_index: c.yaw_index,
+                })
+                .collect();
+            return mesh3d.render(
+                context,
+                commands,
+                target,
+                &uniforms,
+                &mesh_cells,
+                u64::from(self.debug_world),
+            );
+        }
+
         let mut shadow_casters = Vec::with_capacity(self.cells.len());
         let sqrt3 = 3.0f32.sqrt();
         let mut view_cells: Vec<(f32, f32, &HexCell)> = self
@@ -311,7 +428,7 @@ impl Widget for App {
 
         let row_dy = hex_w * (sqrt3 * 0.5) * sin;
 
-        if is_rotating {
+        if self.renderer_mode == RendererMode::Scatter || is_rotating {
             // Supersample scatter at >= 256px/tile (up to 3840x2400) to avoid max-pooling dilation on thin foliage,
             // and cap at 512px/tile (1:1 with baked sprites) when zoomed in.
             let desired_scale = if tile_px < 256.0 {
@@ -556,15 +673,20 @@ impl Widget for App {
                 } else if self.rotating {
                     self.rotating = false;
                     self.last_pointer = if self.dragging { Some(position) } else { None };
-                    let nearest_step = (self.drag_angle / FRAC_PI_3).round() as isize;
-                    self.view_yaw_index = nearest_step.rem_euclid(6) as usize;
-                    let to_angle = (nearest_step as f32) * FRAC_PI_3;
-                    self.yaw_transition = Some(YawTransition {
-                        from_angle: self.drag_angle,
-                        to_angle,
-                        start_time: now,
-                        duration: Duration::from_millis(180),
-                    });
+                    if self.renderer_mode == RendererMode::Mesh3d {
+                        self.free_yaw = self.drag_angle;
+                        self.yaw_transition = None;
+                    } else {
+                        let nearest_step = (self.drag_angle / FRAC_PI_3).round() as isize;
+                        self.view_yaw_index = nearest_step.rem_euclid(6) as usize;
+                        let to_angle = (nearest_step as f32) * FRAC_PI_3;
+                        self.yaw_transition = Some(YawTransition {
+                            from_angle: self.drag_angle,
+                            to_angle,
+                            start_time: now,
+                            duration: Duration::from_millis(180),
+                        });
+                    }
                     Ok(true)
                 } else {
                     Ok(false)
@@ -609,6 +731,21 @@ impl Widget for App {
                     'm' => {
                         self.lighting_mode = self.lighting_mode.next();
                     }
+                    'r' => {
+                        let now = Instant::now();
+                        let cur_angle = self.current_view_angle(now);
+                        let next_mode = self.renderer_mode.next();
+                        if next_mode == RendererMode::Mesh3d {
+                            self.free_yaw = cur_angle;
+                        } else if self.renderer_mode == RendererMode::Mesh3d {
+                            let nearest_step = (cur_angle / FRAC_PI_3).round() as isize;
+                            self.view_yaw_index = nearest_step.rem_euclid(6) as usize;
+                        }
+                        self.rotating = false;
+                        self.yaw_transition = None;
+                        self.renderer_mode = next_mode;
+                        println!("Renderer: {}", self.renderer_mode.as_str());
+                    }
                     'f' => {
                         self.supersample = !self.supersample;
                         println!("2x2 supersampling: {}", if self.supersample { "on" } else { "off" });
@@ -637,6 +774,7 @@ impl Widget for App {
 
 fn run_headless(
     lighting_mode: LightingMode,
+    renderer_mode: RendererMode,
     initial_yaw_deg: f32,
     debug_world: bool,
     supersample: bool,
@@ -702,7 +840,7 @@ fn run_headless(
         CommandBufferUsage::OneTimeSubmit,
     )?;
 
-    let mut app = App::new(&context, &mut commands, lighting_mode, initial_yaw_deg, debug_world, supersample)?;
+    let mut app = App::new(&context, &mut commands, lighting_mode, renderer_mode, initial_yaw_deg, debug_world, supersample)?;
 
     let target_image = Image::new(
         &context.memory_allocator,
@@ -764,6 +902,7 @@ fn main() -> Result {
     let mut interactive = false;
     let mut list_tiles = false;
     let mut lighting_mode = LightingMode::Shadowed;
+    let mut renderer_mode = RendererMode::Sprite;
     let mut initial_yaw_deg = 0.0f32;
     let mut debug_world = false;
     let mut supersample = true;
@@ -779,6 +918,7 @@ fn main() -> Result {
                        -i, --interactive                 Launch interactive window (default: headless output.png)\n  \
                        -l, --list-tiles                  List used tile variants after resolving the grid and exit\n  \
                            --mode <MODE>                 Lighting mode: albedo, diffuse-only, shadowed (default: shadowed)\n  \
+                           --renderer <MODE>             Renderer: sprite, scatter, 3d (default: sprite)\n  \
                            --yaw <DEG>                   Initial view yaw in degrees (default: 0)\n  \
                            --debug-world                 Load the debug colored primitive world instead of mangroves\n  \
                            --no-supersample              Disable 2x2 supersampling in the standard renderer\n  \
@@ -790,6 +930,7 @@ fn main() -> Result {
                        q / e / Right-drag                Rotate view yaw\n  \
                        + / - / Scroll                    Zoom\n  \
                        m                                 Cycle lighting mode\n  \
+                       r                                 Cycle renderer (sprite / scatter / 3d)\n  \
                        f                                 Toggle 2x2 supersampling\n  \
                        t                                 Toggle debug primitive world"
                 );
@@ -808,6 +949,16 @@ fn main() -> Result {
             _ if arg.starts_with("--mode=") => {
                 let val = &arg["--mode=".len()..];
                 lighting_mode = LightingMode::parse(val)?;
+            }
+            "--renderer" => {
+                let val = args
+                    .next()
+                    .ok_or("Missing value for --renderer (expected: sprite, scatter, 3d)")?;
+                renderer_mode = RendererMode::parse(&val)?;
+            }
+            _ if arg.starts_with("--renderer=") => {
+                let val = &arg["--renderer=".len()..];
+                renderer_mode = RendererMode::parse(val)?;
             }
             "--yaw" => {
                 let val = args
@@ -853,11 +1004,11 @@ fn main() -> Result {
         run(
             "iso-hex-renderer",
             Box::new(move |context, commands| {
-                Ok(Box::new(App::new(context, commands, lighting_mode, initial_yaw_deg, debug_world, supersample)?))
+                Ok(Box::new(App::new(context, commands, lighting_mode, renderer_mode, initial_yaw_deg, debug_world, supersample)?))
             }),
         )
     } else {
-        run_headless(lighting_mode, initial_yaw_deg, debug_world, supersample, resolution, &out_path)
+        run_headless(lighting_mode, renderer_mode, initial_yaw_deg, debug_world, supersample, resolution, &out_path)
     }
 }
 
@@ -888,5 +1039,43 @@ mod tests {
         let back = rotate_iso(r, -FRAC_PI_3, sin_pitch);
         assert!((back[0] - v[0]).abs() < 1e-4);
         assert!((back[1] - v[1]).abs() < 1e-4);
+    }
+
+    #[test]
+    fn ortho_view_proj_matches_25d_screen_mapping() {
+        let width = 1280.0;
+        let height = 720.0;
+        let tile_px = 512.0 * (height / REF_HEIGHT);
+        let pitch = std::f32::consts::FRAC_PI_4;
+        let view_angle = 0.42f32;
+        let cam_off = [15.0f32, -8.0f32];
+        let vp = build_iso_ortho_view_proj(width, height, tile_px, pitch, view_angle, cam_off);
+
+        let world = [2.3f32, 0.7f32, -1.5f32];
+        let world_3d = [world[0], world[1], -world[2]];
+        let (sin_v, cos_v) = view_angle.sin_cos();
+        let vx = world[0] * cos_v + world[2] * sin_v;
+        let vz = -world[0] * sin_v + world[2] * cos_v;
+        let sqrt3 = 3.0f32.sqrt();
+        let sx = (tile_px / sqrt3) * vx;
+        let sy = (tile_px * sqrt3 * 0.5 * pitch.sin() / 1.5) * vz
+            + world[1] * (tile_px / sqrt3) * pitch.cos();
+        let expected_ndc_x = (sx - cam_off[0]) * (2.0 / width);
+        let expected_clip_y = (sy + cam_off[1]) * (2.0 / height);
+
+        let clip_x = vp[0][0] * world_3d[0] + vp[1][0] * world_3d[1] + vp[2][0] * world_3d[2] + vp[3][0];
+        let clip_y = vp[0][1] * world_3d[0] + vp[1][1] * world_3d[1] + vp[2][1] * world_3d[2] + vp[3][1];
+        assert!((clip_x - expected_ndc_x).abs() < 1e-5);
+        assert!((clip_y - expected_clip_y).abs() < 1e-5);
+    }
+
+    #[test]
+    fn renderer_mode_parse_and_cycle() {
+        assert_eq!(RendererMode::parse("sprite").unwrap(), RendererMode::Sprite);
+        assert_eq!(RendererMode::parse("scatter").unwrap(), RendererMode::Scatter);
+        assert_eq!(RendererMode::parse("3d").unwrap(), RendererMode::Mesh3d);
+        assert_eq!(RendererMode::Sprite.next(), RendererMode::Scatter);
+        assert_eq!(RendererMode::Scatter.next(), RendererMode::Mesh3d);
+        assert_eq!(RendererMode::Mesh3d.next(), RendererMode::Sprite);
     }
 }
