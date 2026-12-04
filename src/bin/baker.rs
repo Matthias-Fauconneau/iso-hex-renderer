@@ -52,7 +52,7 @@ use vulkano::{
             depth_stencil::{CompareOp, DepthState, DepthStencilState},
             input_assembly::InputAssemblyState,
             multisample::MultisampleState,
-            rasterization::{CullMode, RasterizationState},
+            rasterization::{CullMode, FrontFace, RasterizationState},
             subpass::PipelineRenderingCreateInfo,
             vertex_input::{Vertex, VertexDefinition},
             viewport::Viewport,
@@ -206,20 +206,19 @@ fn ortho_view_proj(
     near: f32,
     far: f32,
 ) -> [[f32; 4]; 4] {
-    let inv = rot.inverse();
-    let rx = inv.rotate_vec3([1.0, 0.0, 0.0]);
-    let ry = inv.rotate_vec3([0.0, 1.0, 0.0]);
-    let rz = inv.rotate_vec3([0.0, 0.0, 1.0]);
-    // View matrix: world -> camera space
+    let cx = rot.rotate_vec3([1.0, 0.0, 0.0]);
+    let cy = rot.rotate_vec3([0.0, 1.0, 0.0]);
+    let cz = rot.rotate_vec3([0.0, 0.0, 1.0]);
+    // View matrix: world -> camera space (rows are cx, cy, cz)
     let view = [
-        [rx[0], ry[0], rz[0], 0.0],
-        [rx[1], ry[1], rz[1], 0.0],
-        [rx[2], ry[2], rz[2], 0.0],
-        [-dot3(rx, eye), -dot3(ry, eye), -dot3(rz, eye), 1.0],
+        [cx[0], cy[0], cz[0], 0.0],
+        [cx[1], cy[1], cz[1], 0.0],
+        [cx[2], cy[2], cz[2], 0.0],
+        [-dot3(cx, eye), -dot3(cy, eye), -dot3(cz, eye), 1.0],
     ];
     // Vulkan ortho: x in [-1, 1], y flipped (-1 top, +1 bottom), z in [0, 1] for camera looking down -Z.
     let sx = 2.0 / width;
-    let sy = -2.0 / height;
+    let sy = 2.0 / height;
     let sz = -1.0 / (far - near);
     let tz = -near / (far - near);
     let proj = [
@@ -604,6 +603,8 @@ struct MeshVertex {
     normal: [f32; 3],
     #[format(R32G32_SFLOAT)]
     uv: [f32; 2],
+    #[format(R32G32B32A32_SFLOAT)]
+    color: [f32; 4],
 }
 
 #[repr(C)]
@@ -1478,6 +1479,10 @@ fn load_glb(
                     .read_tex_coords(0)
                     .map(|tc| tc.into_f32().collect())
                     .unwrap_or_else(|| vec![[0.0, 0.0]; positions.len()]);
+                let colors: Vec<[f32; 4]> = reader
+                    .read_colors(0)
+                    .map(|c| c.into_rgba_f32().collect())
+                    .unwrap_or_else(|| vec![[1.0, 1.0, 1.0, 1.0]; positions.len()]);
                 let indices: Vec<u32> = reader
                     .read_indices()
                     .map(|ind| ind.into_u32().collect())
@@ -1496,10 +1501,12 @@ fn load_glb(
                     .into_iter()
                     .zip(normals)
                     .zip(uvs)
-                    .map(|((position, normal), uv)| MeshVertex {
+                    .zip(colors)
+                    .map(|(((position, normal), uv), color)| MeshVertex {
                         position,
                         normal,
                         uv,
+                        color,
                     })
                     .collect();
 
@@ -1648,6 +1655,7 @@ fn create_pipeline(
             viewport_state: Some(&Default::default()),
             rasterization_state: Some(&RasterizationState {
                 cull_mode,
+                front_face: FrontFace::CounterClockwise,
                 ..Default::default()
             }),
             multisample_state: Some(&MultisampleState::default()),
@@ -1665,7 +1673,10 @@ fn create_pipeline(
 }
 
 fn main() {
-    let args = CliArgs::parse();
+    run_baker(CliArgs::parse());
+}
+
+fn run_baker(args: CliArgs) {
     let views = if args.view.is_empty() {
         vec![ViewSpec {
             name: "front".to_string(),
@@ -2029,7 +2040,7 @@ fn main() {
                 view_proj: light_vp,
                 light_view_proj: light_vp,
                 light_dir: [0.0, 1.0, 0.0, 0.0],
-                world_y_scale: 1.0,
+                world_y_scale: args.scale.unwrap_or(1.0),
                 _pad0: 0.0,
                 _pad1: 0.0,
                 _pad2: 0.0,
@@ -2150,7 +2161,7 @@ fn main() {
                 Format::R8G8B8A8_SRGB,
                 false,
                 &pipe_albedo,
-                [0.15f32, 0.15, 0.18, 0.0],
+                [0.01938f32, 0.01938, 0.02732, 0.0],
             ),
             RenderMode::Normals => (
                 Format::R16G16B16A16_SFLOAT,
@@ -2385,5 +2396,115 @@ fn main() {
     if let Err(err) = pool.finish() {
         eprintln!("{err}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ortho_view_proj_maps_up_to_positive_y_for_naga_flip() {
+        let rot = Angle {
+            yaw_deg: 0.0,
+            pitch_deg: 0.0,
+        }
+        .rotation();
+        let vp = ortho_view_proj([0.0, 0.0, 10.0], rot, 10.0, 10.0, 0.1, 100.0);
+        // World +Y = +2.5 should map to positive clip.y (+0.5) before naga's Vulkan Y-flip.
+        let p = mat4_mul_point(vp, [0.0, 2.5, 0.0]);
+        assert!((p[1] - 0.5).abs() < 1e-5, "expected +0.5, got {}", p[1]);
+        assert!(p[2] > 0.0 && p[2] < 1.0, "depth out of [0,1]: {}", p[2]);
+    }
+
+    #[test]
+    fn edt_and_dilate_octagon_match_expected_geometry() {
+        let mut mask = vec![false; 25 * 25];
+        for y in 10..15 {
+            for x in 10..15 {
+                mask[y * 25 + x] = true;
+            }
+        }
+        let d_out = edt_2d(25, 25, &mask, true);
+        let d_in = edt_2d(25, 25, &mask, false);
+        assert_eq!(d_out[12 * 25 + 12], 0.0);
+        assert!((d_out[12 * 25 + 16] - 2.0).abs() < 1e-4);
+        assert!((d_in[12 * 25 + 12] - 3.0).abs() < 1e-4);
+
+        let mut src = vec![0u16; 25 * 25];
+        src[12 * 25 + 12] = 50000;
+        let dil = dilate_octagon_8(25, 25, &src);
+        assert_eq!(dil[12 * 25 + 20], 50000); // dx = 8
+        assert_eq!(dil[12 * 25 + 21], 0);     // dx = 9
+        assert_eq!(dil[20 * 25 + 20], 0);     // |dx|+|dy| = 16 > 11
+    }
+
+    #[test]
+    fn tile_00_none_renders_non_empty_correctly_oriented_passes() {
+        let model_path = Path::new("assets/3d/tile_00_none.glb");
+        if !model_path.exists() {
+            return;
+        }
+        let tmp_dir = std::env::temp_dir().join(format!("baker_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp_dir);
+        fs::create_dir_all(&tmp_dir).unwrap();
+
+        run_baker(CliArgs::parse_from([
+            "baker",
+            model_path.to_str().unwrap(),
+            "--ortho",
+            "--view",
+            "0,45",
+            "--light",
+            "180,77",
+            "--mode",
+            "albedo",
+            "--mode",
+            "normals",
+            "--mode",
+            "world-y",
+            "--mode",
+            "shadow",
+            "--output",
+            tmp_dir.join("tile.png").to_str().unwrap(),
+            "--scale",
+            "1/2/6",
+            "--resolution",
+            "512",
+        ]));
+
+        let albedo = image::open(tmp_dir.join("tile-0,45-albedo.png"))
+            .unwrap()
+            .to_rgba8();
+        assert_eq!(albedo.dimensions(), (543, 516));
+        let opaque_count = albedo.pixels().filter(|p| p[3] > 0).count();
+        assert!(opaque_count > 100_000, "albedo too empty: {opaque_count}");
+
+        let normals = image::open(tmp_dir.join("tile-0,45-normals.png"))
+            .unwrap()
+            .to_rgba8();
+        let (sum_b, cnt) = normals
+            .pixels()
+            .filter(|p| p[3] > 0)
+            .fold((0u64, 0u64), |(s, c), p| (s + p[2] as u64, c + 1));
+        assert!(sum_b / cnt > 128, "normals should point up on average");
+
+        let wy = image::open(tmp_dir.join("tile-0,45-world-y.png"))
+            .unwrap()
+            .to_luma16();
+        let max_y = wy.pixels().map(|p| p[0]).max().unwrap_or(0);
+        assert!(
+            max_y > 20_000 && max_y < 30_000,
+            "world-y max should be ~24672 (4.53m / 12m), got {max_y}"
+        );
+
+        let shadow = image::open(tmp_dir.join("tile-0,45-shadow.png"))
+            .unwrap()
+            .to_rgba8();
+        let lit = shadow.pixels().filter(|p| p[3] > 0 && p[0] > 200).count();
+        let dark = shadow.pixels().filter(|p| p[3] > 0 && p[0] < 50).count();
+        assert!(lit > 10_000 && dark > 10_000, "shadow missing lit/dark contrast: {lit}/{dark}");
+
+        let _ = fs::remove_dir_all(&tmp_dir);
     }
 }

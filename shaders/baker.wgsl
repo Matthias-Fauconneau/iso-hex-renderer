@@ -32,6 +32,7 @@ struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
+    @location(3) color: vec4<f32>,
 };
 
 struct VertexOutput {
@@ -40,6 +41,7 @@ struct VertexOutput {
     @location(1) world_normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) shadow_clip: vec4<f32>,
+    @location(4) color: vec4<f32>,
 };
 
 @vertex
@@ -56,6 +58,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.world_normal = n;
     out.uv = in.uv;
     out.shadow_clip = u.light_view_proj * world_pos;
+    out.color = in.color;
     return out;
 }
 
@@ -68,7 +71,7 @@ fn vs_shadow(in: VertexInput) -> @builtin(position) vec4<f32> {
 @fragment
 fn fs_albedo(in: VertexOutput) -> @location(0) vec4<f32> {
     let tex = textureSample(base_color_tex, base_color_sampler, in.uv);
-    let color = tex * pc.base_color;
+    let color = tex * pc.base_color * in.color;
     if (pc.is_masked != 0u && color.a < pc.alpha_cutoff) {
         discard;
     }
@@ -114,7 +117,7 @@ fn fs_shadow(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locati
     }
 
     let ndc = in.shadow_clip.xyz / in.shadow_clip.w;
-    let uv = ndc.xy * 0.5 + 0.5;
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0) {
         return vec4<f32>(1.0, 1.0, 1.0, 1.0);
     }
