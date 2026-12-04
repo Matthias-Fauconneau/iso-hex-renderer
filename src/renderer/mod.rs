@@ -114,7 +114,7 @@ pub struct HexTileUniforms {
     pub sky_ambient: [f32; 3],
     pub lighting_mode: u32,
     pub ground_ambient: [f32; 3],
-    pub _pad1: f32,
+    pub supersample: u32,
 }
 
 #[repr(C)]

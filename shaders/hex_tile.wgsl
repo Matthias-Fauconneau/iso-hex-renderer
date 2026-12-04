@@ -11,7 +11,7 @@ struct Uniforms {
     sky_ambient: vec3<f32>,
     lighting_mode: u32,            // 0 = albedo, 1 = diffuse-only, 2 = shadowed
     ground_ambient: vec3<f32>,
-    _pad1: f32,
+    supersample: u32,              // 1 = 2x2 supersampling, 0 = single sample
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -126,25 +126,35 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     let cos_yaw = cos(in.yaw_radians);
     let sin_yaw = sin(in.yaw_radians);
 
-    let offsets = array<vec2<f32>, 4>(
-        -du - dv,
-         du - dv,
-        -du + dv,
-         du + dv,
-    );
-
-    var sum_rgb = vec3<f32>(0.0);
-    var sum_a = 0.0;
-    for (var i = 0u; i < 4u; i = i + 1u) {
-        let s = shade_subpixel(in, in.uv + offsets[i], sun_dir_norm, cos_yaw, sin_yaw);
-        if (s.a >= 0.05) {
-            sum_rgb += s.rgb * s.a;
-            sum_a += s.a;
+    var color: vec4<f32>;
+    if (u.supersample == 0u) {
+        let s = shade_subpixel(in, in.uv, sun_dir_norm, cos_yaw, sin_yaw);
+        if (s.a < 0.125) {
+            discard;
         }
-    }
+        color = s;
+    } else {
+        let offsets = array<vec2<f32>, 4>(
+            -du - dv,
+             du - dv,
+            -du + dv,
+             du + dv,
+        );
 
-    if (sum_a < 0.5) {
-        discard;
+        var sum_rgb = vec3<f32>(0.0);
+        var sum_a = 0.0;
+        for (var i = 0u; i < 4u; i = i + 1u) {
+            let s = shade_subpixel(in, in.uv + offsets[i], sun_dir_norm, cos_yaw, sin_yaw);
+            if (s.a >= 0.05) {
+                sum_rgb += s.rgb * s.a;
+                sum_a += s.a;
+            }
+        }
+
+        if (sum_a < 0.5) {
+            discard;
+        }
+        color = vec4<f32>(sum_rgb / sum_a, sum_a * 0.25);
     }
 
     let local_y = textureSample(textures[in.height_tex_id], linear_sampler, in.uv).r;
@@ -152,7 +162,7 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     let depth = clamp(0.5 - pixel_world_y * 0.1, 0.0, 0.9999);
 
     var out: FragmentOutput;
-    out.color = vec4<f32>(sum_rgb / sum_a, sum_a * 0.25);
+    out.color = color;
     out.depth = depth;
     return out;
 }

@@ -60,7 +60,7 @@ fn project_texel(gid: vec3<u32>) -> ProjectedTexel {
 
     let uv = (vec2<f32>(f32(gid.x), f32(gid.y)) + 0.5) / vec2<f32>(tile.tex_size);
     let albedo = textureSampleLevel(textures[tile.tex_ids.x], linear_sampler, uv, 0.0);
-    if (albedo.a < 0.05) {
+    if (albedo.a < 0.6) {
         return res;
     }
 
@@ -88,7 +88,7 @@ fn project_texel(gid: vec3<u32>) -> ProjectedTexel {
     );
     var min_px = vec2<i32>(floor(dst_px));
     var max_px = min_px;
-    if (px_per_texel > 0.6) {
+    if (px_per_texel > 1.0) {
         min_px = vec2<i32>(floor(dst_px - 0.5));
         max_px = min_px + vec2<i32>(1, 1);
     }

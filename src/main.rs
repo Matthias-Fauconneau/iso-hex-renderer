@@ -31,6 +31,9 @@ use vulkano::{
 
 use world::{build_debug_grid, build_river_grid, print_used_tiles, HexCell};
 
+const REF_HEIGHT: f32 = 2400.0;
+const REF_TILE_PX: f32 = 512.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 enum LightingMode {
@@ -93,6 +96,7 @@ struct App {
     renderer: HexRenderer,
     cells: Vec<HexCell>,
     debug_world: bool,
+    supersample: bool,
     /// Camera pan stored in base (yaw = 0) screen-pixel space.
     camera_offset: [f32; 2],
     zoom: f32,
@@ -132,6 +136,25 @@ fn parse_yaw_degrees(s: &str) -> std::result::Result<f32, String> {
     Ok(deg.rem_euclid(360.0))
 }
 
+fn parse_resolution(s: &str) -> std::result::Result<[u32; 2], String> {
+    let (w_str, h_str) = s
+        .trim()
+        .split_once(['x', 'X', ','])
+        .ok_or_else(|| format!("Invalid --resolution '{s}'. Expected WxH (e.g. 1920x1080)"))?;
+    let w: u32 = w_str
+        .trim()
+        .parse()
+        .map_err(|_| format!("Invalid width in --resolution '{s}'"))?;
+    let h: u32 = h_str
+        .trim()
+        .parse()
+        .map_err(|_| format!("Invalid height in --resolution '{s}'"))?;
+    if w == 0 || h == 0 {
+        return Err(format!("Invalid --resolution '{s}'. Width and height must be > 0"));
+    }
+    Ok([w, h])
+}
+
 impl App {
     fn new(
         context: &Context,
@@ -139,6 +162,7 @@ impl App {
         lighting_mode: LightingMode,
         initial_yaw_deg: f32,
         debug_world: bool,
+        supersample: bool,
     ) -> Result<Self> {
         let renderer = HexRenderer::new(context, commands, Path::new("assets/baked"))?;
         let cells = if debug_world {
@@ -160,6 +184,7 @@ impl App {
             renderer,
             cells,
             debug_world,
+            supersample,
             camera_offset: [0.0, 0.0],
             // Initial camera zoom must stay 1.0; frame the grid by adjusting BASE_TILE_PX instead.
             zoom: 1.0,
@@ -218,11 +243,8 @@ impl Widget for App {
     ) -> Result {
         let width = (size.x as f32).max(1.0);
         let height = (size.y as f32).max(1.0);
-        let viewport_scale = height / 720.0;
-
-        // Base tile width in pixels at 720p reference height (adjust this, not initial zoom, to frame the grid).
-        const BASE_TILE_PX: f32 = 128.0;
-        let tile_px = BASE_TILE_PX * viewport_scale * self.zoom;
+        let viewport_scale = height / REF_HEIGHT;
+        let tile_px = REF_TILE_PX * viewport_scale * self.zoom;
         let hex_w = tile_px;
         let pitch = self.renderer.pitch;
         let sin = pitch.sin();
@@ -290,9 +312,17 @@ impl Widget for App {
         let row_dy = hex_w * (sqrt3 * 0.5) * sin;
 
         if is_rotating {
-            // Cap scatter tile size at 512px (1:1 with baked sprites); 8-connected pinhole fill handles gaps.
-            const MAX_SCATTER_TILE_PX: f32 = 512.0;
-            let scatter_scale = (MAX_SCATTER_TILE_PX / tile_px).min(1.0);
+            // Supersample scatter at >= 256px/tile (up to 3840x2400) to avoid max-pooling dilation on thin foliage,
+            // and cap at 512px/tile (1:1 with baked sprites) when zoomed in.
+            let desired_scale = if tile_px < 256.0 {
+                256.0 / tile_px
+            } else if tile_px > 512.0 {
+                512.0 / tile_px
+            } else {
+                1.0
+            };
+            let max_dim_scale = (3840.0 / width).min(2400.0 / height);
+            let scatter_scale = desired_scale.min(max_dim_scale);
             let scatter_w = ((size.x as f32 * scatter_scale).round() as u32).max(1);
             let scatter_h = ((size.y as f32 * scatter_scale).round() as u32).max(1);
             let sx_scale = scatter_w as f32 / width;
@@ -423,7 +453,7 @@ impl Widget for App {
                 sky_ambient: [0.55, 0.72, 0.95],
                 lighting_mode: self.lighting_mode as u32,
                 ground_ambient: [0.28, 0.24, 0.18],
-                _pad1: 0.0,
+                supersample: u32::from(self.supersample),
             };
 
             let mut tiles = Vec::with_capacity(self.cells.len());
@@ -492,7 +522,7 @@ impl Widget for App {
         _event_context: &mut EventContext,
         event: &Event,
     ) -> Result<bool> {
-        let viewport_scale = (size.y as f32 / 720.0).max(1e-3);
+        let viewport_scale = (size.y as f32 / REF_HEIGHT).max(1e-3);
         let sin_pitch = self.renderer.pitch.sin();
         let view_angle = self.current_view_angle(Instant::now());
         match *event {
@@ -565,7 +595,7 @@ impl Widget for App {
                 Ok(true)
             }
             Event::Key(ch) => {
-                let step = 4.0;
+                let step = 4.0 * (REF_HEIGHT / 720.0);
                 let mut pan_screen = None;
                 match ch {
                     'w' => pan_screen = Some([0.0, step]),
@@ -578,6 +608,10 @@ impl Widget for App {
                     'e' | 'E' => self.rotate_view_yaw(1),
                     'm' => {
                         self.lighting_mode = self.lighting_mode.next();
+                    }
+                    'f' => {
+                        self.supersample = !self.supersample;
+                        println!("2x2 supersampling: {}", if self.supersample { "on" } else { "off" });
                     }
                     't' => {
                         self.debug_world = !self.debug_world;
@@ -601,9 +635,14 @@ impl Widget for App {
     }
 }
 
-fn run_headless(lighting_mode: LightingMode, initial_yaw_deg: f32, debug_world: bool) -> Result {
-    let width = 1280u32;
-    let height = 720u32;
+fn run_headless(
+    lighting_mode: LightingMode,
+    initial_yaw_deg: f32,
+    debug_world: bool,
+    supersample: bool,
+    [width, height]: [u32; 2],
+    out_path: &Path,
+) -> Result {
 
     let vulkan = unsafe { VulkanLibrary::new() }?;
     let instance = Instance::new(
@@ -663,7 +702,7 @@ fn run_headless(lighting_mode: LightingMode, initial_yaw_deg: f32, debug_world: 
         CommandBufferUsage::OneTimeSubmit,
     )?;
 
-    let mut app = App::new(&context, &mut commands, lighting_mode, initial_yaw_deg, debug_world)?;
+    let mut app = App::new(&context, &mut commands, lighting_mode, initial_yaw_deg, debug_world, supersample)?;
 
     let target_image = Image::new(
         &context.memory_allocator,
@@ -716,9 +755,8 @@ fn run_headless(lighting_mode: LightingMode, initial_yaw_deg: f32, debug_world: 
         rgba.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
     }
 
-    let out_path = "output.png";
     image::save_buffer(out_path, &rgba, width, height, image::ColorType::Rgba8)?;
-    println!("Rendered {width}x{height} headless frame to {out_path}");
+    println!("Rendered {width}x{height} headless frame to {}", out_path.display());
     Ok(())
 }
 
@@ -728,6 +766,9 @@ fn main() -> Result {
     let mut lighting_mode = LightingMode::Shadowed;
     let mut initial_yaw_deg = 0.0f32;
     let mut debug_world = false;
+    let mut supersample = true;
+    let mut resolution = [1280u32, 720u32];
+    let mut out_path = std::path::PathBuf::from("output.png");
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -740,12 +781,16 @@ fn main() -> Result {
                            --mode <MODE>                 Lighting mode: albedo, diffuse-only, shadowed (default: shadowed)\n  \
                            --yaw <DEG>                   Initial view yaw in degrees (default: 0)\n  \
                            --debug-world                 Load the debug colored primitive world instead of mangroves\n  \
+                           --no-supersample              Disable 2x2 supersampling in the standard renderer\n  \
+                           --resolution <WxH>            Headless output resolution (default: 1280x720)\n  \
+                       -o, --output <PATH>               Headless output PNG path (default: output.png)\n  \
                        -h, --help                        Show this help message\n\n\
                      Interactive controls:\n  \
                        WASD / Left-drag                  Pan camera\n  \
                        q / e / Right-drag                Rotate view yaw\n  \
                        + / - / Scroll                    Zoom\n  \
                        m                                 Cycle lighting mode\n  \
+                       f                                 Toggle 2x2 supersampling\n  \
                        t                                 Toggle debug primitive world"
                 );
                 return Ok(());
@@ -753,6 +798,7 @@ fn main() -> Result {
             "--interactive" | "-i" => interactive = true,
             "--list-tiles" | "-l" => list_tiles = true,
             "--debug-world" => debug_world = true,
+            "--no-supersample" => supersample = false,
             "--mode" => {
                 let val = args
                     .next()
@@ -773,6 +819,26 @@ fn main() -> Result {
                 let val = &arg["--yaw=".len()..];
                 initial_yaw_deg = parse_yaw_degrees(val)?;
             }
+            "--output" | "-o" => {
+                let val = args
+                    .next()
+                    .ok_or("Missing value for --output (expected file path)")?;
+                out_path = std::path::PathBuf::from(val);
+            }
+            _ if arg.starts_with("--output=") => {
+                let val = &arg["--output=".len()..];
+                out_path = std::path::PathBuf::from(val);
+            }
+            "--resolution" | "-r" => {
+                let val = args
+                    .next()
+                    .ok_or("Missing value for --resolution (expected WxH, e.g. 1920x1080)")?;
+                resolution = parse_resolution(&val)?;
+            }
+            _ if arg.starts_with("--resolution=") => {
+                let val = &arg["--resolution=".len()..];
+                resolution = parse_resolution(val)?;
+            }
             other => return Err(format!("Unknown argument: {other}").into()),
         }
     }
@@ -787,11 +853,11 @@ fn main() -> Result {
         run(
             "iso-hex-renderer",
             Box::new(move |context, commands| {
-                Ok(Box::new(App::new(context, commands, lighting_mode, initial_yaw_deg, debug_world)?))
+                Ok(Box::new(App::new(context, commands, lighting_mode, initial_yaw_deg, debug_world, supersample)?))
             }),
         )
     } else {
-        run_headless(lighting_mode, initial_yaw_deg, debug_world)
+        run_headless(lighting_mode, initial_yaw_deg, debug_world, supersample, resolution, &out_path)
     }
 }
 

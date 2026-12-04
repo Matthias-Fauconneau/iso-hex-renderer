@@ -68,7 +68,7 @@ fn fill_color(px: vec2<i32>) -> vec4<f32> {
     if (sw.a >= 0.05) { sum8 += vec4<f32>(sw.rgb * sw.a, sw.a); count8 += 1.0; }
     if (ne.a >= 0.05) { sum8 += vec4<f32>(ne.rgb * ne.a, ne.a); count8 += 1.0; }
     if (nw.a >= 0.05) { sum8 += vec4<f32>(nw.rgb * nw.a, nw.a); count8 += 1.0; }
-    if (count8 >= 1.0) {
+    if (count8 >= 4.0) {
         return sum8 / count8;
     }
 
@@ -77,6 +77,19 @@ fn fill_color(px: vec2<i32>) -> vec4<f32> {
 
 @fragment
 fn fragment(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    if (u.inv_scale.x > 1.25) {
+        let base = vec2<i32>(floor((pos.xy - 0.25) * u.inv_scale));
+        let p0 = fill_color(base);
+        let p1 = fill_color(base + vec2<i32>(1, 0));
+        let p2 = fill_color(base + vec2<i32>(0, 1));
+        let p3 = fill_color(base + vec2<i32>(1, 1));
+        let premul = (p0 + p1 + p2 + p3) * 0.25;
+        if (premul.a < 0.125) {
+            discard;
+        }
+        return vec4<f32>(premul.rgb / premul.a, premul.a);
+    }
+
     let px = vec2<i32>(floor(pos.xy * u.inv_scale));
     let premul = fill_color(px);
     if (premul.a < 0.05) {
