@@ -299,8 +299,16 @@ struct CliArgs {
     #[arg(value_name = "MODEL")]
     model: PathBuf,
 
-    #[arg(long, value_name = "FILE.PNG|FILE.KTX2", value_parser = parse_output_path)]
-    output: PathBuf,
+    #[arg(long, value_name = "FILE.PNG|FILE.KTX2", value_parser = parse_output_path, required_unless_present = "sun_out")]
+    output: Option<PathBuf>,
+
+    /// Render sun-view world-y and write sun_meta.json, sun_sdf_16bit.ktx2, and sun_caster.ktx2 into DIR.
+    #[arg(long, value_name = "DIR", requires = "ortho")]
+    sun_out: Option<PathBuf>,
+
+    /// Sun camera view angle as YAW,PITCH for --sun-out (defaults to first --view).
+    #[arg(long, value_name = "YAW,PITCH", allow_hyphen_values = true, requires = "sun_out", value_parser = parse_view_spec)]
+    sun_view: Option<ViewSpec>,
 
     #[arg(long, value_name = "SIZE", requires = "ortho")]
     resolution: u32,
@@ -399,6 +407,7 @@ struct RenderPassSpec {
     light: Angle,
     mode: RenderMode,
     output: PathBuf,
+    is_sun_caster: bool,
 }
 
 #[derive(Clone)]
@@ -494,6 +503,7 @@ fn resolve_passes(
                     light: light.angle,
                     mode,
                     output,
+                    is_sun_caster: false,
                 });
             }
         }
@@ -641,19 +651,29 @@ struct LoadedModel {
 // Background SavePool (ctt KTX2 / PNG + JSON)
 // ---------------------------------------------------------------------------
 
-struct SaveJob {
-    bytes: Vec<u8>,
-    width: u32,
-    height: u32,
-    is_rgba16f: bool,
-    output: PathBuf,
-    mode: RenderMode,
-    ktx2: Ktx2Options,
-    meta: (u32, u32, u32, [f32; 2]),
+enum SaveKind {
+    Pass {
+        bytes: Vec<u8>,
+        width: u32,
+        height: u32,
+        is_rgba16f: bool,
+        output: PathBuf,
+        mode: RenderMode,
+        ktx2: Ktx2Options,
+        meta: (u32, u32, u32, [f32; 2]),
+    },
+    SunCaster {
+        bytes: Vec<u8>,
+        width: u32,
+        height: u32,
+        out_dir: PathBuf,
+        zstd: bool,
+        meta: (u32, u32, u32, [f32; 2]),
+    },
 }
 
 struct SavePool {
-    tx: Option<mpsc::Sender<SaveJob>>,
+    tx: Option<mpsc::Sender<SaveKind>>,
     in_flight: Arc<AtomicUsize>,
     errors: Arc<Mutex<Vec<String>>>,
     workers: Vec<thread::JoinHandle<()>>,
@@ -661,7 +681,7 @@ struct SavePool {
 
 impl SavePool {
     fn new() -> Self {
-        let (tx, rx) = mpsc::channel::<SaveJob>();
+        let (tx, rx) = mpsc::channel::<SaveKind>();
         let rx = Arc::new(Mutex::new(rx));
         let in_flight = Arc::new(AtomicUsize::new(0));
         let errors = Arc::new(Mutex::new(Vec::new()));
@@ -678,9 +698,13 @@ impl SavePool {
                         guard.recv()
                     };
                     let Ok(job) = job else { break };
-                    if let Err(err) = save_job(&job) {
+                    let res = match &job {
+                        SaveKind::Pass { .. } => save_pass_kind(&job),
+                        SaveKind::SunCaster { .. } => save_sun_caster(&job),
+                    };
+                    if let Err(err) = res {
                         if let Ok(mut errs) = errors.lock() {
-                            errs.push(format!("error saving {}: {err}", job.output.display()));
+                            errs.push(format!("error saving output: {err}"));
                         }
                     }
                     in_flight.fetch_sub(1, Ordering::Release);
@@ -695,7 +719,7 @@ impl SavePool {
         }
     }
 
-    fn submit(&self, job: SaveJob) {
+    fn submit(&self, job: SaveKind) {
         self.in_flight.fetch_add(1, Ordering::Release);
         if let Some(tx) = &self.tx
             && tx.send(job).is_err()
@@ -746,25 +770,45 @@ fn f16_bytes_to_u16(chunk: &[u8]) -> u16 {
     (norm * 65535.0).round() as u16
 }
 
-fn save_job(job: &SaveJob) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    if let Some(parent) = job.output.parent().filter(|p| !p.as_os_str().is_empty()) {
+fn save_pass_kind(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let SaveKind::Pass {
+        bytes,
+        width,
+        height,
+        is_rgba16f,
+        output,
+        mode,
+        ktx2,
+        meta,
+    } = job
+    else {
+        unreachable!()
+    };
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
 
-    let is_ktx2 = job
-        .output
+    let is_ktx2 = output
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("ktx2"));
 
     if is_ktx2 {
-        save_ktx2(job)?;
+        save_ktx2(bytes, *width, *height, *is_rgba16f, output, *mode, ktx2)?;
     } else {
-        save_png(job)?;
+        save_png(bytes, *width, *height, *is_rgba16f, output, *mode)?;
     }
 
-    let (w, h, base_res, offset) = job.meta;
-    let meta = json!({
+    write_meta_json(&output.with_extension("json"), *meta)?;
+    Ok(())
+}
+
+fn write_meta_json(
+    path: &Path,
+    meta: (u32, u32, u32, [f32; 2]),
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let (w, h, base_res, offset) = meta;
+    let obj = json!({
         "width": w,
         "height": h,
         "base_resolution": base_res,
@@ -774,17 +818,267 @@ fn save_job(job: &SaveJob) -> Result<(), Box<dyn std::error::Error + Send + Sync
         .write(true)
         .create(true)
         .truncate(true)
-        .open(job.output.with_extension("json"))?;
-    serde_json::to_writer_pretty(&mut f, &meta)?;
+        .open(path)?;
+    serde_json::to_writer_pretty(&mut f, &obj)?;
     writeln!(f)?;
     Ok(())
 }
 
-fn save_ktx2(job: &SaveJob) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let (owned_bytes, format, color_space, alpha, stride) = if job.is_rgba16f {
-        if job.mode == RenderMode::WorldY {
-            let mut bytes = Vec::with_capacity((job.width as usize) * (job.height as usize) * 2);
-            for px in job.bytes.chunks_exact(8) {
+/// 1D squared Euclidean distance transform (Felzenszwalb & Huttenlocher).
+fn edt_1d(f: &[f32], d: &mut [f32], v: &mut [usize], z: &mut [f32]) {
+    let n = f.len();
+    let mut k = 0usize;
+    v[0] = 0;
+    z[0] = f32::NEG_INFINITY;
+    z[1] = f32::INFINITY;
+    for q in 1..n {
+        let s = loop {
+            let r = v[k];
+            let num = (f[q] + (q * q) as f32) - (f[r] + (r * r) as f32);
+            let den = 2.0 * ((q - r) as f32);
+            let s = num / den;
+            if s > z[k] {
+                break s;
+            }
+            if k == 0 {
+                break s;
+            }
+            k -= 1;
+        };
+        if s <= z[k] {
+            v[0] = q;
+            z[0] = f32::NEG_INFINITY;
+            z[1] = f32::INFINITY;
+        } else {
+            k += 1;
+            v[k] = q;
+            z[k] = s;
+            z[k + 1] = f32::INFINITY;
+        }
+    }
+    k = 0;
+    for q in 0..n {
+        while z[k + 1] < q as f32 {
+            k += 1;
+        }
+        let dx = (q as f32) - (v[k] as f32);
+        d[q] = dx * dx + f[v[k]];
+    }
+}
+
+/// Exact 2D Euclidean distance to pixels where `mask[i] == target`.
+fn edt_2d(w: usize, h: usize, mask: &[bool], target: bool) -> Vec<f32> {
+    const INF: f32 = 1e12;
+    let mut grid = vec![INF; w * h];
+    for (i, &m) in mask.iter().enumerate() {
+        if m == target {
+            grid[i] = 0.0;
+        }
+    }
+    let max_dim = w.max(h);
+    let mut f = vec![0.0f32; max_dim];
+    let mut d = vec![0.0f32; max_dim];
+    let mut v = vec![0usize; max_dim];
+    let mut z = vec![0.0f32; max_dim + 1];
+
+    // Columns
+    for x in 0..w {
+        for y in 0..h {
+            f[y] = grid[y * w + x];
+        }
+        edt_1d(&f[..h], &mut d[..h], &mut v, &mut z);
+        for y in 0..h {
+            grid[y * w + x] = d[y];
+        }
+    }
+    // Rows
+    for y in 0..h {
+        let row = &mut grid[y * w..(y + 1) * w];
+        f[..w].copy_from_slice(row);
+        edt_1d(&f[..w], &mut d[..w], &mut v, &mut z);
+        for x in 0..w {
+            row[x] = d[x].sqrt();
+        }
+    }
+    grid
+}
+
+/// Dilate a u16 image by an 8-pixel octagon (`|dx| <= 8, |dy| <= 8, |dx|+|dy| <= 11`).
+fn dilate_octagon_8(w: usize, h: usize, src: &[u16]) -> Vec<u16> {
+    let mut dst = vec![0u16; w * h];
+    for y in 0..h {
+        let y0 = y.saturating_sub(8);
+        let y1 = (y + 8).min(h - 1);
+        for x in 0..w {
+            let mut best = 0u16;
+            for ny in y0..=y1 {
+                let dy = ny.abs_diff(y);
+                let max_dx = (11usize.saturating_sub(dy)).min(8);
+                let x0 = x.saturating_sub(max_dx);
+                let x1 = (x + max_dx).min(w - 1);
+                let row = &src[ny * w..];
+                for nx in x0..=x1 {
+                    best = best.max(row[nx]);
+                }
+            }
+            dst[y * w + x] = best;
+        }
+    }
+    dst
+}
+
+fn encode_ktx2_bytes(
+    data: &[u8],
+    width: u32,
+    height: u32,
+    stride: u32,
+    in_format: ctt::Format,
+    target_str: &str,
+    zstd: bool,
+) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
+    use ctt::FormatExt as _;
+    let target_format = match ctt::parse_format(target_str)? {
+        ctt::TargetFormat::Compressed { format: f, encoder } => ctt::TargetFormat::Compressed {
+            format: f.with_color_space(ctt::ColorSpace::Linear),
+            encoder,
+        },
+        ctt::TargetFormat::Uncompressed(f) => {
+            ctt::TargetFormat::Uncompressed(f.with_color_space(ctt::ColorSpace::Linear))
+        }
+    };
+    let container = if zstd {
+        ctt::Container::ktx2_zstd(0)
+    } else {
+        ctt::Container::ktx2()
+    };
+    let surface = ctt::SurfaceRef {
+        data,
+        width,
+        height,
+        depth: 1,
+        stride,
+        slice_stride: 0,
+    };
+    let img = ctt::ImageRef {
+        surfaces: vec![vec![surface]],
+        kind: ctt::TextureKind::Texture2D,
+        desc: ctt::FormatDesc {
+            format: in_format,
+            color_space: ctt::ColorSpace::Linear,
+            alpha: ctt::AlphaMode::Opaque,
+        },
+    };
+    let output = ctt::convert(
+        img,
+        ctt::ConvertSettings {
+            format: Some(target_format),
+            container,
+            allow_discarding_alpha: true,
+            ..Default::default()
+        },
+    )?;
+    let ctt::PipelineOutput::Encoded(bytes) = output else {
+        return Err("ctt did not produce encoded KTX2 bytes".into());
+    };
+    Ok(bytes)
+}
+
+fn save_sun_caster(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let SaveKind::SunCaster {
+        bytes,
+        width,
+        height,
+        out_dir,
+        zstd,
+        meta,
+    } = job
+    else {
+        unreachable!()
+    };
+    fs::create_dir_all(out_dir)?;
+    write_meta_json(&out_dir.join("sun_meta.json"), *meta)?;
+
+    let w = *width as usize;
+    let h = *height as usize;
+    let pad = 20usize;
+    let pw = w + pad * 2;
+    let ph = h + pad * 2;
+
+    let mut mask = vec![false; pw * ph];
+    let mut world_y = vec![0u16; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let idx = (y * w + x) * 8;
+            let a = f16_bytes_to_u16(&bytes[idx + 6..idx + 8]);
+            let inside = a > 32767;
+            mask[(y + pad) * pw + (x + pad)] = inside;
+            if inside {
+                world_y[y * w + x] = f16_bytes_to_u16(&bytes[idx..idx + 2]);
+            }
+        }
+    }
+
+    let dist_out = edt_2d(pw, ph, &mask, true);
+    let dist_in = edt_2d(pw, ph, &mask, false);
+    let dilated_y = dilate_octagon_8(w, h, &world_y);
+
+    let mut sdf_bytes = Vec::with_capacity(pw * ph * 2);
+    let mut bc5_bytes = Vec::with_capacity(pw * ph * 4);
+    for py in 0..ph {
+        for px in 0..pw {
+            let i = py * pw + px;
+            let signed_px = if mask[i] { dist_in[i] } else { -dist_out[i] };
+            let sdf_norm = (0.5 + 0.5 * (signed_px / 16.0)).clamp(0.0, 1.0);
+            let sdf_u16 = (sdf_norm * 65535.0).round() as u16;
+            sdf_bytes.extend_from_slice(&sdf_u16.to_le_bytes());
+
+            let wy_u16 = if px >= pad && px < pad + w && py >= pad && py < pad + h {
+                dilated_y[(py - pad) * w + (px - pad)]
+            } else {
+                0
+            };
+            bc5_bytes.extend_from_slice(&sdf_u16.to_le_bytes());
+            bc5_bytes.extend_from_slice(&wy_u16.to_le_bytes());
+        }
+    }
+
+    let sdf_ktx2 = encode_ktx2_bytes(
+        &sdf_bytes,
+        pw as u32,
+        ph as u32,
+        (pw * 2) as u32,
+        ctt::Format::R16_UNORM,
+        "bc4",
+        *zstd,
+    )?;
+    fs::write(out_dir.join("sun_sdf_16bit.ktx2"), sdf_ktx2)?;
+
+    let caster_ktx2 = encode_ktx2_bytes(
+        &bc5_bytes,
+        pw as u32,
+        ph as u32,
+        (pw * 4) as u32,
+        ctt::Format::R16G16_UNORM,
+        "bc5",
+        *zstd,
+    )?;
+    fs::write(out_dir.join("sun_caster.ktx2"), caster_ktx2)?;
+    Ok(())
+}
+
+fn save_ktx2(
+    raw_bytes: &[u8],
+    width: u32,
+    height: u32,
+    is_rgba16f: bool,
+    output_path: &Path,
+    mode: RenderMode,
+    ktx2: &Ktx2Options,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let (owned_bytes, format, color_space, alpha, stride) = if is_rgba16f {
+        if mode == RenderMode::WorldY {
+            let mut bytes = Vec::with_capacity((width as usize) * (height as usize) * 2);
+            for px in raw_bytes.chunks_exact(8) {
                 let a = f16_bytes_to_u16(&px[6..8]);
                 let luma = if a == 0 { 0 } else { f16_bytes_to_u16(&px[0..2]) };
                 bytes.extend_from_slice(&luma.to_le_bytes());
@@ -794,11 +1088,11 @@ fn save_ktx2(job: &SaveJob) -> Result<(), Box<dyn std::error::Error + Send + Syn
                 ctt::Format::R16_UNORM,
                 ctt::ColorSpace::Linear,
                 ctt::AlphaMode::Opaque,
-                job.width * 2,
+                width * 2,
             )
         } else {
-            let mut bytes = Vec::with_capacity((job.width as usize) * (job.height as usize) * 8);
-            for chunk in job.bytes.chunks_exact(2) {
+            let mut bytes = Vec::with_capacity((width as usize) * (height as usize) * 8);
+            for chunk in raw_bytes.chunks_exact(2) {
                 bytes.extend_from_slice(&f16_bytes_to_u16(chunk).to_le_bytes());
             }
             (
@@ -806,13 +1100,13 @@ fn save_ktx2(job: &SaveJob) -> Result<(), Box<dyn std::error::Error + Send + Syn
                 ctt::Format::R16G16B16A16_UNORM,
                 ctt::ColorSpace::Linear,
                 ctt::AlphaMode::Straight,
-                job.width * 8,
+                width * 8,
             )
         }
     } else {
-        let is_srgb = job.mode == RenderMode::Albedo;
+        let is_srgb = mode == RenderMode::Albedo;
         (
-            job.bytes.clone(),
+            raw_bytes.to_vec(),
             if is_srgb {
                 ctt::Format::R8G8B8A8_SRGB
             } else {
@@ -824,11 +1118,11 @@ fn save_ktx2(job: &SaveJob) -> Result<(), Box<dyn std::error::Error + Send + Syn
                 ctt::ColorSpace::Linear
             },
             ctt::AlphaMode::Straight,
-            job.width * 4,
+            width * 4,
         )
     };
 
-    let format_str = job.ktx2.format.as_deref().unwrap_or(match job.mode {
+    let format_str = ktx2.format.as_deref().unwrap_or(match mode {
         RenderMode::Albedo => "intel_bc7",
         RenderMode::Normals => "bc5",
         RenderMode::WorldY | RenderMode::Shadow => "bc4",
@@ -848,25 +1142,25 @@ fn save_ktx2(job: &SaveJob) -> Result<(), Box<dyn std::error::Error + Send + Syn
             }
         }
     };
-    let container = if job.ktx2.zstd {
+    let container = if ktx2.zstd {
         ctt::Container::ktx2_zstd(0)
     } else {
         ctt::Container::ktx2()
     };
-    let mipmap_filter = match job.ktx2.mipmap_filter {
+    let mipmap_filter = match ktx2.mipmap_filter {
         Ktx2MipmapFilter::Nearest => ctt::MipmapFilter::Nearest,
         Ktx2MipmapFilter::Triangle => ctt::MipmapFilter::Triangle,
         Ktx2MipmapFilter::CatmullRom => ctt::MipmapFilter::CatmullRom,
         Ktx2MipmapFilter::Gaussian => ctt::MipmapFilter::Gaussian,
         Ktx2MipmapFilter::Lanczos3 => ctt::MipmapFilter::Lanczos3,
     };
-    let generate_mips = job.ktx2.mipmap
-        && (job.ktx2.mipmap_modes.is_empty() || job.ktx2.mipmap_modes.contains(&job.mode));
+    let generate_mips = ktx2.mipmap
+        && (ktx2.mipmap_modes.is_empty() || ktx2.mipmap_modes.contains(&mode));
 
     let surface = ctt::SurfaceRef {
         data: &owned_bytes,
-        width: job.width,
-        height: job.height,
+        width,
+        height,
         depth: 1,
         stride,
         slice_stride: 0,
@@ -887,7 +1181,7 @@ fn save_ktx2(job: &SaveJob) -> Result<(), Box<dyn std::error::Error + Send + Syn
             container,
             allow_discarding_alpha: true,
             mipmap: generate_mips,
-            mipmap_count: generate_mips.then_some(job.ktx2.mipmap_count).flatten(),
+            mipmap_count: generate_mips.then_some(ktx2.mipmap_count).flatten(),
             mipmap_filter,
             ..Default::default()
         },
@@ -900,40 +1194,47 @@ fn save_ktx2(job: &SaveJob) -> Result<(), Box<dyn std::error::Error + Send + Syn
         .write(true)
         .create(true)
         .truncate(true)
-        .open(&job.output)?;
+        .open(output_path)?;
     f.write_all(&bytes)?;
     Ok(())
 }
 
-fn save_png(job: &SaveJob) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let dynamic = if job.is_rgba16f {
-        if job.mode == RenderMode::WorldY {
-            let mut pixels = Vec::with_capacity((job.width as usize) * (job.height as usize));
-            for px in job.bytes.chunks_exact(8) {
+fn save_png(
+    raw_bytes: &[u8],
+    width: u32,
+    height: u32,
+    is_rgba16f: bool,
+    output_path: &Path,
+    mode: RenderMode,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let dynamic = if is_rgba16f {
+        if mode == RenderMode::WorldY {
+            let mut pixels = Vec::with_capacity((width as usize) * (height as usize));
+            for px in raw_bytes.chunks_exact(8) {
                 let a = f16_bytes_to_u16(&px[6..8]);
                 pixels.push(if a == 0 { 0 } else { f16_bytes_to_u16(&px[0..2]) });
             }
             let buf = image::ImageBuffer::<image::Luma<u16>, Vec<u16>>::from_raw(
-                job.width, job.height, pixels,
+                width, height, pixels,
             )
             .ok_or("failed to build Luma16 buffer")?;
             image::DynamicImage::ImageLuma16(buf)
         } else {
-            let mut pixels = Vec::with_capacity((job.width as usize) * (job.height as usize) * 4);
-            for chunk in job.bytes.chunks_exact(2) {
+            let mut pixels = Vec::with_capacity((width as usize) * (height as usize) * 4);
+            for chunk in raw_bytes.chunks_exact(2) {
                 pixels.push(f16_bytes_to_u16(chunk));
             }
             let buf = image::ImageBuffer::<image::Rgba<u16>, Vec<u16>>::from_raw(
-                job.width, job.height, pixels,
+                width, height, pixels,
             )
             .ok_or("failed to build Rgba16 buffer")?;
             image::DynamicImage::ImageRgba16(buf)
         }
     } else {
         let buf = image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(
-            job.width,
-            job.height,
-            job.bytes.clone(),
+            width,
+            height,
+            raw_bytes.to_vec(),
         )
         .ok_or("failed to build Rgba8 buffer")?;
         image::DynamicImage::ImageRgba8(buf)
@@ -943,7 +1244,7 @@ fn save_png(job: &SaveJob) -> Result<(), Box<dyn std::error::Error + Send + Sync
         .write(true)
         .create(true)
         .truncate(true)
-        .open(&job.output)?;
+        .open(output_path)?;
     dynamic.write_to(&mut f, image::ImageFormat::Png)?;
     Ok(())
 }
@@ -1398,7 +1699,25 @@ fn main() {
     } else {
         args.mode
     };
-    let passes = resolve_passes(&args.output, &views, &lights, &modes);
+    let mut passes = if let Some(out) = &args.output {
+        resolve_passes(out, &views, &lights, &modes)
+    } else {
+        Vec::new()
+    };
+    if args.sun_out.is_some() {
+        let sun_angle = args
+            .sun_view
+            .as_ref()
+            .map(|v| v.angle)
+            .unwrap_or(views[0].angle);
+        passes.push(RenderPassSpec {
+            view: sun_angle,
+            light: lights[0].angle,
+            mode: RenderMode::WorldY,
+            output: PathBuf::new(),
+            is_sun_caster: true,
+        });
+    }
     let ktx2_opts = Ktx2Options {
         format: args.ktx2_format,
         zstd: args.zstd,
@@ -2029,21 +2348,38 @@ fn main() {
             .unwrap();
 
         let bytes = readback_buf.read().unwrap().to_vec();
-        pool.submit(SaveJob {
-            bytes,
-            width: fit.width,
-            height: fit.height,
-            is_rgba16f,
-            output: pass.output.clone(),
-            mode: pass.mode,
-            ktx2: ktx2_opts.clone(),
-            meta: (
-                fit.width,
-                fit.height,
-                fit.base_resolution,
-                fit.center_offset_px,
-            ),
-        });
+        if pass.is_sun_caster {
+            let out_dir = args.sun_out.as_ref().expect("sun_out set");
+            pool.submit(SaveKind::SunCaster {
+                bytes,
+                width: fit.width,
+                height: fit.height,
+                out_dir: out_dir.clone(),
+                zstd: ktx2_opts.zstd,
+                meta: (
+                    fit.width,
+                    fit.height,
+                    fit.base_resolution,
+                    fit.center_offset_px,
+                ),
+            });
+        } else {
+            pool.submit(SaveKind::Pass {
+                bytes,
+                width: fit.width,
+                height: fit.height,
+                is_rgba16f,
+                output: pass.output.clone(),
+                mode: pass.mode,
+                ktx2: ktx2_opts.clone(),
+                meta: (
+                    fit.width,
+                    fit.height,
+                    fit.base_resolution,
+                    fit.center_offset_px,
+                ),
+            });
+        }
     }
 
     if let Err(err) = pool.finish() {
