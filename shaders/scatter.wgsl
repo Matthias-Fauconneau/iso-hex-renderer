@@ -38,8 +38,7 @@ struct ScatterTile {
 
 struct ProjectedTexel {
     valid: bool,
-    min_px: vec2<i32>,
-    max_px: vec2<i32>,
+    pixel: vec2<i32>,
     depth_u32: u32,
     uv: vec2<f32>,
     local_y: f32,
@@ -82,23 +81,11 @@ fn project_texel(gid: vec3<u32>) -> ProjectedTexel {
 
     let vp_half = vec2<f32>(f32(u.viewport_size.x), f32(u.viewport_size.y)) * 0.5;
     let dst_px = tile.screen_pos + rot_px - u.camera_offset + vp_half;
-    let px_per_texel = max(
-        tile.sprite_size.x / max(f32(tile.tex_size.x), 1.0),
-        tile.sprite_size.y / max(f32(tile.tex_size.y), 1.0),
-    );
-    var min_px = vec2<i32>(floor(dst_px));
-    var max_px = min_px;
-    if (px_per_texel > 1.0) {
-        min_px = vec2<i32>(floor(dst_px - 0.5));
-        max_px = min_px + vec2<i32>(1, 1);
-    }
+    let px = vec2<i32>(floor(dst_px));
 
-    let vp_max = vec2<i32>(i32(u.viewport_size.x) - 1, i32(u.viewport_size.y) - 1);
-    if (max_px.x < 0 || max_px.y < 0 || min_px.x > vp_max.x || min_px.y > vp_max.y) {
+    if (px.x < 0 || px.y < 0 || px.x >= i32(u.viewport_size.x) || px.y >= i32(u.viewport_size.y)) {
         return res;
     }
-    min_px = max(min_px, vec2<i32>(0, 0));
-    max_px = min(max_px, vp_max);
 
     let pixel_world_y = tile.world_pos.y + local_y;
     let depth_norm = clamp(0.5 - pixel_world_y * 0.1, 0.0, 0.9999);
@@ -106,8 +93,7 @@ fn project_texel(gid: vec3<u32>) -> ProjectedTexel {
     let painter_10 = 1023u - min(gid.z, 1023u);
 
     res.valid = true;
-    res.min_px = min_px;
-    res.max_px = max_px;
+    res.pixel = px;
     res.depth_u32 = (depth_21 << 11u) | (painter_10 << 1u) | (u.view_tie & 1u);
     res.uv = uv;
     res.local_y = local_y;
@@ -126,12 +112,8 @@ fn scatter_depth(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (!p.valid) {
         return;
     }
-    for (var py = p.min_px.y; py <= p.max_px.y; py = py + 1) {
-        for (var px = p.min_px.x; px <= p.max_px.x; px = px + 1) {
-            let idx = u32(py) * u.viewport_size.x + u32(px);
-            atomicMin(&depth_buf[idx], p.depth_u32);
-        }
-    }
+    let idx = u32(p.pixel.y) * u.viewport_size.x + u32(p.pixel.x);
+    atomicMin(&depth_buf[idx], p.depth_u32);
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -140,16 +122,8 @@ fn scatter_color(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (!p.valid) {
         return;
     }
-    var any_visible = false;
-    for (var py = p.min_px.y; py <= p.max_px.y; py = py + 1) {
-        for (var px = p.min_px.x; px <= p.max_px.x; px = px + 1) {
-            let idx = u32(py) * u.viewport_size.x + u32(px);
-            if (p.depth_u32 <= atomicLoad(&depth_buf[idx])) {
-                any_visible = true;
-            }
-        }
-    }
-    if (!any_visible) {
+    let idx = u32(p.pixel.y) * u.viewport_size.x + u32(p.pixel.x);
+    if (p.depth_u32 > atomicLoad(&depth_buf[idx])) {
         return;
     }
 
@@ -185,13 +159,5 @@ fn scatter_color(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     let srgb = linear_to_srgb(lit_rgb);
-    let packed = pack4x8unorm(vec4<f32>(srgb, p.albedo.a));
-    for (var py = p.min_px.y; py <= p.max_px.y; py = py + 1) {
-        for (var px = p.min_px.x; px <= p.max_px.x; px = px + 1) {
-            let idx = u32(py) * u.viewport_size.x + u32(px);
-            if (p.depth_u32 <= atomicLoad(&depth_buf[idx])) {
-                color_buf[idx] = packed;
-            }
-        }
-    }
+    color_buf[idx] = pack4x8unorm(vec4<f32>(srgb, p.albedo.a));
 }
