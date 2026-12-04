@@ -1,4 +1,4 @@
-use crate::renderer::{DENSE_VARIANT_OFFSET, TILE_VARIANT_DIRS};
+use crate::renderer::{DEBUG_VARIANT_INDEX, DENSE_VARIANT_OFFSET, TILE_VARIANT_DIRS};
 use std::collections::HashSet;
 
 /// Pointy-top axial neighbor offsets in clockwise screen order:
@@ -179,6 +179,30 @@ pub fn build_river_grid(radius: i32) -> Vec<HexCell> {
     }
 
     // Painter's order: top-to-bottom on screen (+r is up on screen, so draw highest r first)
+    cells.sort_by_key(|c| (-c.r, c.q));
+    cells
+}
+
+/// Build a pointy-top axial hex grid of `radius` using the debug colored primitive tile.
+pub fn build_debug_grid(radius: i32) -> Vec<HexCell> {
+    let sqrt3 = 3.0f32.sqrt();
+    let mut cells = Vec::new();
+    for q in -radius..=radius {
+        let r1 = (-radius).max(-q - radius);
+        let r2 = radius.min(-q + radius);
+        for r in r1..=r2 {
+            let x = sqrt3 * (q as f32 + r as f32 * 0.5);
+            let z = 1.5 * r as f32;
+            cells.push(HexCell {
+                q,
+                r,
+                world_pos: [x, 0.0, z],
+                variant_index: DEBUG_VARIANT_INDEX,
+                yaw_index: 0,
+                caster_height: 0.0,
+            });
+        }
+    }
     cells.sort_by_key(|c| (-c.r, c.q));
     cells
 }

@@ -171,8 +171,9 @@ pub struct TileVariant {
 }
 
 pub const DENSE_VARIANT_OFFSET: usize = 14;
+pub const DEBUG_VARIANT_INDEX: usize = 28;
 
-pub const TILE_VARIANT_DIRS: [&str; 28] = [
+pub const TILE_VARIANT_DIRS: [&str; 29] = [
     "tile_00_none",
     "tile_01_single",
     "tile_02_bend60",
@@ -201,6 +202,7 @@ pub const TILE_VARIANT_DIRS: [&str; 28] = [
     "dense_trans_11_quad_opp",
     "dense_trans_12_five",
     "dense_trans_13_six",
+    "debug_tile",
 ];
 
 struct ScatterBuffers {

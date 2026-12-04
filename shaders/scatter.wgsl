@@ -64,7 +64,7 @@ fn project_texel(gid: vec3<u32>) -> ProjectedTexel {
     }
 
     let h_raw = textureSampleLevel(textures[tile.tex_ids.z], linear_sampler, uv, 0.0).r;
-    let local_y = pow(h_raw, 2.2);
+    let local_y = h_raw;
 
     // Local screen offset from tile center in the baked sprite
     let local_px = (uv - 0.5) * tile.sprite_size + tile.center_offset;

@@ -29,7 +29,7 @@ use vulkano::{
     VulkanLibrary,
 };
 
-use world::{build_river_grid, print_used_tiles, HexCell};
+use world::{build_debug_grid, build_river_grid, print_used_tiles, HexCell};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -92,6 +92,7 @@ impl YawTransition {
 struct App {
     renderer: HexRenderer,
     cells: Vec<HexCell>,
+    debug_world: bool,
     /// Camera pan stored in base (yaw = 0) screen-pixel space.
     camera_offset: [f32; 2],
     zoom: f32,
@@ -137,9 +138,14 @@ impl App {
         commands: &mut Commands,
         lighting_mode: LightingMode,
         initial_yaw_deg: f32,
+        debug_world: bool,
     ) -> Result<Self> {
         let renderer = HexRenderer::new(context, commands, Path::new("assets/baked"))?;
-        let cells = build_river_grid(4);
+        let cells = if debug_world {
+            build_debug_grid(2)
+        } else {
+            build_river_grid(4)
+        };
         // Sun at 13 deg zenith angle (77 deg elevation), matching bake.fish --light (180 + yaw, 90 - 13)
         let elev = (90.0f32 - 13.0f32).to_radians();
         let sun_dir = normalize3([0.0, elev.sin(), elev.cos()]);
@@ -153,6 +159,7 @@ impl App {
         Ok(Self {
             renderer,
             cells,
+            debug_world,
             camera_offset: [0.0, 0.0],
             // Initial camera zoom must stay 1.0; frame the grid by adjusting BASE_TILE_PX instead.
             zoom: 1.0,
@@ -352,7 +359,8 @@ impl Widget for App {
                 sun_dir: self.sun_dir,
                 ambient_strength: 0.45,
                 sun_color: [1.0, 0.96, 0.88],
-                y_scale,
+                // Baked height.ktx2 stores world_position.y in meters [0..1], where 12m = tile_px.
+                y_scale: (tile_px / 12.0) * cos,
                 sky_ambient: [0.55, 0.72, 0.95],
                 lighting_mode: self.lighting_mode as u32,
                 ground_ambient: [0.28, 0.24, 0.18],
@@ -536,6 +544,14 @@ impl Widget for App {
                     'm' => {
                         self.lighting_mode = self.lighting_mode.next();
                     }
+                    't' => {
+                        self.debug_world = !self.debug_world;
+                        self.cells = if self.debug_world {
+                            build_debug_grid(2)
+                        } else {
+                            build_river_grid(4)
+                        };
+                    }
                     _ => return Ok(false),
                 }
                 if let Some(delta) = pan_screen {
@@ -550,7 +566,7 @@ impl Widget for App {
     }
 }
 
-fn run_headless(lighting_mode: LightingMode, initial_yaw_deg: f32) -> Result {
+fn run_headless(lighting_mode: LightingMode, initial_yaw_deg: f32, debug_world: bool) -> Result {
     let width = 1280u32;
     let height = 720u32;
 
@@ -612,7 +628,7 @@ fn run_headless(lighting_mode: LightingMode, initial_yaw_deg: f32) -> Result {
         CommandBufferUsage::OneTimeSubmit,
     )?;
 
-    let mut app = App::new(&context, &mut commands, lighting_mode, initial_yaw_deg)?;
+    let mut app = App::new(&context, &mut commands, lighting_mode, initial_yaw_deg, debug_world)?;
 
     let target_image = Image::new(
         &context.memory_allocator,
@@ -676,6 +692,7 @@ fn main() -> Result {
     let mut list_tiles = false;
     let mut lighting_mode = LightingMode::Shadowed;
     let mut initial_yaw_deg = 0.0f32;
+    let mut debug_world = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -687,17 +704,20 @@ fn main() -> Result {
                        -l, --list-tiles                  List used tile variants after resolving the grid and exit\n  \
                            --mode <MODE>                 Lighting mode: albedo, diffuse-only, shadowed (default: shadowed)\n  \
                            --yaw <DEG>                   Initial view yaw in degrees (default: 0)\n  \
+                           --debug-world                 Load the debug colored primitive world instead of mangroves\n  \
                        -h, --help                        Show this help message\n\n\
                      Interactive controls:\n  \
                        WASD / Left-drag                  Pan camera\n  \
                        q / e / Right-drag                Rotate view yaw\n  \
                        + / - / Scroll                    Zoom\n  \
-                       m                                 Cycle lighting mode"
+                       m                                 Cycle lighting mode\n  \
+                       t                                 Toggle debug primitive world"
                 );
                 return Ok(());
             }
             "--interactive" | "-i" => interactive = true,
             "--list-tiles" | "-l" => list_tiles = true,
+            "--debug-world" => debug_world = true,
             "--mode" => {
                 let val = args
                     .next()
@@ -732,11 +752,11 @@ fn main() -> Result {
         run(
             "iso-hex-renderer",
             Box::new(move |context, commands| {
-                Ok(Box::new(App::new(context, commands, lighting_mode, initial_yaw_deg)?))
+                Ok(Box::new(App::new(context, commands, lighting_mode, initial_yaw_deg, debug_world)?))
             }),
         )
     } else {
-        run_headless(lighting_mode, initial_yaw_deg)
+        run_headless(lighting_mode, initial_yaw_deg, debug_world)
     }
 }
 
