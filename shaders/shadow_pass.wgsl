@@ -8,7 +8,7 @@ struct Uniforms {
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
 
-@group(1) @binding(0) var textures: binding_array<texture_2d<f32>, 512>;
+@group(1) @binding(0) var textures: binding_array<texture_2d<f32>, 1024>;
 @group(1) @binding(1) var linear_sampler: sampler;
 
 struct VertexInput {

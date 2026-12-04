@@ -1,3 +1,4 @@
+use crate::renderer::{DENSE_VARIANT_OFFSET, TILE_VARIANT_DIRS};
 use std::collections::HashSet;
 
 /// Pointy-top axial neighbor offsets in clockwise screen order:
@@ -89,6 +90,32 @@ pub fn build_river_grid(radius: i32) -> Vec<HexCell> {
     .into_iter()
     .collect();
 
+    // Dense mangrove groves (non-river tiles) with sparse-to-dense transitions around them
+    let dense_coords: HashSet<(i32, i32)> = [
+        // Upper-right dense grove
+        (2, -1),
+        (2, -2),
+        (3, -1),
+        (3, -2),
+        (3, -3),
+        (4, -2),
+        (4, -3),
+        // Upper-left dense pocket
+        (-2, 1),
+        (-3, 1),
+        (-2, 0),
+        (-3, 0),
+        // Lower dense island
+        (1, 2),
+        (2, 2),
+        (0, 2),
+        // Isolated single dense grove
+        (-1, -3),
+    ]
+    .into_iter()
+    .filter(|coord| !river_coords.contains(coord))
+    .collect();
+
     let sqrt3 = 3.0f32.sqrt();
     let mut cells = Vec::new();
 
@@ -107,10 +134,25 @@ pub fn build_river_grid(radius: i32) -> Vec<HexCell> {
                     }
                 }
                 resolve_river_variant(mask)
-            } else {
-                // Solid mangrove tile with deterministic yaw variation
+            } else if dense_coords.contains(&(q, r)) {
+                // Pure dense mangrove tile with deterministic yaw variation
                 let yaw = ((q * 7 + r * 13).rem_euclid(6)) as usize;
-                (0, yaw)
+                (DENSE_VARIANT_OFFSET, yaw)
+            } else {
+                // Sparse mangrove tile: transition along edges bordering dense mangrove neighbors
+                let mut dense_mask = 0u8;
+                for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
+                    if dense_coords.contains(&(q + dq, r + dr)) {
+                        dense_mask |= 1 << bit;
+                    }
+                }
+                if dense_mask == 0 {
+                    let yaw = ((q * 7 + r * 13).rem_euclid(6)) as usize;
+                    (0, yaw)
+                } else {
+                    let (orbit_index, yaw_index) = resolve_river_variant(dense_mask);
+                    (DENSE_VARIANT_OFFSET + orbit_index, yaw_index)
+                }
             };
 
             cells.push(HexCell {
@@ -129,6 +171,65 @@ pub fn build_river_grid(radius: i32) -> Vec<HexCell> {
     cells
 }
 
+pub struct UsedTileSummary {
+    pub variant_index: usize,
+    pub name: &'static str,
+    pub count: usize,
+    pub yaw_counts: [usize; 6],
+}
+
+/// Summarize which tile variants (and yaw rotations) are used by a resolved hex grid.
+pub fn summarize_used_tiles(cells: &[HexCell]) -> Vec<UsedTileSummary> {
+    let mut counts = vec![0usize; TILE_VARIANT_DIRS.len()];
+    let mut yaw_counts = vec![[0usize; 6]; TILE_VARIANT_DIRS.len()];
+
+    for cell in cells {
+        counts[cell.variant_index] += 1;
+        yaw_counts[cell.variant_index][cell.yaw_index % 6] += 1;
+    }
+
+    TILE_VARIANT_DIRS
+        .iter()
+        .enumerate()
+        .filter_map(|(variant_index, &name)| {
+            let count = counts[variant_index];
+            (count > 0).then(|| UsedTileSummary {
+                variant_index,
+                name,
+                count,
+                yaw_counts: yaw_counts[variant_index],
+            })
+        })
+        .collect()
+}
+
+/// Print a summary of all tile variants used after resolving a hex grid.
+pub fn print_used_tiles(cells: &[HexCell]) {
+    let summary = summarize_used_tiles(cells);
+    println!(
+        "Used tiles: {} variants (out of {}), {} total hexes",
+        summary.len(),
+        TILE_VARIANT_DIRS.len(),
+        cells.len()
+    );
+    for entry in &summary {
+        let yaws: Vec<String> = entry
+            .yaw_counts
+            .iter()
+            .enumerate()
+            .filter(|&(_, &c)| c > 0)
+            .map(|(y, &c)| format!("{}°x{}", y * 60, c))
+            .collect();
+        println!(
+            "  [{:2}] {:<24} {:>3} ({})",
+            entry.variant_index,
+            entry.name,
+            entry.count,
+            yaws.join(", ")
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,5 +242,18 @@ mod tests {
             assert!(yaw < 6);
             assert_eq!(rot6_left(CANONICAL_MASKS[variant], yaw), mask);
         }
+    }
+
+    #[test]
+    fn dense_and_transition_tiles_present_and_valid() {
+        let cells = build_river_grid(4);
+        assert!(cells.iter().all(|c| c.variant_index < TILE_VARIANT_DIRS.len()));
+        assert!(cells.iter().any(|c| c.variant_index == 0));
+        assert!(cells.iter().any(|c| c.variant_index == DENSE_VARIANT_OFFSET));
+        assert!(cells.iter().any(|c| c.variant_index > DENSE_VARIANT_OFFSET));
+
+        let summary = summarize_used_tiles(&cells);
+        let total_counted: usize = summary.iter().map(|s| s.count).sum();
+        assert_eq!(total_counted, cells.len());
     }
 }

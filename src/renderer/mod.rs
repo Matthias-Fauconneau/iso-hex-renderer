@@ -42,7 +42,7 @@ use vulkano::{
 
 pub const SHADOW_BUFFER_SIZE: u32 = 1024;
 pub const SHADOW_FORMAT: Format = Format::R16_UNORM;
-pub const MAX_BINDLESS_TEXTURES: u32 = 512;
+pub const MAX_BINDLESS_TEXTURES: u32 = 1024;
 
 #[repr(C)]
 #[derive(Clone, Copy, BufferContents, Vertex)]
@@ -129,7 +129,9 @@ pub struct TileVariant {
     pub yaw_textures: [TileTextureSet; 6],
 }
 
-pub const TILE_VARIANT_DIRS: [&str; 14] = [
+pub const DENSE_VARIANT_OFFSET: usize = 14;
+
+pub const TILE_VARIANT_DIRS: [&str; 28] = [
     "tile_00_none",
     "tile_01_single",
     "tile_02_bend60",
@@ -144,6 +146,20 @@ pub const TILE_VARIANT_DIRS: [&str; 14] = [
     "tile_11_quad_opp",
     "tile_12_five",
     "tile_13_six",
+    "dense_00_none",
+    "dense_trans_01_single",
+    "dense_trans_02_bend60",
+    "dense_trans_03_bend120",
+    "dense_trans_04_straight",
+    "dense_trans_05_tri_adj",
+    "dense_trans_06_tri_asym_a",
+    "dense_trans_07_tri_asym_b",
+    "dense_trans_08_tri_sym",
+    "dense_trans_09_quad_adj",
+    "dense_trans_10_quad_skew",
+    "dense_trans_11_quad_opp",
+    "dense_trans_12_five",
+    "dense_trans_13_six",
 ];
 
 pub struct HexRenderer {

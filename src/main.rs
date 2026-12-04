@@ -23,7 +23,7 @@ use vulkano::{
     VulkanLibrary,
 };
 
-use world::{build_river_grid, HexCell};
+use world::{build_river_grid, print_used_tiles, HexCell};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -376,6 +376,7 @@ fn run_headless(lighting_mode: LightingMode) -> Result {
 
 fn main() -> Result {
     let mut interactive = false;
+    let mut list_tiles = false;
     let mut lighting_mode = LightingMode::Shadowed;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -385,6 +386,7 @@ fn main() -> Result {
                     "Usage: iso-hex-renderer [OPTIONS]\n\n\
                      Options:\n  \
                        -i, --interactive                 Launch interactive window (default: headless output.png)\n  \
+                       -l, --list-tiles                  List used tile variants after resolving the grid and exit\n  \
                            --mode <MODE>                 Lighting mode: albedo, diffuse-only, shadowed (default: shadowed)\n  \
                        -h, --help                        Show this help message\n\n\
                      Interactive controls:\n  \
@@ -395,6 +397,7 @@ fn main() -> Result {
                 return Ok(());
             }
             "--interactive" | "-i" => interactive = true,
+            "--list-tiles" | "-l" => list_tiles = true,
             "--mode" => {
                 let val = args
                     .next()
@@ -407,6 +410,12 @@ fn main() -> Result {
             }
             other => return Err(format!("Unknown argument: {other}").into()),
         }
+    }
+
+    if list_tiles {
+        let cells = build_river_grid(4);
+        print_used_tiles(&cells);
+        return Ok(());
     }
 
     if interactive {
