@@ -133,7 +133,7 @@ pub struct ScatterUniforms {
     pub sin_pitch: f32,
     pub rot_sin_cos: [f32; 2],
     pub tile_count: u32,
-    pub _pad: u32,
+    pub view_tie: u32,
 }
 
 #[repr(C)]
@@ -152,8 +152,7 @@ pub struct ScatterTile {
 #[derive(Clone, Copy, BufferContents)]
 struct ResolveUniforms {
     viewport_size: [u32; 2],
-    transition_blend: f32,
-    _pad: f32,
+    _pad: [u32; 2],
 }
 
 pub struct TileTextureSet {
@@ -210,10 +209,8 @@ pub const TILE_VARIANT_DIRS: [&str; 29] = [
 
 struct ScatterBuffers {
     extent: [u32; 2],
-    depth_a: Subbuffer<[u32]>,
-    color_a: Subbuffer<[u32]>,
-    depth_b: Subbuffer<[u32]>,
-    color_b: Subbuffer<[u32]>,
+    depth: Subbuffer<[u32]>,
+    color: Subbuffer<[u32]>,
 }
 
 pub struct HexRenderer {
@@ -613,11 +610,6 @@ impl HexRenderer {
                     },
                     DescriptorSetLayoutBinding {
                         binding: 1,
-                        stages: ShaderStages::FRAGMENT,
-                        ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
-                    },
-                    DescriptorSetLayoutBinding {
-                        binding: 2,
                         stages: ShaderStages::FRAGMENT,
                         ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
                     },
@@ -1055,7 +1047,6 @@ impl HexRenderer {
         tiles_a: &[ScatterTile],
         uniforms_b: &ScatterUniforms,
         tiles_b: &[ScatterTile],
-        transition_blend: f32,
     ) -> Result {
         let tex_infos = self.texture_descriptors();
         let sampler_info = DescriptorImageInfo {
@@ -1077,7 +1068,7 @@ impl HexRenderer {
         let [w, h, _] = extent;
         let pixel_count = (w * h).max(1) as u64;
 
-        let (depth_a, color_a, depth_b, color_b) = {
+        let (depth_buf, color_buf) = {
             let mut slot = self.scatter_buffers.borrow_mut();
             let needs_new = slot.as_ref().is_none_or(|b| b.extent != [w, h]);
             if needs_new {
@@ -1097,19 +1088,12 @@ impl HexRenderer {
                 };
                 *slot = Some(ScatterBuffers {
                     extent: [w, h],
-                    depth_a: make_buf()?,
-                    color_a: make_buf()?,
-                    depth_b: make_buf()?,
-                    color_b: make_buf()?,
+                    depth: make_buf()?,
+                    color: make_buf()?,
                 });
             }
             let b = slot.as_ref().unwrap();
-            (
-                b.depth_a.clone(),
-                b.color_a.clone(),
-                b.depth_b.clone(),
-                b.color_b.clone(),
-            )
+            (b.depth.clone(), b.color.clone())
         };
 
         let shadow_view_info = DescriptorImageInfo {
@@ -1128,19 +1112,14 @@ impl HexRenderer {
             &[],
         )?;
 
-        let run_scatter_pass = |commands: &mut Commands,
-                                uniforms: &ScatterUniforms,
-                                tiles: &[ScatterTile],
-                                depth_buf: &Subbuffer<[u32]>,
-                                color_buf: &Subbuffer<[u32]>|
-         -> Result {
-            commands
-                .fill_buffer(depth_buf.clone(), u32::MAX)?
-                .fill_buffer(color_buf.clone(), 0u32)?;
-            if tiles.is_empty() {
-                return Ok(());
-            }
+        commands
+            .fill_buffer(depth_buf.clone(), u32::MAX)?
+            .fill_buffer(color_buf.clone(), 0u32)?;
 
+        let prepare_pass = |uniforms: &ScatterUniforms, tiles: &[ScatterTile]| -> Result<Option<(Arc<DescriptorSet>, [u32; 3])>> {
+            if tiles.is_empty() {
+                return Ok(None);
+            }
             let max_tex_w = tiles.iter().map(|t| t.tex_size[0]).max().unwrap_or(1);
             let max_tex_h = tiles.iter().map(|t| t.tex_size[1]).max().unwrap_or(1);
             let gx = max_tex_w.div_ceil(8);
@@ -1188,41 +1167,46 @@ impl HexRenderer {
                 ],
                 &[],
             )?;
+            Ok(Some((set0, [gx, gy, gz])))
+        };
 
+        let pass_a = prepare_pass(uniforms_a, tiles_a)?;
+        let pass_b = prepare_pass(uniforms_b, tiles_b)?;
+
+        // Combined depth pre-pass for both bracketing yaws
+        for pass in [&pass_a, &pass_b].into_iter().flatten() {
             commands
                 .bind_pipeline_compute(self.scatter_depth_pipeline.clone())?
                 .bind_descriptor_sets(
                     PipelineBindPoint::Compute,
                     self.scatter_depth_pipeline.layout().clone(),
                     0,
-                    (set0.clone(), scatter_set1.clone()),
+                    (pass.0.clone(), scatter_set1.clone()),
                 )?;
             unsafe {
-                commands.dispatch([gx, gy, gz])?;
+                commands.dispatch(pass.1)?;
             }
+        }
 
+        // Combined color pass for both bracketing yaws
+        for pass in [&pass_a, &pass_b].into_iter().flatten() {
             commands
                 .bind_pipeline_compute(self.scatter_color_pipeline.clone())?
                 .bind_descriptor_sets(
                     PipelineBindPoint::Compute,
                     self.scatter_color_pipeline.layout().clone(),
                     0,
-                    (set0, scatter_set1.clone()),
+                    (pass.0.clone(), scatter_set1.clone()),
                 )?;
             unsafe {
-                commands.dispatch([gx, gy, gz])?;
+                commands.dispatch(pass.1)?;
             }
-            Ok(())
-        };
-
-        run_scatter_pass(commands, uniforms_a, tiles_a, &depth_a, &color_a)?;
-        run_scatter_pass(commands, uniforms_b, tiles_b, &depth_b, &color_b)?;
+        }
 
         // Pass 4: Resolve fullscreen pass -> target
         let resolve_u = ResolveUniforms {
             viewport_size: [w, h],
-            transition_blend,
-            _pad: 0.0,
+            _pad: [0, 0],
         };
         let resolve_u_buf = from_iter(context, BufferUsage::UNIFORM_BUFFER, [resolve_u])?;
         let resolve_layouts = self.resolve_pipeline.layout().set_layouts();
@@ -1241,16 +1225,8 @@ impl HexRenderer {
                 WriteDescriptorSet::buffer(
                     1,
                     &DescriptorBufferInfo {
-                        buffer: Some(color_a.buffer()),
-                        offset: color_a.offset(),
-                        range: None,
-                    },
-                ),
-                WriteDescriptorSet::buffer(
-                    2,
-                    &DescriptorBufferInfo {
-                        buffer: Some(color_b.buffer()),
-                        offset: color_b.offset(),
+                        buffer: Some(color_buf.buffer()),
+                        offset: color_buf.offset(),
                         range: None,
                     },
                 ),

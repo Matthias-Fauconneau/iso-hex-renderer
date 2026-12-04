@@ -14,7 +14,7 @@ struct ScatterUniforms {
     sin_pitch: f32,
     rot_sin_cos: vec2<f32>,
     tile_count: u32,
-    _pad: u32,
+    view_tie: u32,
 };
 
 struct ScatterTile {
@@ -89,12 +89,12 @@ fn project_texel(gid: vec3<u32>) -> ProjectedTexel {
 
     let pixel_world_y = tile.world_pos.y + local_y;
     let depth_norm = clamp(0.5 - pixel_world_y * 0.1, 0.0, 0.9999);
-    let depth_22 = u32(depth_norm * 4194303.0);
-    let painter_tie = 1023u - min(gid.z, 1023u);
+    let depth_21 = u32(depth_norm * 2097151.0);
+    let painter_10 = 1023u - min(gid.z, 1023u);
 
     res.valid = true;
     res.pixel = px;
-    res.depth_u32 = (depth_22 << 10u) | painter_tie;
+    res.depth_u32 = (depth_21 << 11u) | (painter_10 << 1u) | (u.view_tie & 1u);
     res.uv = uv;
     res.local_y = local_y;
     res.albedo = albedo;

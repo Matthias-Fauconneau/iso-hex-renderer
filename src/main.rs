@@ -361,7 +361,7 @@ impl Widget for App {
                 });
             }
 
-            let make_uniforms = |delta: f32| ScatterUniforms {
+            let make_uniforms = |delta: f32, view_tie: u32| ScatterUniforms {
                 viewport_size: [size.x, size.y],
                 camera_offset: cam_off_px,
                 world_to_shadow_uv,
@@ -375,11 +375,13 @@ impl Widget for App {
                 sin_pitch: sin,
                 rot_sin_cos: [delta.sin(), delta.cos()],
                 tile_count: tiles_a.len() as u32,
-                _pad: 0,
+                view_tie,
             };
 
-            let uniforms_a = make_uniforms(delta_a);
-            let uniforms_b = make_uniforms(delta_b);
+            let tie_a = if transition_blend < 0.5 { 0 } else { 1 };
+            let tie_b = 1 - tie_a;
+            let uniforms_a = make_uniforms(delta_a, tie_a);
+            let uniforms_b = make_uniforms(delta_b, tie_b);
 
             self.renderer.render_scatter(
                 context,
@@ -391,7 +393,6 @@ impl Widget for App {
                 &tiles_a,
                 &uniforms_b,
                 &tiles_b,
-                transition_blend,
             )
         } else {
             let tile_uniforms = HexTileUniforms {
