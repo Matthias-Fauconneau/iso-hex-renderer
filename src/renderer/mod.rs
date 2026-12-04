@@ -75,18 +75,16 @@ pub struct HexTileInstance {
     pub screen_pos: [f32; 2],
     #[format(R32G32B32_SFLOAT)]
     pub world_pos: [f32; 3],
-    #[format(R32G32_SFLOAT)]
-    pub sprite_size: [f32; 2],
     #[format(R32_SFLOAT)]
     pub yaw_radians: f32,
-    #[format(R32_UINT)]
-    pub albedo_tex_id: u32,
-    #[format(R32_UINT)]
-    pub normal_tex_id: u32,
-    #[format(R32_UINT)]
-    pub height_tex_id: u32,
-    #[format(R32_UINT)]
-    pub shadow_tex_id: u32,
+    #[format(R32G32B32A32_SFLOAT)]
+    pub sprite_sizes: [f32; 4],
+    #[format(R32G32B32A32_SFLOAT)]
+    pub center_offsets: [f32; 4],
+    #[format(R32G32B32A32_UINT)]
+    pub tex_ids_a: [u32; 4],
+    #[format(R32G32B32A32_UINT)]
+    pub tex_ids_b: [u32; 4],
 }
 
 #[repr(C)]
@@ -110,7 +108,11 @@ pub struct HexTileUniforms {
     pub sky_ambient: [f32; 3],
     pub lighting_mode: u32,
     pub ground_ambient: [f32; 3],
-    pub _pad1: f32,
+    pub sin_pitch: f32,
+    pub rot_a_sin_cos: [f32; 2],
+    pub rot_b_sin_cos: [f32; 2],
+    pub transition_blend: f32,
+    pub _pad: [f32; 3],
 }
 
 pub struct TileTextureSet {

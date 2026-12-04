@@ -53,6 +53,7 @@ pub fn rot6_left(mask: u8, steps: usize) -> u8 {
 }
 
 /// Rotate pointy-top axial coordinates `(q, r)` clockwise on screen by `steps * 60°`.
+#[cfg(test)]
 #[inline]
 pub fn rotate_axial_cw(q: i32, r: i32, steps: usize) -> (i32, i32) {
     let mut vq = q;

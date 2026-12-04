@@ -3,7 +3,12 @@
 mod renderer;
 mod world;
 
-use std::{path::Path, sync::Arc};
+use std::{
+    f32::consts::FRAC_PI_3,
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use renderer::{
     HexRenderer, HexTileInstance, HexTileUniforms, ShadowCasterInstance, ShadowUniforms,
 };
@@ -23,7 +28,7 @@ use vulkano::{
     VulkanLibrary,
 };
 
-use world::{build_river_grid, print_used_tiles, rotate_axial_cw, HexCell};
+use world::{build_river_grid, print_used_tiles, HexCell};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -62,16 +67,49 @@ impl LightingMode {
     }
 }
 
+struct YawTransition {
+    from_angle: f32,
+    to_angle: f32,
+    start_time: Instant,
+    duration: Duration,
+}
+
+impl YawTransition {
+    fn progress(&self, now: Instant) -> f32 {
+        let secs = now.saturating_duration_since(self.start_time).as_secs_f32();
+        let dur = self.duration.as_secs_f32().max(1e-6);
+        (secs / dur).clamp(0.0, 1.0)
+    }
+
+    fn current_angle(&self, now: Instant) -> f32 {
+        let t = self.progress(now);
+        let eased = t * t * (3.0 - 2.0 * t);
+        self.from_angle + (self.to_angle - self.from_angle) * eased
+    }
+}
+
 struct App {
     renderer: HexRenderer,
     cells: Vec<HexCell>,
+    /// Camera pan stored in base (yaw = 0) screen-pixel space.
     camera_offset: [f32; 2],
     zoom: f32,
     view_yaw_index: usize,
+    yaw_transition: Option<YawTransition>,
     dragging: bool,
     last_pointer: Option<int2>,
     sun_dir: [f32; 3],
     lighting_mode: LightingMode,
+}
+
+fn rotate_iso(v: [f32; 2], angle: f32, sin_pitch: f32) -> [f32; 2] {
+    let sin_p = sin_pitch.max(1e-4);
+    let (sin_a, cos_a) = angle.sin_cos();
+    let uy = v[1] / sin_p;
+    [
+        v[0] * cos_a - uy * sin_a,
+        (v[0] * sin_a + uy * cos_a) * sin_p,
+    ]
 }
 
 fn normalize3(v: [f32; 3]) -> [f32; 3] {
@@ -112,6 +150,7 @@ impl App {
             // Initial camera zoom must stay 1.0; frame the grid by adjusting BASE_TILE_PX instead.
             zoom: 1.0,
             view_yaw_index: view_yaw_index % 6,
+            yaw_transition: None,
             dragging: false,
             last_pointer: None,
             sun_dir,
@@ -119,23 +158,31 @@ impl App {
         })
     }
 
+    fn current_view_angle(&self, now: Instant) -> f32 {
+        match &self.yaw_transition {
+            Some(tr) => tr.current_angle(now),
+            None => (self.view_yaw_index as f32) * FRAC_PI_3,
+        }
+    }
+
     fn rotate_view_yaw(&mut self, delta_steps: isize) {
-        let step = delta_steps.rem_euclid(6) as usize;
-        if step == 0 {
+        if delta_steps == 0 {
             return;
         }
-        self.view_yaw_index = (self.view_yaw_index + step) % 6;
-
-        // Rotate camera_offset around the ground plane so view rotation orbits the screen center.
-        let sin_pitch = self.renderer.pitch.sin().max(1e-4);
-        let angle = (step as f32) * std::f32::consts::FRAC_PI_3;
-        let (sin_a, cos_a) = angle.sin_cos();
-        let ox = self.camera_offset[0];
-        let uy = self.camera_offset[1] / sin_pitch;
-        self.camera_offset = [
-            ox * cos_a - uy * sin_a,
-            (ox * sin_a + uy * cos_a) * sin_pitch,
-        ];
+        let now = Instant::now();
+        let from_angle = self.current_view_angle(now);
+        let base_target = match &self.yaw_transition {
+            Some(tr) => tr.to_angle,
+            None => (self.view_yaw_index as f32) * FRAC_PI_3,
+        };
+        let to_angle = base_target + (delta_steps as f32) * FRAC_PI_3;
+        self.view_yaw_index = (self.view_yaw_index as isize + delta_steps).rem_euclid(6) as usize;
+        self.yaw_transition = Some(YawTransition {
+            from_angle,
+            to_angle,
+            start_time: now,
+            duration: Duration::from_millis(240),
+        });
     }
 }
 
@@ -159,6 +206,21 @@ impl Widget for App {
         let pitch = self.renderer.pitch;
         let sin = pitch.sin();
         let cos = pitch.cos();
+        let now = Instant::now();
+        let view_angle = self.current_view_angle(now);
+        let screen_camera_offset = rotate_iso(self.camera_offset, view_angle, sin);
+
+        let (yaw_a_idx, yaw_b_idx, transition_blend, delta_a, delta_b) =
+            if self.yaw_transition.is_some() {
+                let step_pos = view_angle / FRAC_PI_3;
+                let k = step_pos.floor();
+                let blend = (step_pos - k).clamp(0.0, 1.0);
+                let a = (k as i32).rem_euclid(6) as usize;
+                let b = (a + 1) % 6;
+                (a, b, blend, view_angle - k * FRAC_PI_3, view_angle - (k + 1.0) * FRAC_PI_3)
+            } else {
+                (self.view_yaw_index, self.view_yaw_index, 0.0, 0.0, 0.0)
+            };
 
         // World bounds -> [0, 1] shadow buffer UV
         let shadow_world_span = 24.0f32;
@@ -178,8 +240,8 @@ impl Widget for App {
         let tile_uniforms = HexTileUniforms {
             view_proj_scale: [2.0 / width, 2.0 / height],
             camera_offset: [
-                self.camera_offset[0] * viewport_scale,
-                self.camera_offset[1] * viewport_scale,
+                screen_camera_offset[0] * viewport_scale,
+                screen_camera_offset[1] * viewport_scale,
             ],
             world_to_shadow_uv,
             sun_dir: self.sun_dir,
@@ -189,39 +251,43 @@ impl Widget for App {
             sky_ambient: [0.55, 0.72, 0.95],
             lighting_mode: self.lighting_mode as u32,
             ground_ambient: [0.28, 0.24, 0.18],
-            _pad1: 0.0,
+            sin_pitch: sin,
+            rot_a_sin_cos: [delta_a.sin(), delta_a.cos()],
+            rot_b_sin_cos: [delta_b.sin(), delta_b.cos()],
+            transition_blend,
+            _pad: [0.0; 3],
         };
 
         let mut shadow_casters = Vec::with_capacity(self.cells.len());
         let mut tiles = Vec::with_capacity(self.cells.len());
 
-        let mut view_cells: Vec<(i32, i32, &HexCell)> = self
+        let sqrt3 = 3.0f32.sqrt();
+        let (sin_v, cos_v) = view_angle.sin_cos();
+        let mut view_cells: Vec<(f32, f32, &HexCell)> = self
             .cells
             .iter()
             .map(|cell| {
-                let (vq, vr) = rotate_axial_cw(cell.q, cell.r, self.view_yaw_index);
-                (vq, vr, cell)
+                let wx0 = sqrt3 * (cell.q as f32 + cell.r as f32 * 0.5);
+                let wz0 = 1.5 * cell.r as f32;
+                let wx = wx0 * cos_v + wz0 * sin_v;
+                let wz = -wx0 * sin_v + wz0 * cos_v;
+                (wx, wz, cell)
             })
             .collect();
-        // Painter's order in view space: top-to-bottom on screen (+vr is up, so draw highest vr first)
-        view_cells.sort_by_key(|&(vq, vr, _)| (-vr, vq));
+        // Painter's order in view space: top-to-bottom on screen (+wz is up, so draw highest wz first)
+        view_cells.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.total_cmp(&b.0)));
 
-        let sqrt3 = 3.0f32.sqrt();
         let row_dy = hex_w * (sqrt3 * 0.5) * sin;
-        for (vq, vr, cell) in view_cells {
+        for (wx, wz, cell) in view_cells {
             let wy = cell.world_pos[1];
-            let view_world_pos = [
-                sqrt3 * (vq as f32 + vr as f32 * 0.5),
-                wy,
-                1.5 * vr as f32,
-            ];
-            let sx = hex_w * (vq as f32 + vr as f32 * 0.5);
-            let sy = -row_dy * (vr as f32) + wy * tile_uniforms.y_scale;
+            let view_world_pos = [wx, wy, wz];
+            let sx = (hex_w / sqrt3) * wx;
+            let sy = -(row_dy / 1.5) * wz + wy * tile_uniforms.y_scale;
             let variant = &self.renderer.variants[cell.variant_index];
-            let display_yaw_index = (cell.yaw_index + self.view_yaw_index) % 6;
-            let tex = &variant.yaw_textures[display_yaw_index % variant.yaw_textures.len()];
+            let tex_a = &variant.yaw_textures[(cell.yaw_index + yaw_a_idx) % 6];
+            let tex_b = &variant.yaw_textures[(cell.yaw_index + yaw_b_idx) % 6];
 
-            let yaw_radians = (display_yaw_index as f32) * std::f32::consts::FRAC_PI_3;
+            let yaw_radians = (cell.yaw_index as f32) * FRAC_PI_3 + view_angle;
             shadow_casters.push(ShadowCasterInstance {
                 caster_pos: view_world_pos,
                 caster_height: cell.caster_height,
@@ -231,21 +297,37 @@ impl Widget for App {
                 yaw_radians,
             });
 
-            let meta_scale = tile_px / tex.base_resolution.max(1) as f32;
-            let sprite_w = tex.width as f32 * meta_scale;
-            let sprite_h = tex.height as f32 * meta_scale;
-            let offset_x = tex.center_offset_px[0] * meta_scale;
-            let offset_y = tex.center_offset_px[1] * meta_scale;
+            let meta_scale_a = tile_px / tex_a.base_resolution.max(1) as f32;
+            let meta_scale_b = tile_px / tex_b.base_resolution.max(1) as f32;
 
             tiles.push(HexTileInstance {
-                screen_pos: [sx + offset_x, sy + offset_y],
+                screen_pos: [sx, sy],
                 world_pos: view_world_pos,
-                sprite_size: [sprite_w, sprite_h],
                 yaw_radians,
-                albedo_tex_id: tex.albedo_id,
-                normal_tex_id: tex.normal_id,
-                height_tex_id: tex.height_id,
-                shadow_tex_id: tex.shadow_id,
+                sprite_sizes: [
+                    tex_a.width as f32 * meta_scale_a,
+                    tex_a.height as f32 * meta_scale_a,
+                    tex_b.width as f32 * meta_scale_b,
+                    tex_b.height as f32 * meta_scale_b,
+                ],
+                center_offsets: [
+                    tex_a.center_offset_px[0] * meta_scale_a,
+                    tex_a.center_offset_px[1] * meta_scale_a,
+                    tex_b.center_offset_px[0] * meta_scale_b,
+                    tex_b.center_offset_px[1] * meta_scale_b,
+                ],
+                tex_ids_a: [
+                    tex_a.albedo_id,
+                    tex_a.normal_id,
+                    tex_a.height_id,
+                    tex_a.shadow_id,
+                ],
+                tex_ids_b: [
+                    tex_b.albedo_id,
+                    tex_b.normal_id,
+                    tex_b.height_id,
+                    tex_b.shadow_id,
+                ],
             });
         }
 
@@ -269,7 +351,19 @@ impl Widget for App {
         event: &Event,
     ) -> Result<bool> {
         let viewport_scale = (size.y as f32 / 720.0).max(1e-3);
+        let sin_pitch = self.renderer.pitch.sin();
+        let view_angle = self.current_view_angle(Instant::now());
         match *event {
+            Event::Idle => {
+                if let Some(tr) = &self.yaw_transition {
+                    if tr.progress(Instant::now()) >= 1.0 {
+                        self.yaw_transition = None;
+                    }
+                    Ok(true)
+                } else {
+                    Ok(false)
+                }
+            }
             Event::Button { position, button: 0, state } => {
                 self.dragging = state != 0;
                 self.last_pointer = if self.dragging { Some(position) } else { None };
@@ -277,8 +371,13 @@ impl Widget for App {
             }
             Event::Motion { position, .. } if self.dragging => {
                 if let Some(prev) = self.last_pointer {
-                    self.camera_offset[0] -= (position.x - prev.x) as f32 / viewport_scale;
-                    self.camera_offset[1] -= (position.y - prev.y) as f32 / viewport_scale;
+                    let delta = [
+                        -(position.x - prev.x) as f32 / viewport_scale,
+                        -(position.y - prev.y) as f32 / viewport_scale,
+                    ];
+                    let base_delta = rotate_iso(delta, -view_angle, sin_pitch);
+                    self.camera_offset[0] += base_delta[0];
+                    self.camera_offset[1] += base_delta[1];
                 }
                 self.last_pointer = Some(position);
                 Ok(true)
@@ -290,11 +389,12 @@ impl Widget for App {
             }
             Event::Key(ch) => {
                 let step = 4.0;
+                let mut pan_screen = None;
                 match ch {
-                    'w' => self.camera_offset[1] += step,
-                    's' => self.camera_offset[1] -= step,
-                    'a' => self.camera_offset[0] -= step,
-                    'd' => self.camera_offset[0] += step,
+                    'w' => pan_screen = Some([0.0, step]),
+                    's' => pan_screen = Some([0.0, -step]),
+                    'a' => pan_screen = Some([-step, 0.0]),
+                    'd' => pan_screen = Some([step, 0.0]),
                     '=' | '+' => self.zoom = (self.zoom * 1.05).clamp(0.25, 4.0),
                     '-' => self.zoom = (self.zoom / 1.05).clamp(0.25, 4.0),
                     'q' | 'Q' => self.rotate_view_yaw(-1),
@@ -303,6 +403,11 @@ impl Widget for App {
                         self.lighting_mode = self.lighting_mode.next();
                     }
                     _ => return Ok(false),
+                }
+                if let Some(delta) = pan_screen {
+                    let base_delta = rotate_iso(delta, -view_angle, sin_pitch);
+                    self.camera_offset[0] += base_delta[0];
+                    self.camera_offset[1] += base_delta[1];
                 }
                 Ok(true)
             }
@@ -498,5 +603,35 @@ fn main() -> Result {
         )
     } else {
         run_headless(lighting_mode, view_yaw_index)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn yaw_transition_interpolates_and_clamps() {
+        let start = Instant::now();
+        let tr = YawTransition {
+            from_angle: 0.0,
+            to_angle: FRAC_PI_3,
+            start_time: start,
+            duration: Duration::from_millis(200),
+        };
+        assert!((tr.current_angle(start) - 0.0).abs() < 1e-6);
+        assert!((tr.current_angle(start + Duration::from_millis(100)) - FRAC_PI_3 * 0.5).abs() < 1e-5);
+        assert!((tr.current_angle(start + Duration::from_millis(200)) - FRAC_PI_3).abs() < 1e-6);
+        assert!((tr.current_angle(start + Duration::from_millis(500)) - FRAC_PI_3).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rotate_iso_roundtrips_and_matches_60_deg() {
+        let sin_pitch = std::f32::consts::FRAC_PI_4.sin();
+        let v = [10.0, -5.0];
+        let r = rotate_iso(v, FRAC_PI_3, sin_pitch);
+        let back = rotate_iso(r, -FRAC_PI_3, sin_pitch);
+        assert!((back[0] - v[0]).abs() < 1e-4);
+        assert!((back[1] - v[1]).abs() < 1e-4);
     }
 }
