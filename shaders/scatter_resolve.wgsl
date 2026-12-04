@@ -34,14 +34,43 @@ fn sample_buf(px: vec2<i32>) -> vec4<f32> {
     return vec4<f32>(srgb_to_linear(c.rgb) * c.a, c.a);
 }
 
+fn fill_color(px: vec2<i32>) -> vec4<f32> {
+    let c = sample_buf(px);
+    if (c.a >= 0.05) {
+        return c;
+    }
+
+    // Expanding ring search only on rare empty/disoccluded pixels (zero cost on hit pixels).
+    for (var r = 1; r <= 8; r = r + 1) {
+        var sum = vec4<f32>(0.0);
+        var count = 0.0;
+        for (var d = -r; d <= r; d = d + 1) {
+            let s0 = sample_buf(px + vec2<i32>(d, -r));
+            let s1 = sample_buf(px + vec2<i32>(d, r));
+            if (s0.a >= 0.05) { sum += s0; count += 1.0; }
+            if (s1.a >= 0.05) { sum += s1; count += 1.0; }
+        }
+        for (var d = -r + 1; d <= r - 1; d = d + 1) {
+            let s2 = sample_buf(px + vec2<i32>(-r, d));
+            let s3 = sample_buf(px + vec2<i32>(r, d));
+            if (s2.a >= 0.05) { sum += s2; count += 1.0; }
+            if (s3.a >= 0.05) { sum += s3; count += 1.0; }
+        }
+        if (count > 0.0) {
+            return sum / count;
+        }
+    }
+    return vec4<f32>(0.0);
+}
+
 @fragment
 fn fragment(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     if (u.inv_scale.x > 1.25) {
         let base = vec2<i32>(floor((pos.xy - 0.25) * u.inv_scale));
-        let p0 = sample_buf(base);
-        let p1 = sample_buf(base + vec2<i32>(1, 0));
-        let p2 = sample_buf(base + vec2<i32>(0, 1));
-        let p3 = sample_buf(base + vec2<i32>(1, 1));
+        let p0 = fill_color(base);
+        let p1 = fill_color(base + vec2<i32>(1, 0));
+        let p2 = fill_color(base + vec2<i32>(0, 1));
+        let p3 = fill_color(base + vec2<i32>(1, 1));
         let premul = (p0 + p1 + p2 + p3) * 0.25;
         if (premul.a < 0.125) {
             discard;
@@ -50,7 +79,7 @@ fn fragment(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     }
 
     let px = vec2<i32>(floor(pos.xy * u.inv_scale));
-    let premul = sample_buf(px);
+    let premul = fill_color(px);
     if (premul.a < 0.05) {
         discard;
     }

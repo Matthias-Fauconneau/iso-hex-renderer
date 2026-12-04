@@ -150,13 +150,6 @@ pub struct ScatterTile {
 
 #[repr(C)]
 #[derive(Clone, Copy, BufferContents)]
-struct MipUniforms {
-    src_size: [u32; 2],
-    dst_size: [u32; 2],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, BufferContents)]
 struct ResolveUniforms {
     scatter_size: [u32; 2],
     inv_scale: [f32; 2],
@@ -218,7 +211,6 @@ struct ScatterBuffers {
     extent: [u32; 2],
     depth: Subbuffer<[u32]>,
     color: Subbuffer<[u32]>,
-    mips: Vec<([u32; 2], Subbuffer<[u32]>)>,
 }
 
 pub struct HexRenderer {
@@ -226,8 +218,6 @@ pub struct HexRenderer {
     hex_pipeline: Arc<GraphicsPipeline>,
     scatter_depth_pipeline: Arc<ComputePipeline>,
     scatter_color_pipeline: Arc<ComputePipeline>,
-    pull_pipeline: Arc<ComputePipeline>,
-    push_pipeline: Arc<ComputePipeline>,
     resolve_pipeline: Arc<GraphicsPipeline>,
     quad_vb: Subbuffer<[QuadCornerVertex]>,
     quad_ib: Subbuffer<[u16]>,
@@ -602,58 +592,6 @@ impl HexRenderer {
             ),
         )?;
 
-        let push_pull_module =
-            load_spv_module(device, include_bytes!(concat!(env!("OUT_DIR"), "/push_pull.spv")))?;
-        let pull_cs = push_pull_module.entry_point("pull").unwrap();
-        let push_cs = push_pull_module.entry_point("push").unwrap();
-        let push_pull_set0 = DescriptorSetLayout::new(
-            device,
-            &DescriptorSetLayoutCreateInfo {
-                bindings: &[
-                    DescriptorSetLayoutBinding {
-                        binding: 0,
-                        stages: ShaderStages::COMPUTE,
-                        ..DescriptorSetLayoutBinding::new(DescriptorType::UniformBuffer)
-                    },
-                    DescriptorSetLayoutBinding {
-                        binding: 1,
-                        stages: ShaderStages::COMPUTE,
-                        ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
-                    },
-                    DescriptorSetLayoutBinding {
-                        binding: 2,
-                        stages: ShaderStages::COMPUTE,
-                        ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
-                    },
-                ],
-                ..default()
-            },
-        )?;
-        let push_pull_layout = PipelineLayout::new(
-            device,
-            &PipelineLayoutCreateInfo {
-                set_layouts: &[&push_pull_set0],
-                push_constant_ranges: &[] as &[PushConstantRange],
-                ..default()
-            },
-        )?;
-        let pull_pipeline = ComputePipeline::new(
-            device,
-            None,
-            &ComputePipelineCreateInfo::new(
-                PipelineShaderStageCreateInfo::new(&pull_cs),
-                &push_pull_layout,
-            ),
-        )?;
-        let push_pipeline = ComputePipeline::new(
-            device,
-            None,
-            &ComputePipelineCreateInfo::new(
-                PipelineShaderStageCreateInfo::new(&push_cs),
-                &push_pull_layout,
-            ),
-        )?;
-
         let resolve_module = load_spv_module(device, include_bytes!(concat!(env!("OUT_DIR"), "/scatter_resolve.spv")))?;
         let resolve_vs = resolve_module.entry_point("vertex").unwrap();
         let resolve_fs = resolve_module.entry_point("fragment").unwrap();
@@ -876,8 +814,6 @@ impl HexRenderer {
             hex_pipeline,
             scatter_depth_pipeline,
             scatter_color_pipeline,
-            pull_pipeline,
-            push_pipeline,
             resolve_pipeline,
             quad_vb,
             quad_ib,
@@ -1141,11 +1077,11 @@ impl HexRenderer {
         let sh = sh.max(1);
         let pixel_count = (sw * sh) as u64;
 
-        let (depth_buf, color_buf, mips) = {
+        let (depth_buf, color_buf) = {
             let mut slot = self.scatter_buffers.borrow_mut();
             let needs_new = slot.as_ref().is_none_or(|b| b.extent != [sw, sh]);
             if needs_new {
-                let make_buf = |len: u64| {
+                let make_buf = || {
                     Buffer::new_slice::<u32>(
                         &context.memory_allocator,
                         &BufferCreateInfo {
@@ -1156,28 +1092,17 @@ impl HexRenderer {
                             memory_type_filter: MemoryTypeFilter::PREFER_DEVICE,
                             ..default()
                         },
-                        len,
+                        pixel_count,
                     )
                 };
-                let mut mips = Vec::with_capacity(5);
-                let (mut mw, mut mh) = (sw, sh);
-                for _ in 0..5 {
-                    mw = mw.div_ceil(2).max(1);
-                    mh = mh.div_ceil(2).max(1);
-                    mips.push(([mw, mh], make_buf((mw * mh) as u64)?));
-                    if mw == 1 && mh == 1 {
-                        break;
-                    }
-                }
                 *slot = Some(ScatterBuffers {
                     extent: [sw, sh],
-                    depth: make_buf(pixel_count)?,
-                    color: make_buf(pixel_count)?,
-                    mips,
+                    depth: make_buf()?,
+                    color: make_buf()?,
                 });
             }
             let b = slot.as_ref().unwrap();
-            (b.depth.clone(), b.color.clone(), b.mips.clone())
+            (b.depth.clone(), b.color.clone())
         };
 
         let shadow_view_info = DescriptorImageInfo {
@@ -1285,82 +1210,6 @@ impl HexRenderer {
             unsafe {
                 commands.dispatch(pass.1)?;
             }
-        }
-
-        // Push-pull pyramid to fill disoccluded background gaps
-        let pp_layouts = self.pull_pipeline.layout().set_layouts();
-        let dispatch_pp = |commands: &mut Commands,
-                           pipeline: &Arc<ComputePipeline>,
-                           src_size: [u32; 2],
-                           src: &Subbuffer<[u32]>,
-                           dst_size: [u32; 2],
-                           dst: &Subbuffer<[u32]>|
-         -> Result {
-            let u_buf = from_iter(
-                context,
-                BufferUsage::UNIFORM_BUFFER,
-                [MipUniforms { src_size, dst_size }],
-            )?;
-            let set0 = DescriptorSet::new(
-                &context.descriptor_set_allocator,
-                &pp_layouts[0],
-                &[
-                    WriteDescriptorSet::buffer(
-                        0,
-                        &DescriptorBufferInfo {
-                            buffer: Some(u_buf.buffer()),
-                            offset: u_buf.offset(),
-                            range: None,
-                        },
-                    ),
-                    WriteDescriptorSet::buffer(
-                        1,
-                        &DescriptorBufferInfo {
-                            buffer: Some(src.buffer()),
-                            offset: src.offset(),
-                            range: None,
-                        },
-                    ),
-                    WriteDescriptorSet::buffer(
-                        2,
-                        &DescriptorBufferInfo {
-                            buffer: Some(dst.buffer()),
-                            offset: dst.offset(),
-                            range: None,
-                        },
-                    ),
-                ],
-                &[],
-            )?;
-            commands
-                .bind_pipeline_compute(pipeline.clone())?
-                .bind_descriptor_sets(
-                    PipelineBindPoint::Compute,
-                    pipeline.layout().clone(),
-                    0,
-                    set0,
-                )?;
-            unsafe {
-                commands.dispatch([dst_size[0].div_ceil(8), dst_size[1].div_ceil(8), 1])?;
-            }
-            Ok(())
-        };
-
-        let mut prev_size = [sw, sh];
-        let mut prev_buf = &color_buf;
-        for (mip_size, mip_buf) in &mips {
-            dispatch_pp(commands, &self.pull_pipeline, prev_size, prev_buf, *mip_size, mip_buf)?;
-            prev_size = *mip_size;
-            prev_buf = mip_buf;
-        }
-        for i in (0..mips.len()).rev() {
-            let (src_size, ref src_buf) = mips[i];
-            let (dst_size, dst_buf) = if i == 0 {
-                ([sw, sh], &color_buf)
-            } else {
-                (mips[i - 1].0, &mips[i - 1].1)
-            };
-            dispatch_pp(commands, &self.push_pipeline, src_size, src_buf, dst_size, dst_buf)?;
         }
 
         // Pass 4: Resolve fullscreen pass -> target
