@@ -97,6 +97,8 @@ struct App {
     view_yaw_index: usize,
     yaw_transition: Option<YawTransition>,
     dragging: bool,
+    rotating: bool,
+    drag_angle: f32,
     last_pointer: Option<int2>,
     sun_dir: [f32; 3],
     lighting_mode: LightingMode,
@@ -152,6 +154,8 @@ impl App {
             view_yaw_index: view_yaw_index % 6,
             yaw_transition: None,
             dragging: false,
+            rotating: false,
+            drag_angle: (view_yaw_index % 6) as f32 * FRAC_PI_3,
             last_pointer: None,
             sun_dir,
             lighting_mode,
@@ -159,9 +163,13 @@ impl App {
     }
 
     fn current_view_angle(&self, now: Instant) -> f32 {
-        match &self.yaw_transition {
-            Some(tr) => tr.current_angle(now),
-            None => (self.view_yaw_index as f32) * FRAC_PI_3,
+        if self.rotating {
+            self.drag_angle
+        } else {
+            match &self.yaw_transition {
+                Some(tr) => tr.current_angle(now),
+                None => (self.view_yaw_index as f32) * FRAC_PI_3,
+            }
         }
     }
 
@@ -171,6 +179,7 @@ impl App {
         }
         let now = Instant::now();
         let from_angle = self.current_view_angle(now);
+        self.rotating = false;
         let base_target = match &self.yaw_transition {
             Some(tr) => tr.to_angle,
             None => (self.view_yaw_index as f32) * FRAC_PI_3,
@@ -211,7 +220,7 @@ impl Widget for App {
         let screen_camera_offset = rotate_iso(self.camera_offset, view_angle, sin);
 
         let (yaw_a_idx, yaw_b_idx, transition_blend, delta_a, delta_b) =
-            if self.yaw_transition.is_some() {
+            if self.rotating || self.yaw_transition.is_some() {
                 let step_pos = view_angle / FRAC_PI_3;
                 let k = step_pos.floor();
                 let blend = (step_pos - k).clamp(0.0, 1.0);
@@ -366,18 +375,53 @@ impl Widget for App {
             }
             Event::Button { position, button: 0, state } => {
                 self.dragging = state != 0;
-                self.last_pointer = if self.dragging { Some(position) } else { None };
+                self.last_pointer = if self.dragging || self.rotating {
+                    Some(position)
+                } else {
+                    None
+                };
                 Ok(false)
             }
-            Event::Motion { position, .. } if self.dragging => {
+            Event::Button { position, button: 1, state } => {
+                let now = Instant::now();
+                if state != 0 {
+                    self.drag_angle = self.current_view_angle(now);
+                    self.yaw_transition = None;
+                    self.rotating = true;
+                    self.last_pointer = Some(position);
+                    Ok(false)
+                } else if self.rotating {
+                    self.rotating = false;
+                    self.last_pointer = if self.dragging { Some(position) } else { None };
+                    let nearest_step = (self.drag_angle / FRAC_PI_3).round() as isize;
+                    self.view_yaw_index = nearest_step.rem_euclid(6) as usize;
+                    let to_angle = (nearest_step as f32) * FRAC_PI_3;
+                    self.yaw_transition = Some(YawTransition {
+                        from_angle: self.drag_angle,
+                        to_angle,
+                        start_time: now,
+                        duration: Duration::from_millis(180),
+                    });
+                    Ok(true)
+                } else {
+                    Ok(false)
+                }
+            }
+            Event::Motion { position, .. } if self.dragging || self.rotating => {
                 if let Some(prev) = self.last_pointer {
-                    let delta = [
-                        -(position.x - prev.x) as f32 / viewport_scale,
-                        -(position.y - prev.y) as f32 / viewport_scale,
-                    ];
-                    let base_delta = rotate_iso(delta, -view_angle, sin_pitch);
-                    self.camera_offset[0] += base_delta[0];
-                    self.camera_offset[1] += base_delta[1];
+                    if self.dragging {
+                        let delta = [
+                            -(position.x - prev.x) as f32 / viewport_scale,
+                            -(position.y - prev.y) as f32 / viewport_scale,
+                        ];
+                        let base_delta = rotate_iso(delta, -view_angle, sin_pitch);
+                        self.camera_offset[0] += base_delta[0];
+                        self.camera_offset[1] += base_delta[1];
+                    }
+                    if self.rotating {
+                        let dx = (position.x - prev.x) as f32 / viewport_scale;
+                        self.drag_angle += dx * 0.006;
+                    }
                 }
                 self.last_pointer = Some(position);
                 Ok(true)
@@ -556,7 +600,7 @@ fn main() -> Result {
                        -h, --help                        Show this help message\n\n\
                      Interactive controls:\n  \
                        WASD / Left-drag                  Pan camera\n  \
-                       q / e                             Rotate view yaw (-60° / +60°)\n  \
+                       q / e / Right-drag                Rotate view yaw\n  \
                        + / - / Scroll                    Zoom\n  \
                        m                                 Cycle lighting mode"
                 );

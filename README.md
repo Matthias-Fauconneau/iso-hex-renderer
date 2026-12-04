@@ -62,6 +62,6 @@ cargo run --release -- --interactive --mode shadowed
 
 ### Controls (Interactive)
 - `WASD` / Left-drag: Pan camera
-- `q` / `e`: Rotate view yaw (-60° / +60°)
+- `q` / `e` / Right-drag: Rotate view yaw (-60° / +60° / drag & snap)
 - `+` / `-` / Scroll: Zoom
 - `m`: Cycle lighting mode (`albedo` → `diffuse-only` → `shadowed`)
