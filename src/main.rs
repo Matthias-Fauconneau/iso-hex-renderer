@@ -174,12 +174,49 @@ impl Shadow3dMode {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ImpostorShadingMode {
+    Mesh = 0,
+    Proj = 1,
+    ProjChecked = 2,
+}
+
+impl ImpostorShadingMode {
+    fn next(self) -> Self {
+        match self {
+            Self::Mesh => Self::ProjChecked,
+            Self::ProjChecked => Self::Proj,
+            Self::Proj => Self::Mesh,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Mesh => "mesh",
+            Self::Proj => "proj",
+            Self::ProjChecked => "proj-checked",
+        }
+    }
+
+    fn parse(s: &str) -> std::result::Result<Self, String> {
+        match s {
+            "mesh" | "off" => Ok(Self::Mesh),
+            "proj" | "on" => Ok(Self::Proj),
+            "proj-checked" | "checked" => Ok(Self::ProjChecked),
+            _ => Err(format!(
+                "Invalid --impostor-shading '{s}'. Expected one of: mesh, proj-checked, proj"
+            )),
+        }
+    }
+}
+
 struct App {
     renderer: HexRenderer,
     mesh3d_renderer: Option<Mesh3dRenderer>,
     impostor_renderer: Option<Mesh3dRenderer>,
     renderer_mode: RendererMode,
     shadow_3d_mode: Shadow3dMode,
+    impostor_shading: ImpostorShadingMode,
     cells: Vec<HexCell>,
     debug_world: bool,
     supersample: bool,
@@ -249,6 +286,7 @@ impl App {
         lighting_mode: LightingMode,
         renderer_mode: RendererMode,
         shadow_3d_mode: Shadow3dMode,
+        impostor_shading: ImpostorShadingMode,
         initial_yaw_deg: f32,
         debug_world: bool,
         supersample: bool,
@@ -292,6 +330,7 @@ impl App {
             impostor_renderer,
             renderer_mode,
             shadow_3d_mode,
+            impostor_shading,
             cells,
             debug_world,
             supersample,
@@ -433,13 +472,25 @@ impl Widget for App {
             -self.sun_dir[0] * sin_v + self.sun_dir[2] * cos_v,
         ];
 
-        // World bounds -> [0, 1] shadow buffer UV
-        let shadow_world_span = 32.0f32;
+        let y_scale = tile_px * cos;
+        let cam_off_px = [
+            screen_camera_offset[0] * viewport_scale * self.zoom,
+            screen_camera_offset[1] * viewport_scale * self.zoom,
+        ];
+
+        // World bounds -> [0, 1] shadow buffer UV, centered on the camera
+        let px_per_world = tile_px / 3.0f32.sqrt();
+        let cam_wx = cam_off_px[0] / px_per_world.max(1e-4);
+        let cam_wz = -cam_off_px[1] / (px_per_world * sin).max(1e-4);
+        let vis_span = (width / px_per_world.max(1e-4))
+            .max(height / (px_per_world * sin).max(1e-4));
+        let shadow_world_span = (vis_span + 16.0).max(32.0);
+        let inv_span = 1.0 / shadow_world_span;
         let world_to_shadow_uv = [
-            1.0 / shadow_world_span,
-            1.0 / shadow_world_span,
-            0.5,
-            0.5,
+            inv_span,
+            inv_span,
+            0.5 - cam_wx * inv_span,
+            0.5 - cam_wz * inv_span,
         ];
 
         let shadow_uniforms = ShadowUniforms {
@@ -447,12 +498,6 @@ impl Widget for App {
             sun_dir: sun_view,
             penumbra_scale: 0.08,
         };
-
-        let y_scale = tile_px * cos;
-        let cam_off_px = [
-            screen_camera_offset[0] * viewport_scale * self.zoom,
-            screen_camera_offset[1] * viewport_scale * self.zoom,
-        ];
 
         if self.renderer_mode.is_3d() {
             let mesh3d = match self.renderer_mode {
@@ -518,6 +563,11 @@ impl Widget for App {
                 use_sdf_shadow: u32::from(use_sdf),
                 sdf_rot_sin_cos: [sin_v, cos_v],
                 _pad2: [0.0, 0.0],
+                proj_sin_cos_a: [0.0, 1.0],
+                proj_sin_cos_b: [0.0, 1.0],
+                proj_pitch_sc: [sin, cos],
+                proj_blend: 0.0,
+                use_proj_sprites: 0,
             };
             let mesh_cells: Vec<Mesh3dCell> = self
                 .cells
@@ -526,6 +576,10 @@ impl Widget for App {
                     variant_index: c.variant_index,
                     world_pos: [c.world_pos[0], c.world_pos[1], -c.world_pos[2]],
                     yaw_index: c.yaw_index,
+                    proj_tex_ids: [0, 0],
+                    proj_rect_a: [1.0, 1.0, 0.0, 0.0],
+                    proj_rect_b: [1.0, 1.0, 0.0, 0.0],
+                    proj_height_ids: [0, 0],
                 })
                 .collect();
             return mesh3d.render(
@@ -537,6 +591,7 @@ impl Widget for App {
                 &mesh_cells,
                 u64::from(self.debug_world),
                 sdf_shadow_buf,
+                None,
             );
         }
 
@@ -589,6 +644,8 @@ impl Widget for App {
             } else {
                 None
             };
+            let proj_angle_a = -(yaw_a_idx as f32) * FRAC_PI_3;
+            let proj_angle_b = -(yaw_b_idx as f32) * FRAC_PI_3;
             let imp_uniforms = Mesh3dUniforms {
                 view_proj,
                 shadow_view_proj,
@@ -605,16 +662,45 @@ impl Widget for App {
                 use_sdf_shadow: u32::from(sdf_shadow_buf.is_some()),
                 sdf_rot_sin_cos: [sin_v, cos_v],
                 _pad2: [0.0, 0.0],
+                proj_sin_cos_a: [proj_angle_a.sin(), proj_angle_a.cos()],
+                proj_sin_cos_b: [proj_angle_b.sin(), proj_angle_b.cos()],
+                proj_pitch_sc: [sin, cos],
+                proj_blend: transition_blend,
+                use_proj_sprites: self.impostor_shading as u32,
             };
+            let sqrt3 = 3.0f32.sqrt();
+            let use_proj = self.impostor_shading != ImpostorShadingMode::Mesh;
             let mesh_cells: Vec<Mesh3dCell> = self
                 .cells
                 .iter()
-                .map(|c| Mesh3dCell {
-                    variant_index: c.variant_index,
-                    world_pos: [c.world_pos[0], c.world_pos[1], -c.world_pos[2]],
-                    yaw_index: c.yaw_index,
+                .map(|c| {
+                    let variant = &self.renderer.variants[c.variant_index];
+                    let tex_a = &variant.yaw_textures[(c.yaw_index + yaw_a_idx) % 6];
+                    let tex_b = &variant.yaw_textures[(c.yaw_index + yaw_b_idx) % 6];
+                    let ppw_a = tex_a.base_resolution.max(1) as f32 / sqrt3;
+                    let ppw_b = tex_b.base_resolution.max(1) as f32 / sqrt3;
+                    Mesh3dCell {
+                        variant_index: c.variant_index,
+                        world_pos: [c.world_pos[0], c.world_pos[1], -c.world_pos[2]],
+                        yaw_index: c.yaw_index,
+                        proj_tex_ids: [tex_a.albedo_id, tex_b.albedo_id],
+                        proj_rect_a: [
+                            tex_a.width as f32 / ppw_a,
+                            tex_a.height as f32 / ppw_a,
+                            tex_a.center_offset_px[0] / ppw_a,
+                            tex_a.center_offset_px[1] / ppw_a,
+                        ],
+                        proj_rect_b: [
+                            tex_b.width as f32 / ppw_b,
+                            tex_b.height as f32 / ppw_b,
+                            tex_b.center_offset_px[0] / ppw_b,
+                            tex_b.center_offset_px[1] / ppw_b,
+                        ],
+                        proj_height_ids: [tex_a.height_id, tex_b.height_id],
+                    }
                 })
                 .collect();
+            let proj_tex_descs = use_proj.then(|| self.renderer.texture_descriptors());
             impostor.render(
                 context,
                 commands,
@@ -624,6 +710,7 @@ impl Widget for App {
                 &mesh_cells,
                 u64::from(self.debug_world),
                 sdf_shadow_buf,
+                proj_tex_descs.as_deref(),
             )?;
             let impostor_depth = impostor.depth_view();
 
@@ -971,6 +1058,10 @@ impl Widget for App {
                         self.shadow_3d_mode = self.shadow_3d_mode.toggle();
                         println!("3D shadow mode: {}", self.shadow_3d_mode.as_str());
                     }
+                    'p' => {
+                        self.impostor_shading = self.impostor_shading.next();
+                        println!("Impostor shading: {}", self.impostor_shading.as_str());
+                    }
                     'r' => {
                         let now = Instant::now();
                         let cur_angle = self.current_view_angle(now);
@@ -1016,6 +1107,7 @@ fn run_headless(
     lighting_mode: LightingMode,
     renderer_mode: RendererMode,
     shadow_3d_mode: Shadow3dMode,
+    impostor_shading: ImpostorShadingMode,
     initial_yaw_deg: f32,
     debug_world: bool,
     supersample: bool,
@@ -1083,7 +1175,7 @@ fn run_headless(
         CommandBufferUsage::OneTimeSubmit,
     )?;
 
-    let mut app = App::new(&context, &mut commands, lighting_mode, renderer_mode, shadow_3d_mode, initial_yaw_deg, debug_world, supersample)?;
+    let mut app = App::new(&context, &mut commands, lighting_mode, renderer_mode, shadow_3d_mode, impostor_shading, initial_yaw_deg, debug_world, supersample)?;
     app.zoom = zoom;
 
     let target_image = Image::new(
@@ -1222,6 +1314,7 @@ fn main() -> Result {
     let mut lighting_mode = LightingMode::Shadowed;
     let mut renderer_mode = RendererMode::Sprite;
     let mut shadow_3d_mode = Shadow3dMode::Map;
+    let mut impostor_shading = ImpostorShadingMode::ProjChecked;
     let mut initial_yaw_deg = 0.0f32;
     let mut debug_world = false;
     let mut supersample = true;
@@ -1241,6 +1334,7 @@ fn main() -> Result {
                            --mode <MODE>                 Lighting mode: albedo, diffuse-only, shadowed (default: shadowed)\n  \
                            --renderer <MODE>             Renderer: sprite, scatter, 3d, impostor (default: sprite)\n  \
                            --3d-shadow <MODE>            3D renderer shadow mode: map, sdf (default: map)\n  \
+                           --impostor-shading <MODE>     Impostor shading: mesh, proj-checked, proj (default: proj-checked)\n  \
                            --yaw <DEG>                   Initial view yaw in degrees (default: 0)\n  \
                            --debug-world                 Load the debug colored primitive world instead of mangroves\n  \
                            --no-supersample              Disable 2x2 supersampling in the standard renderer\n  \
@@ -1253,6 +1347,7 @@ fn main() -> Result {
                        + / - / Scroll                    Zoom\n  \
                        m                                 Cycle lighting mode\n  \
                        g                                 Toggle 3D shadow mode (map / sdf)\n  \
+                       p                                 Cycle impostor shading (mesh / proj-checked / proj)\n  \
                        r                                 Cycle renderer (sprite / scatter / 3d / impostor)\n  \
                        f                                 Toggle 2x2 supersampling\n  \
                        t                                 Toggle debug primitive world"
@@ -1292,6 +1387,16 @@ fn main() -> Result {
             _ if arg.starts_with("--3d-shadow=") => {
                 let val = &arg["--3d-shadow=".len()..];
                 shadow_3d_mode = Shadow3dMode::parse(val)?;
+            }
+            "--impostor-shading" => {
+                let val = args
+                    .next()
+                    .ok_or("Missing value for --impostor-shading (expected: mesh, proj-checked, proj)")?;
+                impostor_shading = ImpostorShadingMode::parse(&val)?;
+            }
+            _ if arg.starts_with("--impostor-shading=") => {
+                let val = &arg["--impostor-shading=".len()..];
+                impostor_shading = ImpostorShadingMode::parse(val)?;
             }
             "--yaw" => {
                 let val = args
@@ -1353,7 +1458,7 @@ fn main() -> Result {
         run(
             "iso-hex-renderer",
             Box::new(move |context, commands| {
-                Ok(Box::new(App::new(context, commands, lighting_mode, renderer_mode, shadow_3d_mode, initial_yaw_deg, debug_world, supersample)?))
+                Ok(Box::new(App::new(context, commands, lighting_mode, renderer_mode, shadow_3d_mode, impostor_shading, initial_yaw_deg, debug_world, supersample)?))
             }),
         )
     } else {
@@ -1361,6 +1466,7 @@ fn main() -> Result {
             lighting_mode,
             renderer_mode,
             shadow_3d_mode,
+            impostor_shading,
             initial_yaw_deg,
             debug_world,
             supersample,

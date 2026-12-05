@@ -864,7 +864,7 @@ impl HexRenderer {
         })
     }
 
-    fn texture_descriptors(&self) -> Vec<DescriptorImageInfo<'_>> {
+    pub fn texture_descriptors(&self) -> Vec<DescriptorImageInfo<'_>> {
         let fallback = &self.textures[0];
         (0..MAX_BINDLESS_TEXTURES as usize)
             .map(|i| {

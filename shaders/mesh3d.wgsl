@@ -1,3 +1,5 @@
+enable wgpu_binding_array;
+
 struct Mesh3dUniforms {
     view_proj: mat4x4<f32>,
     shadow_view_proj: mat4x4<f32>,
@@ -14,6 +16,11 @@ struct Mesh3dUniforms {
     use_sdf_shadow: u32,
     sdf_rot_sin_cos: vec2<f32>,
     _pad2: vec2<f32>,
+    proj_sin_cos_a: vec2<f32>,
+    proj_sin_cos_b: vec2<f32>,
+    proj_pitch_sc: vec2<f32>,
+    proj_blend: f32,
+    use_proj_sprites: u32,
 };
 
 struct Mesh3dPush {
@@ -30,6 +37,8 @@ struct Mesh3dPush {
 @group(1) @binding(1) var shadow_sampler: sampler_comparison;
 @group(1) @binding(2) var sdf_shadow_buf: texture_2d<f32>;
 @group(1) @binding(3) var sdf_shadow_sampler: sampler;
+@group(1) @binding(4) var proj_textures: binding_array<texture_2d<f32>, 2048>;
+@group(1) @binding(5) var proj_sampler: sampler;
 @group(2) @binding(0) var base_color_tex: texture_2d<f32>;
 @group(2) @binding(1) var base_color_sampler: sampler;
 @group(2) @binding(2) var<uniform> pc: Mesh3dPush;
@@ -41,6 +50,10 @@ struct VertexInput {
     @location(3) color: vec4<f32>,
     @location(4) inst_world_pos: vec3<f32>,
     @location(5) inst_yaw_radians: f32,
+    @location(6) proj_tex_ids: vec2<u32>,
+    @location(7) proj_rect_a: vec4<f32>,
+    @location(8) proj_rect_b: vec4<f32>,
+    @location(9) proj_height_ids: vec2<u32>,
 };
 
 struct VertexOutput {
@@ -50,6 +63,11 @@ struct VertexOutput {
     @location(2) vertex_color: vec4<f32>,
     @location(3) shadow_clip: vec4<f32>,
     @location(4) world_pos: vec3<f32>,
+    @location(5) local_world_pos: vec3<f32>,
+    @location(6) @interpolate(flat) proj_tex_ids: vec2<u32>,
+    @location(7) @interpolate(flat) proj_rect_a: vec4<f32>,
+    @location(8) @interpolate(flat) proj_rect_b: vec4<f32>,
+    @location(9) @interpolate(flat) proj_height_ids: vec2<u32>,
 };
 
 fn rotate_y(v: vec3<f32>, cos_yaw: f32, sin_yaw: f32) -> vec3<f32> {
@@ -82,6 +100,11 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.vertex_color = in.color;
     out.shadow_clip = u.shadow_view_proj * vec4<f32>(world_pos, 1.0);
     out.world_pos = world_pos;
+    out.local_world_pos = world_pos - in.inst_world_pos;
+    out.proj_tex_ids = in.proj_tex_ids;
+    out.proj_rect_a = in.proj_rect_a;
+    out.proj_rect_b = in.proj_rect_b;
+    out.proj_height_ids = in.proj_height_ids;
     return out;
 }
 
@@ -95,6 +118,11 @@ fn vs_shadow(in: VertexInput) -> VertexOutput {
     out.vertex_color = in.color;
     out.shadow_clip = out.clip_pos;
     out.world_pos = world_pos;
+    out.local_world_pos = world_pos - in.inst_world_pos;
+    out.proj_tex_ids = in.proj_tex_ids;
+    out.proj_rect_a = in.proj_rect_a;
+    out.proj_rect_b = in.proj_rect_b;
+    out.proj_height_ids = in.proj_height_ids;
     return out;
 }
 
@@ -139,12 +167,63 @@ fn sample_sdf_shadow(world_pos: vec3<f32>) -> f32 {
     return 1.0 - shadow;
 }
 
+fn project_sprite_uv(local_p: vec3<f32>, rot_sc: vec2<f32>, rect: vec4<f32>) -> vec2<f32> {
+    let rx = local_p.x * rot_sc.y + local_p.z * rot_sc.x;
+    let rz = -local_p.x * rot_sc.x + local_p.z * rot_sc.y;
+    let vy = local_p.y * u.proj_pitch_sc.y - rz * u.proj_pitch_sc.x;
+    let screen_xy = vec2<f32>(rx, -vy);
+    return (screen_xy - rect.zw) / max(rect.xy, vec2<f32>(1e-4)) + 0.5;
+}
+
 @fragment
 fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
     let tex = textureSample(base_color_tex, base_color_sampler, in.uv);
-    let albedo = tex * pc.base_color * in.vertex_color;
+    var albedo = tex * pc.base_color * in.vertex_color;
     if (pc.is_masked != 0u && albedo.a < pc.alpha_cutoff) {
         discard;
+    }
+
+    if (u.use_proj_sprites != 0u) {
+        let uv_a = project_sprite_uv(in.local_world_pos, u.proj_sin_cos_a, in.proj_rect_a);
+        let uv_b = project_sprite_uv(in.local_world_pos, u.proj_sin_cos_b, in.proj_rect_b);
+        let samp_a = textureSampleLevel(proj_textures[in.proj_tex_ids.x], proj_sampler, uv_a, 0.0);
+        let samp_b = textureSampleLevel(proj_textures[in.proj_tex_ids.y], proj_sampler, uv_b, 0.0);
+        var valid_a = uv_a.x >= 0.0 && uv_a.x <= 1.0 && uv_a.y >= 0.0 && uv_a.y <= 1.0;
+        var valid_b = uv_b.x >= 0.0 && uv_b.x <= 1.0 && uv_b.y >= 0.0 && uv_b.y <= 1.0;
+        if (u.use_proj_sprites == 2u) {
+            let h_a = textureSampleLevel(proj_textures[in.proj_height_ids.x], proj_sampler, uv_a, 0.0).r;
+            let h_b = textureSampleLevel(proj_textures[in.proj_height_ids.y], proj_sampler, uv_b, 0.0).r;
+            let match_a = 1.0 - u.proj_blend;
+            let match_b = u.proj_blend;
+            valid_a = valid_a && samp_a.a >= 0.9 && match_a >= 0.25 && abs(h_a - in.local_world_pos.y) <= 0.03;
+            valid_b = valid_b && samp_b.a >= 0.9 && match_b >= 0.25 && abs(h_b - in.local_world_pos.y) <= 0.03;
+            let w_a = match_a * match_a;
+            let w_b = match_b * match_b;
+            var proj_sum = vec3<f32>(0.0);
+            var proj_w = 0.0;
+            if (valid_a) {
+                proj_sum = proj_sum + samp_a.rgb * w_a;
+                proj_w = proj_w + w_a;
+            }
+            if (valid_b) {
+                proj_sum = proj_sum + samp_b.rgb * w_b;
+                proj_w = proj_w + w_b;
+            }
+            if (proj_w > 0.0) {
+                let proj_rgb = proj_sum / proj_w;
+                albedo = vec4<f32>(mix(albedo.rgb, proj_rgb, clamp(proj_w, 0.0, 1.0)), 1.0);
+            }
+        } else {
+            valid_a = valid_a && samp_a.a >= 0.5;
+            valid_b = valid_b && samp_b.a >= 0.5;
+            if (valid_a && valid_b) {
+                albedo = vec4<f32>(mix(samp_a.rgb, samp_b.rgb, u.proj_blend), 1.0);
+            } else if (valid_a) {
+                albedo = vec4<f32>(samp_a.rgb, 1.0);
+            } else if (valid_b) {
+                albedo = vec4<f32>(samp_b.rgb, 1.0);
+            }
+        }
     }
 
     if (u.lighting_mode == 0u) {

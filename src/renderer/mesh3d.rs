@@ -77,6 +77,14 @@ pub struct Mesh3dInstance {
     pub inst_world_pos: [f32; 3],
     #[format(R32_SFLOAT)]
     pub inst_yaw_radians: f32,
+    #[format(R32G32_UINT)]
+    pub proj_tex_ids: [u32; 2],
+    #[format(R32G32B32A32_SFLOAT)]
+    pub proj_rect_a: [f32; 4],
+    #[format(R32G32B32A32_SFLOAT)]
+    pub proj_rect_b: [f32; 4],
+    #[format(R32G32_UINT)]
+    pub proj_height_ids: [u32; 2],
 }
 
 #[repr(C)]
@@ -97,6 +105,11 @@ pub struct Mesh3dUniforms {
     pub use_sdf_shadow: u32,
     pub sdf_rot_sin_cos: [f32; 2],
     pub _pad2: [f32; 2],
+    pub proj_sin_cos_a: [f32; 2],
+    pub proj_sin_cos_b: [f32; 2],
+    pub proj_pitch_sc: [f32; 2],
+    pub proj_blend: f32,
+    pub use_proj_sprites: u32,
 }
 
 #[repr(C)]
@@ -128,6 +141,10 @@ pub struct Mesh3dCell {
     pub variant_index: usize,
     pub world_pos: [f32; 3],
     pub yaw_index: usize,
+    pub proj_tex_ids: [u32; 2],
+    pub proj_rect_a: [f32; 4],
+    pub proj_rect_b: [f32; 4],
+    pub proj_height_ids: [u32; 2],
 }
 
 pub struct Mesh3dRenderer {
@@ -139,6 +156,8 @@ pub struct Mesh3dRenderer {
     shadow_sampler: Arc<Sampler>,
     dummy_sdf_shadow: Arc<ImageView>,
     sdf_shadow_sampler: Arc<Sampler>,
+    proj_sampler: Arc<Sampler>,
+    white_view: Arc<ImageView>,
     depth_buffer: RefCell<Option<Arc<ImageView>>>,
     cached_shadow_key: RefCell<Option<([[f32; 4]; 4], [u32; 2], u64)>>,
     variants: Vec<Mesh3dVariant>,
@@ -482,6 +501,17 @@ fn create_set_layouts(device: &Arc<Device>) -> Result<[Arc<DescriptorSetLayout>;
                 },
                 DescriptorSetLayoutBinding {
                     binding: 3,
+                    stages: ShaderStages::FRAGMENT,
+                    ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler)
+                },
+                DescriptorSetLayoutBinding {
+                    binding: 4,
+                    descriptor_count: 2048,
+                    stages: ShaderStages::FRAGMENT,
+                    ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
+                },
+                DescriptorSetLayoutBinding {
+                    binding: 5,
                     stages: ShaderStages::FRAGMENT,
                     ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler)
                 },
@@ -908,6 +938,15 @@ impl Mesh3dRenderer {
                 ..default()
             },
         )?;
+        let proj_sampler = Sampler::new(
+            device,
+            &SamplerCreateInfo {
+                mag_filter: Filter::Nearest,
+                min_filter: Filter::Nearest,
+                address_mode: [SamplerAddressMode::ClampToEdge; 3],
+                ..default()
+            },
+        )?;
 
         let glb_root = asset_root.join(subdir);
         let mut variants = Vec::with_capacity(TILE_VARIANT_DIRS.len());
@@ -932,6 +971,8 @@ impl Mesh3dRenderer {
             shadow_sampler,
             dummy_sdf_shadow,
             sdf_shadow_sampler,
+            proj_sampler,
+            white_view,
             depth_buffer: RefCell::new(None),
             cached_shadow_key: RefCell::new(None),
             variants,
@@ -969,6 +1010,10 @@ impl Mesh3dRenderer {
             buckets[cell.variant_index].push(Mesh3dInstance {
                 inst_world_pos: cell.world_pos,
                 inst_yaw_radians: yaw_radians,
+                proj_tex_ids: cell.proj_tex_ids,
+                proj_rect_a: cell.proj_rect_a,
+                proj_rect_b: cell.proj_rect_b,
+                proj_height_ids: cell.proj_height_ids,
             });
             total += 1;
         }
@@ -1003,6 +1048,7 @@ impl Mesh3dRenderer {
         cells: &[Mesh3dCell],
         scene_key: u64,
         sdf_shadow_buf: Option<&Arc<ImageView>>,
+        proj_textures: Option<&[DescriptorImageInfo<'_>]>,
     ) -> Result {
         let shadow_extent = [
             shadow_size[0].clamp(MIN_SHADOW_MAP_SIZE, MAX_SHADOW_MAP_SIZE),
@@ -1132,6 +1178,18 @@ impl Mesh3dRenderer {
         };
 
         let sdf_buf_view = sdf_shadow_buf.unwrap_or(&self.dummy_sdf_shadow);
+        let fallback_proj: Vec<DescriptorImageInfo<'_>> = if proj_textures.is_none() {
+            vec![
+                DescriptorImageInfo {
+                    image_view: Some(&self.white_view),
+                    ..default()
+                };
+                2048
+            ]
+        } else {
+            Vec::new()
+        };
+        let proj_infos = proj_textures.unwrap_or(&fallback_proj);
         let shadow_set1 = DescriptorSet::new(
             &context.descriptor_set_allocator,
             &self.pipeline_layout.set_layouts()[1],
@@ -1161,6 +1219,14 @@ impl Mesh3dRenderer {
                     3,
                     &DescriptorImageInfo {
                         sampler: Some(&self.sdf_shadow_sampler),
+                        ..default()
+                    },
+                ),
+                WriteDescriptorSet::image_array(4, 0, proj_infos),
+                WriteDescriptorSet::image(
+                    5,
+                    &DescriptorImageInfo {
+                        sampler: Some(&self.proj_sampler),
                         ..default()
                     },
                 ),
