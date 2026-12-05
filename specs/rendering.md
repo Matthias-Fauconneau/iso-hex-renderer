@@ -1,0 +1,33 @@
+# Impostor, Scatter, & SDF Shadow Pipeline
+
+Architecture and invariants for low-poly impostors, scatter composition, projective sprite shading, and SDF shadow baking. For coordinate conventions and sign math, see [coordinates.md](coordinates.md).
+
+- **No runtime raymarching**: Runtime shaders must never raymarch; all shadows and lighting use pre-baked passes and analytical/buffer lookups.
+
+## 1. Impostor Optimization (`scripts/optimize_impostors.py`)
+
+- **Area trimming over uniform decimation**: `glb-opt --ratio` simplifies every submesh/primitive independently, which crushes coarse ~800-tri terrain/water primitives before high-poly leaves. `optimize_impostors.py` trims triangles below `--min-area` (`0.01`) instead, then runs `glb-opt --ratio 1.0` for vertex cache/fetch compaction.
+- **Connected-border preservation**: Small triangles within `--border-eps` (`0.1`) of the hex apothem (`6.0`) are preserved **only** if their connected component contains at least one `area >= min_area` triangle inside the core (`hex_dist < apothem - border_eps`). This keeps terrain seams watertight while trimming disconnected overhanging foliage.
+- **glTF 2.0 validity**: Empty primitives and 0-count accessors are pruned and the `BIN` chunk is repacked so `gltf::import` validation passes.
+
+## 2. Scatter + Impostor Composition
+
+- **1x impostor background + elevated scatter foreground**: In `RendererMode::Scatter` and yaw transitions, `impostor_renderer` (`assets/impostors/*.glb`) renders the base terrain/trunks at 1x target resolution first.
+- **Depth culling in `shaders/scatter.wgsl`**: Each scattered texel computes its ortho `ndc.z` and is culled against `impostor_depth` (`texel_ndc_z >= imp_z - 0.0005`), so only elevated foliage/canopy scatters into `depth_buf` / `color_buf`.
+- **Pinhole resolve (`shaders/scatter_resolve.wgsl`)**: Uses a single 3x3 (`dx, dy in -1..=1`) pinhole fill on foliage gaps and alpha-blends over the impostor background (`AttachmentLoadOp::Load`).
+- **Free yaw**: Explicit `scatter` mode does not snap yaw to 60° steps (`has_free_yaw`).
+
+## 3. Projective Sprite Shading (`--impostor-shading`, key `p`)
+
+- **Modes**: `mesh` (impostor `.glb` shading only), `proj-checked` (default), `proj` (unconditional).
+- **Nearest-neighbor sampling**: `proj_textures` (both albedo and height) use `Filter::Nearest` (`proj_sampler`) to prevent silhouette and height bleeding across foreground/background edges.
+- **Height & yaw-match gating (`proj-checked`)**: A projected view sample is accepted only when `alpha >= 0.9`, `|sprite_height - local_y| <= 0.03`, and its yaw-match weight (`1 - blend` or `blend`) is `>= 0.25`. Accepted views are weighted by `match^2` and blended with the impostor's own shading so occluded or mid-rotation surfaces fall back smoothly.
+
+## 4. SDF Shadow Baking & Runtime
+
+- **Terrain height gate (`src/bin/baker.rs`)**: Because `--sun-out` renders the full tile (ground + water + trees), `sun_caster.ktx2` / `sun_sdf_16bit.ktx2` gates `inside` above max terrain `world_y` (`> 0.085`) before `edt_2d`, preventing flat ground/water from casting full-hex SDF shadows.
+- **Metadata validation**: `scripts/bake.fish` writes `sun_elev` (`77°`) alongside `pitch` (`45°`), and `HexRenderer` asserts that all baked variants match and agree with the runtime sun elevation.
+- **Shadow modes**:
+  - `scatter` / yaw transitions render `shadow_buffer` once via `render_sdf_shadows` and share it with the impostor background (skipping `Mesh3dRenderer`'s depth shadow pass).
+  - `3d` and `impostor` modes support `--3d-shadow <map|sdf>` (toggle interactively with `g`).
+  - `shadow_buffer` is camera-centered and sized to the visible viewport (`world_to_shadow_uv`).
