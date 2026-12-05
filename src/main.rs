@@ -379,9 +379,11 @@ impl Widget for App {
                 view_angle,
                 cam_off_px,
             );
+            let (shadow_view_proj, shadow_size) =
+                build_sun_shadow_view_proj(sun_dir_3d, view_proj, [width, height]);
             let uniforms = Mesh3dUniforms {
                 view_proj,
-                shadow_view_proj: build_sun_shadow_view_proj(sun_dir_3d, view_proj),
+                shadow_view_proj,
                 sun_dir: sun_dir_3d,
                 ambient_strength: 0.45,
                 sun_color: [1.0, 0.96, 0.88],
@@ -405,6 +407,7 @@ impl Widget for App {
                 commands,
                 target,
                 &uniforms,
+                shadow_size,
                 &mesh_cells,
                 u64::from(self.debug_world),
             );
@@ -811,6 +814,8 @@ fn run_headless(
     debug_world: bool,
     supersample: bool,
     [width, height]: [u32; 2],
+    zoom: f32,
+    profile_frames: Option<usize>,
     out_path: &Path,
 ) -> Result {
 
@@ -873,6 +878,7 @@ fn run_headless(
     )?;
 
     let mut app = App::new(&context, &mut commands, lighting_mode, renderer_mode, initial_yaw_deg, debug_world, supersample)?;
+    app.zoom = zoom;
 
     let target_image = Image::new(
         &context.memory_allocator,
@@ -886,6 +892,80 @@ fn run_headless(
         &default(),
     )?;
     let target_view = ImageView::new_default(&target_image)?;
+
+    if let Some(profile_frames) = profile_frames {
+        let init_cmd = commands.build()?;
+        sync::now(device.clone())
+            .then_execute(queue.clone(), init_cmd)?
+            .then_signal_fence_and_flush()?
+            .wait(None)?;
+
+        let total_iters = 5 + profile_frames;
+        let mut cpu_ms = Vec::with_capacity(profile_frames);
+        let mut gpu_ms = Vec::with_capacity(profile_frames);
+        let mut total_ms = Vec::with_capacity(profile_frames);
+
+        for i in 0..total_iters {
+            let phase = (i as f32) * 0.25;
+            app.camera_offset = [phase.sin() * 40.0, phase.cos() * 40.0];
+
+            let t0 = Instant::now();
+            let mut frame_cmds = AutoCommandBufferBuilder::primary(
+                context.command_buffer_allocator.clone(),
+                queue.queue_family_index(),
+                CommandBufferUsage::OneTimeSubmit,
+            )?;
+            app.paint(
+                &context,
+                &mut frame_cmds,
+                target_view.clone(),
+                size { x: width, y: height },
+                int2 { x: 0, y: 0 },
+            )?;
+            let cmd_buf = frame_cmds.build()?;
+            let t1 = Instant::now();
+            sync::now(device.clone())
+                .then_execute(queue.clone(), cmd_buf)?
+                .then_signal_fence_and_flush()?
+                .wait(None)?;
+            let t2 = Instant::now();
+
+            if i >= 5 {
+                let c = (t1 - t0).as_secs_f64() * 1000.0;
+                let g = (t2 - t1).as_secs_f64() * 1000.0;
+                cpu_ms.push(c);
+                gpu_ms.push(g);
+                total_ms.push(c + g);
+            }
+        }
+
+        let stats = |mut v: Vec<f64>| -> (f64, f64, f64, f64) {
+            v.sort_by(|a, b| a.total_cmp(b));
+            let mean = v.iter().sum::<f64>() / v.len() as f64;
+            let p50 = v[v.len() / 2];
+            let p95 = v[((v.len() as f64 * 0.95) as usize).min(v.len() - 1)];
+            let min = v[0];
+            (mean, p50, p95, min)
+        };
+        let (cm, cp50, cp95, cmin) = stats(cpu_ms);
+        let (gm, gp50, gp95, gmin) = stats(gpu_ms);
+        let (tm, tp50, tp95, tmin) = stats(total_ms);
+        println!(
+            "PROFILE renderer={} {}x{} zoom={:.2} frames={}:",
+            renderer_mode.as_str(),
+            width,
+            height,
+            zoom,
+            profile_frames
+        );
+        println!("  CPU:   mean={cm:.2}ms  p50={cp50:.2}ms  p95={cp95:.2}ms  min={cmin:.2}ms");
+        println!("  GPU:   mean={gm:.2}ms  p50={gp50:.2}ms  p95={gp95:.2}ms  min={gmin:.2}ms");
+        println!(
+            "  Total: mean={tm:.2}ms ({:.1} fps)  p50={tp50:.2}ms  p95={tp95:.2}ms  min={tmin:.2}ms",
+            1000.0 / tm
+        );
+        return Ok(());
+    }
 
     app.paint(
         &context,
@@ -939,6 +1019,8 @@ fn main() -> Result {
     let mut debug_world = false;
     let mut supersample = true;
     let mut resolution = [1280u32, 720u32];
+    let mut zoom = 1.0f32;
+    let mut profile_frames: Option<usize> = None;
     let mut out_path = std::path::PathBuf::from("output.png");
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -1022,6 +1104,22 @@ fn main() -> Result {
                 let val = &arg["--resolution=".len()..];
                 resolution = parse_resolution(val)?;
             }
+            "--zoom" => {
+                let val = args.next().ok_or("Missing value for --zoom")?;
+                zoom = val.parse::<f32>().map_err(|e| format!("Invalid --zoom: {e}"))?;
+            }
+            _ if arg.starts_with("--zoom=") => {
+                let val = &arg["--zoom=".len()..];
+                zoom = val.parse::<f32>().map_err(|e| format!("Invalid --zoom: {e}"))?;
+            }
+            "--profile" => {
+                let val = args.next().ok_or("Missing value for --profile")?;
+                profile_frames = Some(val.parse::<usize>().map_err(|e| format!("Invalid --profile: {e}"))?.max(1));
+            }
+            _ if arg.starts_with("--profile=") => {
+                let val = &arg["--profile=".len()..];
+                profile_frames = Some(val.parse::<usize>().map_err(|e| format!("Invalid --profile: {e}"))?.max(1));
+            }
             other => return Err(format!("Unknown argument: {other}").into()),
         }
     }
@@ -1040,7 +1138,17 @@ fn main() -> Result {
             }),
         )
     } else {
-        run_headless(lighting_mode, renderer_mode, initial_yaw_deg, debug_world, supersample, resolution, &out_path)
+        run_headless(
+            lighting_mode,
+            renderer_mode,
+            initial_yaw_deg,
+            debug_world,
+            supersample,
+            resolution,
+            zoom,
+            profile_frames,
+            &out_path,
+        )
     }
 }
 

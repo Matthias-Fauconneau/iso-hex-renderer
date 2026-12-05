@@ -52,7 +52,8 @@ use super::TILE_VARIANT_DIRS;
 
 shader!(mesh3d);
 
-pub const SHADOW_MAP_SIZE: u32 = 4096;
+pub const MIN_SHADOW_MAP_SIZE: u32 = 256;
+pub const MAX_SHADOW_MAP_SIZE: u32 = 4096;
 /// `.glb` tiles have center-to-side = 6.0 (width = 12.0), while world hex width is sqrt(3).
 pub const GLB_TO_WORLD_SCALE: f32 = 1.7320508075688772 / 12.0;
 
@@ -129,10 +130,10 @@ pub struct Mesh3dRenderer {
     main_cull_back: Arc<GraphicsPipeline>,
     main_cull_none: Arc<GraphicsPipeline>,
     pipeline_layout: Arc<PipelineLayout>,
-    shadow_map_view: Arc<ImageView>,
+    shadow_map_view: RefCell<Arc<ImageView>>,
     shadow_sampler: Arc<Sampler>,
     depth_buffer: RefCell<Option<Arc<ImageView>>>,
-    cached_shadow_key: RefCell<Option<([[f32; 4]; 4], u64)>>,
+    cached_shadow_key: RefCell<Option<([[f32; 4]; 4], [u32; 2], u64)>>,
     variants: Vec<Mesh3dVariant>,
 }
 
@@ -218,8 +219,13 @@ pub fn build_iso_ortho_view_proj(
 }
 
 /// Build a tight orthographic view-projection matrix for the directional sun shadow map
-/// framed to the visible camera frustum over world tile heights `y in [0.0, 1.5]`.
-pub fn build_sun_shadow_view_proj(sun_dir: [f32; 3], view_proj: [[f32; 4]; 4]) -> [[f32; 4]; 4] {
+/// framed to the visible camera frustum over world tile heights `y in [0.0, 1.5]`,
+/// and compute the ideal 1:1 viewport-matched shadow map resolution `[width, height]`.
+pub fn build_sun_shadow_view_proj(
+    sun_dir: [f32; 3],
+    view_proj: [[f32; 4]; 4],
+    viewport_size: [f32; 2],
+) -> ([[f32; 4]; 4], [u32; 2]) {
     let len = (sun_dir[0] * sun_dir[0] + sun_dir[1] * sun_dir[1] + sun_dir[2] * sun_dir[2])
         .sqrt()
         .max(1e-6);
@@ -298,8 +304,32 @@ pub fn build_sun_shadow_view_proj(sun_dir: [f32; 3], view_proj: [[f32; 4]; 4]) -
 
     let span_x = (max_sx - min_sx).max(1e-3);
     let span_y = (max_sy - min_sy).max(1e-3);
-    let texel_x = span_x / SHADOW_MAP_SIZE as f32;
-    let texel_y = span_y / SHADOW_MAP_SIZE as f32;
+
+    let d_right_x =
+        (view_proj[0][0] * right[0] + view_proj[1][0] * right[1] + view_proj[2][0] * right[2])
+            * 0.5
+            * viewport_size[0];
+    let d_right_y =
+        (view_proj[0][1] * right[0] + view_proj[1][1] * right[1] + view_proj[2][1] * right[2])
+            * 0.5
+            * viewport_size[1];
+    let px_per_unit_x = (d_right_x * d_right_x + d_right_y * d_right_y).sqrt().max(1.0);
+
+    let d_up_x = (view_proj[0][0] * up[0] + view_proj[1][0] * up[1] + view_proj[2][0] * up[2])
+        * 0.5
+        * viewport_size[0];
+    let d_up_y = (view_proj[0][1] * up[0] + view_proj[1][1] * up[1] + view_proj[2][1] * up[2])
+        * 0.5
+        * viewport_size[1];
+    let px_per_unit_y = (d_up_x * d_up_x + d_up_y * d_up_y).sqrt().max(1.0);
+
+    let ideal_w = (span_x * px_per_unit_x).ceil() as u32;
+    let ideal_h = (span_y * px_per_unit_y).ceil() as u32;
+    let shadow_w = ((ideal_w + 63) / 64 * 64).clamp(MIN_SHADOW_MAP_SIZE, MAX_SHADOW_MAP_SIZE);
+    let shadow_h = ((ideal_h + 63) / 64 * 64).clamp(MIN_SHADOW_MAP_SIZE, MAX_SHADOW_MAP_SIZE);
+
+    let texel_x = span_x / shadow_w as f32;
+    let texel_y = span_y / shadow_h as f32;
     let cx = (0.5 * (min_sx + max_sx) / texel_x).floor() * texel_x;
     let cy = (0.5 * (min_sy + max_sy) / texel_y).floor() * texel_y;
 
@@ -307,12 +337,13 @@ pub fn build_sun_shadow_view_proj(sun_dir: [f32; 3], view_proj: [[f32; 4]; 4]) -
     let inv_y = 2.0 / span_y;
     let inv_z = 1.0 / (max_sz - min_sz).max(1e-3);
 
-    [
+    let mat = [
         [right[0] * inv_x, up[0] * inv_y, forward[0] * inv_z, 0.0],
         [right[1] * inv_x, up[1] * inv_y, forward[1] * inv_z, 0.0],
         [right[2] * inv_x, up[2] * inv_y, forward[2] * inv_z, 0.0],
         [-cx * inv_x, -cy * inv_y, -min_sz * inv_z, 1.0],
-    ]
+    ];
+    (mat, [shadow_w, shadow_h])
 }
 
 fn mat4_mul(a: [[f32; 4]; 4], b: [[f32; 4]; 4]) -> [[f32; 4]; 4] {
@@ -802,13 +833,13 @@ impl Mesh3dRenderer {
             &ImageCreateInfo {
                 image_type: ImageType::Dim2d,
                 format: Format::D32_SFLOAT,
-                extent: [SHADOW_MAP_SIZE, SHADOW_MAP_SIZE, 1],
+                extent: [MIN_SHADOW_MAP_SIZE, MIN_SHADOW_MAP_SIZE, 1],
                 usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT | ImageUsage::SAMPLED,
                 ..default()
             },
             &default(),
         )?;
-        let shadow_map_view = ImageView::new_default(&shadow_img)?;
+        let shadow_map_view = RefCell::new(ImageView::new_default(&shadow_img)?);
 
         let shadow_sampler = Sampler::new(
             device,
@@ -918,9 +949,34 @@ impl Mesh3dRenderer {
         commands: &mut Commands,
         target: Arc<ImageView>,
         uniforms: &Mesh3dUniforms,
+        shadow_size: [u32; 2],
         cells: &[Mesh3dCell],
         scene_key: u64,
     ) -> Result {
+        let shadow_extent = [
+            shadow_size[0].clamp(MIN_SHADOW_MAP_SIZE, MAX_SHADOW_MAP_SIZE),
+            shadow_size[1].clamp(MIN_SHADOW_MAP_SIZE, MAX_SHADOW_MAP_SIZE),
+        ];
+        let shadow_view = {
+            let mut slot = self.shadow_map_view.borrow_mut();
+            if slot.image().extent() != [shadow_extent[0], shadow_extent[1], 1] {
+                let shadow_img = Image::new(
+                    &context.memory_allocator,
+                    &ImageCreateInfo {
+                        image_type: ImageType::Dim2d,
+                        format: Format::D32_SFLOAT,
+                        extent: [shadow_extent[0], shadow_extent[1], 1],
+                        usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT | ImageUsage::SAMPLED,
+                        ..default()
+                    },
+                    &default(),
+                )?;
+                *slot = ImageView::new_default(&shadow_img)?;
+                *self.cached_shadow_key.borrow_mut() = None;
+            }
+            slot.clone()
+        };
+
         let (main_instance_vb, main_ranges) =
             self.build_culled_instances(context, cells, uniforms.glb_to_world, uniforms.view_proj)?;
 
@@ -938,25 +994,25 @@ impl Mesh3dRenderer {
         )?;
 
         // Pass 1: Directional Shadow Map Pass (only when shadowed lighting is active and cache is stale)
-        let shadow_key = (uniforms.shadow_view_proj, scene_key);
+        let shadow_key = (uniforms.shadow_view_proj, shadow_extent, scene_key);
         let shadow_stale = *self.cached_shadow_key.borrow() != Some(shadow_key);
         if uniforms.lighting_mode == 2 && shadow_stale {
             *self.cached_shadow_key.borrow_mut() = Some(shadow_key);
             commands
                 .begin_rendering(RenderingInfo {
-                    render_area_extent: [SHADOW_MAP_SIZE, SHADOW_MAP_SIZE],
+                    render_area_extent: shadow_extent,
                     depth_attachment: Some(RenderingAttachmentInfo {
                         load_op: AttachmentLoadOp::Clear,
                         store_op: AttachmentStoreOp::Store,
                         clear_value: Some(1.0f32.into()),
-                        ..RenderingAttachmentInfo::new(self.shadow_map_view.clone())
+                        ..RenderingAttachmentInfo::new(shadow_view.clone())
                     }),
                     ..default()
                 })?
                 .set_viewport(
                     0,
                     [Viewport {
-                        extent: [SHADOW_MAP_SIZE as f32, SHADOW_MAP_SIZE as f32],
+                        extent: [shadow_extent[0] as f32, shadow_extent[1] as f32],
                         ..default()
                     }]
                     .into_iter()
@@ -1031,7 +1087,7 @@ impl Mesh3dRenderer {
                 WriteDescriptorSet::image(
                     0,
                     &DescriptorImageInfo {
-                        image_view: Some(&self.shadow_map_view),
+                        image_view: Some(&shadow_view),
                         ..default()
                     },
                 ),
