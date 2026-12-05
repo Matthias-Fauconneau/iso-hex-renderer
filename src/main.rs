@@ -303,7 +303,6 @@ impl App {
         shadow_3d_mode: Shadow3dMode,
         impostor_shading: ImpostorShadingMode,
         initial_yaw_deg: f32,
-        sun_elev_deg: f32,
         debug_world: bool,
         supersample: bool,
     ) -> Result<Self> {
@@ -330,8 +329,15 @@ impl App {
         } else {
             build_river_grid(DEFAULT_WORLD_RADIUS)
         };
-        // Sun at 13 deg zenith angle (77 deg elevation) by default, matching bake.fish --light (180 + yaw, 90 - 13)
-        let elev = sun_elev_deg.to_radians();
+        // Sun at 13 deg zenith angle (77 deg elevation), matching bake.fish --light (180 + yaw, 90 - 13)
+        let expected_elev = (90.0f32 - 13.0f32).to_radians();
+        assert!(
+            (renderer.sun_elev - expected_elev).abs() < 1e-3,
+            "Baked sun_elev ({:.2} deg) does not match runtime sun elevation ({:.2} deg)",
+            renderer.sun_elev.to_degrees(),
+            expected_elev.to_degrees()
+        );
+        let elev = renderer.sun_elev;
         let sun_dir = normalize3([0.0, elev.sin(), elev.cos()]);
 
         let nearest_step = (initial_yaw_deg / 60.0).round() as isize;
@@ -1125,7 +1131,6 @@ fn run_headless(
     shadow_3d_mode: Shadow3dMode,
     impostor_shading: ImpostorShadingMode,
     initial_yaw_deg: f32,
-    sun_elev_deg: f32,
     debug_world: bool,
     supersample: bool,
     [width, height]: [u32; 2],
@@ -1193,7 +1198,7 @@ fn run_headless(
         CommandBufferUsage::OneTimeSubmit,
     )?;
 
-    let mut app = App::new(&context, &mut commands, lighting_mode, renderer_mode, shadow_3d_mode, impostor_shading, initial_yaw_deg, sun_elev_deg, debug_world, supersample)?;
+    let mut app = App::new(&context, &mut commands, lighting_mode, renderer_mode, shadow_3d_mode, impostor_shading, initial_yaw_deg, debug_world, supersample)?;
     app.zoom = zoom;
     app.camera_offset = pan;
 
@@ -1335,7 +1340,6 @@ fn main() -> Result {
     let mut shadow_3d_mode = Shadow3dMode::Map;
     let mut impostor_shading = ImpostorShadingMode::ProjChecked;
     let mut initial_yaw_deg = 0.0f32;
-    let mut sun_elev_deg = 77.0f32;
     let mut debug_world = false;
     let mut supersample = true;
     let mut resolution = [1280u32, 720u32];
@@ -1430,16 +1434,6 @@ fn main() -> Result {
                 let val = &arg["--yaw=".len()..];
                 initial_yaw_deg = parse_yaw_degrees(val)?;
             }
-            "--sun-elev" => {
-                let val = args
-                    .next()
-                    .ok_or("Missing value for --sun-elev (expected angle in degrees)")?;
-                sun_elev_deg = val.parse::<f32>().map_err(|e| format!("Invalid --sun-elev: {e}"))?;
-            }
-            _ if arg.starts_with("--sun-elev=") => {
-                let val = &arg["--sun-elev=".len()..];
-                sun_elev_deg = val.parse::<f32>().map_err(|e| format!("Invalid --sun-elev: {e}"))?;
-            }
             "--output" | "-o" => {
                 let val = args
                     .next()
@@ -1498,7 +1492,7 @@ fn main() -> Result {
         run(
             "iso-hex-renderer",
             Box::new(move |context, commands| {
-                Ok(Box::new(App::new(context, commands, lighting_mode, renderer_mode, shadow_3d_mode, impostor_shading, initial_yaw_deg, sun_elev_deg, debug_world, supersample)?))
+                Ok(Box::new(App::new(context, commands, lighting_mode, renderer_mode, shadow_3d_mode, impostor_shading, initial_yaw_deg, debug_world, supersample)?))
             }),
         )
     } else {
@@ -1508,7 +1502,6 @@ fn main() -> Result {
             shadow_3d_mode,
             impostor_shading,
             initial_yaw_deg,
-            sun_elev_deg,
             debug_world,
             supersample,
             resolution,

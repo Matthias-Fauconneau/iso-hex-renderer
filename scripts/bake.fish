@@ -47,6 +47,7 @@ end
 
 set -l yaws (seq 0 60 300)
 set -l light_pitch (math 90-13)
+echo $light_pitch > $target/sun_elev
 set -l view_args
 set -l light_args
 for yaw in $yaws

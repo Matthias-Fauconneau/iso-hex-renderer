@@ -234,6 +234,7 @@ pub struct HexRenderer {
     textures: Vec<Arc<ImageView>>,
     pub variants: Vec<TileVariant>,
     pub pitch: f32,
+    pub sun_elev: f32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -717,6 +718,7 @@ impl HexRenderer {
         let mut textures = Vec::new();
         let mut variants = Vec::with_capacity(TILE_VARIANT_DIRS.len());
         let mut pitch = None;
+        let mut sun_elev: Option<f32> = None;
 
         for dir_name in TILE_VARIANT_DIRS {
             let asset_dir = asset_root.join(dir_name);
@@ -815,10 +817,31 @@ impl HexRenderer {
                         .to_radians(),
                 );
             }
+
+            let elev_path = asset_dir.join("sun_elev");
+            let elev_str = std::fs::read_to_string(&elev_path)
+                .map_err(|e| format!("Failed to read {}: {e}", elev_path.display()))?;
+            let elev_rad = elev_str
+                .trim()
+                .parse::<f32>()
+                .map_err(|e| format!("Failed to parse {}: {e}", elev_path.display()))?
+                .to_radians();
+            if let Some(expected) = sun_elev {
+                assert!(
+                    (elev_rad - expected).abs() < 1e-4,
+                    "Mismatched sun_elev in {}: {} vs {}",
+                    elev_path.display(),
+                    elev_rad.to_degrees(),
+                    expected.to_degrees()
+                );
+            } else {
+                sun_elev = Some(elev_rad);
+            }
         }
 
         assert!(textures.len() <= MAX_BINDLESS_TEXTURES as usize);
         let pitch = pitch.ok_or("No tile variants configured")?;
+        let sun_elev = sun_elev.ok_or("No tile variants configured")?;
 
         let dummy_depth_img = Image::new(
             &context.memory_allocator,
@@ -861,6 +884,7 @@ impl HexRenderer {
             textures,
             variants,
             pitch,
+            sun_elev,
         })
     }
 

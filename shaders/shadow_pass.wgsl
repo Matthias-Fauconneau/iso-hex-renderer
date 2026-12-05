@@ -72,8 +72,8 @@ fn fragment(in: VertexOutput) -> @location(0) f32 {
     let c = -cos(in.yaw_radians);
     let s = -sin(in.yaw_radians);
     let rot_uv = vec2<f32>(
-        centered.x * c - centered.y * s,
-        centered.x * s + centered.y * c
+        centered.x * c + centered.y * s,
+        -centered.x * s + centered.y * c
     ) + 0.5;
 
     // 1. Sample Sun-View Caster BC5 (R = SDF with 0.5 edge, G = dilated sun-view world Y)
