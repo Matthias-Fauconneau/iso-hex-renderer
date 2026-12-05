@@ -8,9 +8,9 @@ Thinking-level heuristics are most useful in personal workflow notes, since thin
 - **`medium`** *(good default)*: Multi-file changes, cross-boundary debugging (e.g. host + shader math), or tasks where guessing wrong triggers expensive compile/visual-verify loops.
 - **`high`** *(or `/plan` / `/boost`)*: Greenfield architecture, subtle concurrency/state bugs, or breaking out when `medium` stalls.
 
-## Session Case Study (`iso-hex-renderer` — `medium` vs `low`)
+## Case Study: Impostor & Scatter SDF Shadow Integration (2026-12-05, Gemini 4 Hydrogen — `medium`)
 
-`medium` was a good fit for this session; `low` would likely have cost *more* total time and turns due to trial-and-error:
+Observed during the session implementing impostor optimization (`scripts/optimize_impostors.py`), 1x impostor + depth-culled scatter compositing, projective sprite shading (`proj-checked`), and SDF shadow baking/coordinate alignment (commits through `5c4f0fd` / `87754eb`). `medium` was a good fit; `low` would likely have cost *more* total time and turns due to trial-and-error:
 
 1. **Cross-pipeline sign & coordinate math**: Tracing transforms across Rust (`main.rs`, `mesh3d.rs`, `mod.rs`, `baker.rs`) and WGSL (`shadow_pass.wgsl`, `mesh3d.wgsl`, `scatter.wgsl`)—especially isolating the `shadow_pass.wgsl` `clip_pos.y` flip, the `--sun-view 180,77` `rot_uv` signs, and the `scatter_cam_off[1]` pan mismatch—requires holding multiple coordinate conventions in mind at once. On `low`, it's much easier to guess signs and burn extra compile/render/image-read loops.
 2. **Non-obvious failure modes**:
