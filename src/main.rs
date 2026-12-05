@@ -14,8 +14,8 @@ use renderer::{
         build_iso_ortho_view_proj, build_sun_shadow_view_proj, Mesh3dCell, Mesh3dRenderer,
         Mesh3dUniforms, GLB_TO_WORLD_SCALE,
     },
-    HexRenderer, HexTileInstance, HexTileUniforms, ScatterTile, ScatterUniforms,
-    ShadowCasterInstance, ShadowUniforms,
+    build_sdf_shadow_uv, HexRenderer, HexTileInstance, HexTileUniforms, ScatterTile,
+    ScatterUniforms, ShadowCasterInstance, ShadowUniforms,
 };
 use ui::{
     int2, run_with_gpu, size,
@@ -517,18 +517,8 @@ impl Widget for App {
 
         // World bounds -> [0, 1] shadow buffer UV, centered on the camera
         let px_per_world = tile_px / 3.0f32.sqrt();
-        let cam_wx = cam_off_px[0] / px_per_world.max(1e-4);
-        let cam_wz = -cam_off_px[1] / (px_per_world * sin).max(1e-4);
-        let vis_span = (width / px_per_world.max(1e-4))
-            .max(height / (px_per_world * sin).max(1e-4));
-        let shadow_world_span = (vis_span + 16.0).max(32.0);
-        let inv_span = 1.0 / shadow_world_span;
-        let world_to_shadow_uv = [
-            inv_span,
-            inv_span,
-            0.5 - cam_wx * inv_span,
-            0.5 - cam_wz * inv_span,
-        ];
+        let (world_to_shadow_uv, sdf_shadow_size) =
+            build_sdf_shadow_uv(width, height, px_per_world, sin, cos, cam_off_px);
 
         let shadow_uniforms = ShadowUniforms {
             world_to_shadow_uv,
@@ -580,6 +570,7 @@ impl Widget for App {
                     commands,
                     &shadow_uniforms,
                     &casters,
+                    sdf_shadow_size,
                 )?)
             } else {
                 None
@@ -687,6 +678,7 @@ impl Widget for App {
                     commands,
                     &shadow_uniforms,
                     &impostor_casters,
+                    sdf_shadow_size,
                 )?)
             } else {
                 None
@@ -963,6 +955,7 @@ impl Widget for App {
                 target,
                 &shadow_uniforms,
                 &shadow_casters,
+                sdf_shadow_size,
                 &uniforms_a,
                 &tiles_a,
                 &uniforms_b,
@@ -1045,6 +1038,7 @@ impl Widget for App {
                 target,
                 &shadow_uniforms,
                 &shadow_casters,
+                sdf_shadow_size,
                 &tile_uniforms,
                 &tiles,
             )

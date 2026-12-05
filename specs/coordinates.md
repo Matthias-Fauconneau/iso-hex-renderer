@@ -43,7 +43,7 @@ Quick reference for axis signs, Y-flips, rotations, and shadow/projection transf
   - View-rotated: `sun_view = [sun_dir.x * cos_v + sun_dir.z * sin_v, sun_dir.y, -sun_dir.x * sin_v + sun_dir.z * cos_v]`
 - **Shadow buffer window (`world_to_shadow_uv`)**:
   - Camera center in view-space XZ: `cam_wx = cam_off_px[0] / px_per_world`, `cam_wz = -cam_off_px[1] / (px_per_world * sin(pitch))`.
-  - `world_to_shadow_uv = [inv_span, inv_span, 0.5 - cam_wx * inv_span, 0.5 - cam_wz * inv_span]`.
+  - `world_to_shadow_uv = [inv_x, inv_z, 0.5 - cx * inv_x, 0.5 - cz * inv_z]` (`build_sdf_shadow_uv`, view-dependent bounds & 64px-aligned extent via `snap_shadow_bounds`).
 - **`shaders/shadow_pass.wgsl` Y-flip & bake yaw**:
   - Output clip position: `clip_pos = vec4(shadow_uv.x * 2.0 - 1.0, 1.0 - shadow_uv.y * 2.0, 0.0, 1.0)` so `+wz` writes to the top of `shadow_buffer` (`uv.y = 0`), matching `textureSampleLevel(..., shadow_uv)` in `mesh3d.wgsl`, `scatter.wgsl`, and `hex_tile.wgsl`.
   - `sun_caster.ktx2` is baked at `--sun-view 180,77` (`scripts/bake.fish`), so `shadow_pass.wgsl` uses:

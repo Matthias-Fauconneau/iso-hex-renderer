@@ -6,17 +6,18 @@ default-run = "iso-hex-renderer"
 
 [dependencies]
 bytemuck= { version='*', features= ['derive'] }
-clap= { version= '4', features= ['derive'] }
-ctt= { version= '0.6.1', default-features= false, features= ['encoder-intel', 'encoder-bc7enc', 'ispc-prebuilt'] }
-gltf= '1.4.1'
+clap= { version= '*', features= ['derive'] }
+ctt= { version= '*', default-features= false, features= ['encoder-intel', 'encoder-bc7enc','ispc-build-from-source'] }
+gltf= '*'
 fasteval= '*'
-serde_json= '1'
+serde_json= '*'
 vector= { git='https://github.com/Matthias-Fauconneau/vector' }
 vulkano= { git= 'https://github.com/vulkano-rs/vulkano', default-features= false, features= ['macros'] }
 ui= { git= 'https://github.com/Matthias-Fauconneau/ui' }
 vulkano-spirv= { git= 'https://github.com/Matthias-Fauconneau/vulkano-spirv' }
 ktx2= '*'
 zstd= '*'
+zstd-sys= { version = '*', features= ['pkg-config'] }
 image= { version= '*', default-features= false, features= ['png'] }
 
 [build-dependencies]

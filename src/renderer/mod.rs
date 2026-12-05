@@ -47,9 +47,64 @@ use vulkano::{
     shader::{spirv::bytes_to_words, ShaderModule, ShaderModuleCreateInfo, ShaderStages},
 };
 
-pub const SHADOW_BUFFER_SIZE: u32 = 1024;
+pub const MIN_SHADOW_MAP_SIZE: u32 = 256;
+pub const MAX_SHADOW_MAP_SIZE: u32 = 4096;
 pub const SHADOW_FORMAT: Format = Format::R16_UNORM;
 pub const MAX_BINDLESS_TEXTURES: u32 = 2048;
+
+/// Snap a 2D world/light-space AABB to a 64px-aligned shadow texture extent
+/// matching screen pixel density, and snap its center to shadow texels.
+/// Returns `(center, span, extent)`.
+pub fn snap_shadow_bounds(
+    min_xy: [f32; 2],
+    max_xy: [f32; 2],
+    px_per_unit: [f32; 2],
+) -> ([f32; 2], [f32; 2], [u32; 2]) {
+    let span_x = (max_xy[0] - min_xy[0]).max(1e-3);
+    let span_y = (max_xy[1] - min_xy[1]).max(1e-3);
+    let ideal_w = (span_x * px_per_unit[0].max(1.0)).ceil() as u32;
+    let ideal_h = (span_y * px_per_unit[1].max(1.0)).ceil() as u32;
+    let shadow_w = ((ideal_w + 63) / 64 * 64).clamp(MIN_SHADOW_MAP_SIZE, MAX_SHADOW_MAP_SIZE);
+    let shadow_h = ((ideal_h + 63) / 64 * 64).clamp(MIN_SHADOW_MAP_SIZE, MAX_SHADOW_MAP_SIZE);
+    let texel_x = span_x / shadow_w as f32;
+    let texel_y = span_y / shadow_h as f32;
+    let cx = (0.5 * (min_xy[0] + max_xy[0]) / texel_x).floor() * texel_x;
+    let cy = (0.5 * (min_xy[1] + max_xy[1]) / texel_y).floor() * texel_y;
+    ([cx, cy], [span_x, span_y], [shadow_w, shadow_h])
+}
+
+/// Compute view-dependent `world_to_shadow_uv` and shadow buffer extent for the 2.5D SDF shadow pass.
+pub fn build_sdf_shadow_uv(
+    width: f32,
+    height: f32,
+    px_per_world: f32,
+    sin_pitch: f32,
+    cos_pitch: f32,
+    cam_off_px: [f32; 2],
+) -> ([f32; 4], [u32; 2]) {
+    let ppw = px_per_world.max(1e-4);
+    let ppw_z = (ppw * sin_pitch).max(1e-4);
+    let cam_wx = cam_off_px[0] / ppw;
+    let cam_wz = -cam_off_px[1] / ppw_z;
+
+    let half_w = 0.5 * width / ppw;
+    let half_h = 0.5 * height / ppw_z;
+    let height_ext_z = 1.5 * cos_pitch / sin_pitch.max(1e-4);
+    let pad = 2.0f32;
+
+    let min_wx = cam_wx - half_w - pad;
+    let max_wx = cam_wx + half_w + pad;
+    let min_wz = cam_wz - half_h - pad;
+    let max_wz = cam_wz + half_h + height_ext_z + pad;
+
+    let ([cx, cz], [span_x, span_z], shadow_size) =
+        snap_shadow_bounds([min_wx, min_wz], [max_wx, max_wz], [ppw, ppw_z]);
+
+    let inv_x = 1.0 / span_x;
+    let inv_z = 1.0 / span_z;
+    let world_to_shadow_uv = [inv_x, inv_z, 0.5 - cx * inv_x, 0.5 - cz * inv_z];
+    (world_to_shadow_uv, shadow_size)
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, BufferContents, Vertex)]
@@ -244,7 +299,7 @@ pub struct HexRenderer {
     quad_vb: Subbuffer<[QuadCornerVertex]>,
     quad_ib: Subbuffer<[u16]>,
     linear_sampler: Arc<Sampler>,
-    shadow_buffer: Arc<ImageView>,
+    shadow_buffer: RefCell<Arc<ImageView>>,
     dummy_depth: Arc<ImageView>,
     depth_buffer: RefCell<Option<Arc<ImageView>>>,
     scatter_buffers: RefCell<Option<ScatterBuffers>>,
@@ -725,13 +780,13 @@ impl HexRenderer {
             &ImageCreateInfo {
                 image_type: ImageType::Dim2d,
                 format: SHADOW_FORMAT,
-                extent: [SHADOW_BUFFER_SIZE, SHADOW_BUFFER_SIZE, 1],
+                extent: [MIN_SHADOW_MAP_SIZE, MIN_SHADOW_MAP_SIZE, 1],
                 usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::SAMPLED,
                 ..default()
             },
             &default(),
         )?;
-        let shadow_buffer = ImageView::new_default(&shadow_image)?;
+        let shadow_buffer = RefCell::new(ImageView::new_default(&shadow_image)?);
 
         let fallback_tex =
             create_solid_texture(context, commands, Format::R8G8B8A8_UNORM, &[0, 0, 0, 0])?;
@@ -991,6 +1046,34 @@ impl HexRenderer {
             .collect()
     }
 
+    fn ensure_shadow_buffer(
+        &self,
+        context: &Context,
+        shadow_size: [u32; 2],
+    ) -> Result<(Arc<ImageView>, [u32; 2])> {
+        let shadow_extent = [
+            shadow_size[0].clamp(MIN_SHADOW_MAP_SIZE, MAX_SHADOW_MAP_SIZE),
+            shadow_size[1].clamp(MIN_SHADOW_MAP_SIZE, MAX_SHADOW_MAP_SIZE),
+        ];
+        let mut slot = self.shadow_buffer.borrow_mut();
+        if slot.image().extent() != [shadow_extent[0], shadow_extent[1], 1] {
+            let shadow_image = Image::new(
+                &context.memory_allocator,
+                &ImageCreateInfo {
+                    image_type: ImageType::Dim2d,
+                    format: SHADOW_FORMAT,
+                    extent: [shadow_extent[0], shadow_extent[1], 1],
+                    usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::SAMPLED,
+                    ..default()
+                },
+                &default(),
+            )?;
+            *slot = ImageView::new_default(&shadow_image)?;
+        }
+        Ok((slot.clone(), shadow_extent))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn render_shadow_pass(
         &self,
         context: &Context,
@@ -999,7 +1082,9 @@ impl HexRenderer {
         sampler_info: &DescriptorImageInfo<'_>,
         shadow_uniforms: &ShadowUniforms,
         shadow_casters: &[ShadowCasterInstance],
-    ) -> Result {
+        shadow_size: [u32; 2],
+    ) -> Result<Arc<ImageView>> {
+        let (shadow_view, shadow_extent) = self.ensure_shadow_buffer(context, shadow_size)?;
         let shadow_u_buf = from_iter(context, BufferUsage::UNIFORM_BUFFER, [*shadow_uniforms])?;
         let shadow_u_info = DescriptorBufferInfo {
             buffer: Some(shadow_u_buf.buffer()),
@@ -1025,18 +1110,19 @@ impl HexRenderer {
 
         commands
             .begin_rendering(RenderingInfo {
+                render_area_extent: shadow_extent,
                 color_attachments: vec![Some(RenderingAttachmentInfo {
                     load_op: AttachmentLoadOp::Clear,
                     store_op: AttachmentStoreOp::Store,
                     clear_value: Some([0.0f32, 0.0, 0.0, 0.0].into()),
-                    ..RenderingAttachmentInfo::new(self.shadow_buffer.clone())
+                    ..RenderingAttachmentInfo::new(shadow_view.clone())
                 })],
                 ..default()
             })?
             .set_viewport(
                 0,
                 [Viewport {
-                    extent: [SHADOW_BUFFER_SIZE as f32, SHADOW_BUFFER_SIZE as f32],
+                    extent: [shadow_extent[0] as f32, shadow_extent[1] as f32],
                     ..default()
                 }]
                 .into_iter()
@@ -1064,9 +1150,10 @@ impl HexRenderer {
             }
         }
         commands.end_rendering()?;
-        Ok(())
+        Ok(shadow_view)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn render(
         &self,
         context: &Context,
@@ -1074,6 +1161,7 @@ impl HexRenderer {
         target: Arc<ImageView>,
         shadow_uniforms: &ShadowUniforms,
         shadow_casters: &[ShadowCasterInstance],
+        shadow_size: [u32; 2],
         tile_uniforms: &HexTileUniforms,
         tiles: &[HexTileInstance],
     ) -> Result {
@@ -1084,13 +1172,14 @@ impl HexRenderer {
         };
 
         // Pass 1: Shadow Pass -> offscreen shadow buffer
-        self.render_shadow_pass(
+        let shadow_view = self.render_shadow_pass(
             context,
             commands,
             &tex_infos,
             &sampler_info,
             shadow_uniforms,
             shadow_casters,
+            shadow_size,
         )?;
 
         // Pass 2: Hex Tile Pass -> target swapchain/dmabuf image
@@ -1124,7 +1213,7 @@ impl HexRenderer {
             range: None,
         };
         let shadow_view_info = DescriptorImageInfo {
-            image_view: Some(&self.shadow_buffer),
+            image_view: Some(&shadow_view),
             ..default()
         };
         let hex_layouts = self.hex_pipeline.layout().set_layouts();
@@ -1198,6 +1287,7 @@ impl HexRenderer {
         commands: &mut Commands,
         shadow_uniforms: &ShadowUniforms,
         shadow_casters: &[ShadowCasterInstance],
+        shadow_size: [u32; 2],
     ) -> Result<Arc<ImageView>> {
         let tex_infos = self.texture_descriptors();
         let sampler_info = DescriptorImageInfo {
@@ -1211,8 +1301,8 @@ impl HexRenderer {
             &sampler_info,
             shadow_uniforms,
             shadow_casters,
-        )?;
-        Ok(self.shadow_buffer.clone())
+            shadow_size,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1223,6 +1313,7 @@ impl HexRenderer {
         target: Arc<ImageView>,
         shadow_uniforms: &ShadowUniforms,
         shadow_casters: &[ShadowCasterInstance],
+        shadow_size: [u32; 2],
         uniforms_a: &ScatterUniforms,
         tiles_a: &[ScatterTile],
         uniforms_b: &ScatterUniforms,
@@ -1237,7 +1328,7 @@ impl HexRenderer {
         };
 
         // Pass 1: Shadow Pass -> offscreen shadow buffer
-        if !skip_shadow_pass {
+        let shadow_view = if !skip_shadow_pass {
             self.render_shadow_pass(
                 context,
                 commands,
@@ -1245,8 +1336,11 @@ impl HexRenderer {
                 &sampler_info,
                 shadow_uniforms,
                 shadow_casters,
-            )?;
-        }
+                shadow_size,
+            )?
+        } else {
+            self.shadow_buffer.borrow().clone()
+        };
 
         let extent = target.image().extent();
         let [w, h, _] = extent;
@@ -1284,7 +1378,7 @@ impl HexRenderer {
         };
 
         let shadow_view_info = DescriptorImageInfo {
-            image_view: Some(&self.shadow_buffer),
+            image_view: Some(&shadow_view),
             ..default()
         };
         let depth_view_ref = impostor_depth.unwrap_or(&self.dummy_depth);
@@ -1468,5 +1562,27 @@ impl HexRenderer {
         commands.end_rendering()?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sdf_shadow_uv_scales_dynamically_with_viewport_and_zoom() {
+        let sin = std::f32::consts::FRAC_PI_4.sin();
+        let cos = std::f32::consts::FRAC_PI_4.cos();
+        let ppw_1x = 128.0 / 3.0f32.sqrt();
+        let (uv_1x, size_1x) = build_sdf_shadow_uv(1920.0, 1080.0, ppw_1x, sin, cos, [0.0, 0.0]);
+        assert_eq!(size_1x[0] % 64, 0);
+        assert_eq!(size_1x[1] % 64, 0);
+        assert!(size_1x[0] > 1024 && size_1x[1] > 1024);
+
+        // Zooming in 4x keeps shadow pixel density matched to screen without shrinking resolution
+        let (uv_4x, size_4x) =
+            build_sdf_shadow_uv(1920.0, 1080.0, ppw_1x * 4.0, sin, cos, [0.0, 0.0]);
+        assert!(uv_4x[0] > uv_1x[0] * 2.0);
+        assert!(size_4x[0] >= 1024);
     }
 }

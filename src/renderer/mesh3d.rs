@@ -48,12 +48,9 @@ use vulkano::{
     shader::ShaderStages,
 };
 
-use super::TILE_VARIANT_DIRS;
+use super::{snap_shadow_bounds, MAX_SHADOW_MAP_SIZE, MIN_SHADOW_MAP_SIZE, TILE_VARIANT_DIRS};
 
 shader!(mesh3d);
-
-pub const MIN_SHADOW_MAP_SIZE: u32 = 256;
-pub const MAX_SHADOW_MAP_SIZE: u32 = 4096;
 /// `.glb` tiles have center-to-side = 6.0 (width = 12.0), while world hex width is sqrt(3).
 pub const GLB_TO_WORLD_SCALE: f32 = 1.7320508075688772 / 12.0;
 
@@ -328,9 +325,6 @@ pub fn build_sun_shadow_view_proj(
     min_sz -= 4.0;
     max_sz += 2.0;
 
-    let span_x = (max_sx - min_sx).max(1e-3);
-    let span_y = (max_sy - min_sy).max(1e-3);
-
     let d_right_x =
         (view_proj[0][0] * right[0] + view_proj[1][0] * right[1] + view_proj[2][0] * right[2])
             * 0.5
@@ -349,15 +343,11 @@ pub fn build_sun_shadow_view_proj(
         * viewport_size[1];
     let px_per_unit_y = (d_up_x * d_up_x + d_up_y * d_up_y).sqrt().max(1.0);
 
-    let ideal_w = (span_x * px_per_unit_x).ceil() as u32;
-    let ideal_h = (span_y * px_per_unit_y).ceil() as u32;
-    let shadow_w = ((ideal_w + 63) / 64 * 64).clamp(MIN_SHADOW_MAP_SIZE, MAX_SHADOW_MAP_SIZE);
-    let shadow_h = ((ideal_h + 63) / 64 * 64).clamp(MIN_SHADOW_MAP_SIZE, MAX_SHADOW_MAP_SIZE);
-
-    let texel_x = span_x / shadow_w as f32;
-    let texel_y = span_y / shadow_h as f32;
-    let cx = (0.5 * (min_sx + max_sx) / texel_x).floor() * texel_x;
-    let cy = (0.5 * (min_sy + max_sy) / texel_y).floor() * texel_y;
+    let ([cx, cy], [span_x, span_y], [shadow_w, shadow_h]) = snap_shadow_bounds(
+        [min_sx, min_sy],
+        [max_sx, max_sy],
+        [px_per_unit_x, px_per_unit_y],
+    );
 
     let inv_x = 2.0 / span_x;
     let inv_y = 2.0 / span_y;
