@@ -29,6 +29,10 @@ struct ScatterTile {
     center_offset: vec2<f32>,
     tex_size: vec2<u32>,
     tex_ids: vec4<u32>,
+    foliage_tex_id: u32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
 };
 
 @group(0) @binding(0) var<uniform> u: ScatterUniforms;
@@ -67,6 +71,12 @@ fn project_texel(gid: vec3<u32>) -> ProjectedTexel {
     if (albedo.a < 0.6) {
         return res;
     }
+    if (u.has_impostor_depth != 0u) {
+        let foliage = textureSampleLevel(textures[tile.foliage_tex_id], linear_sampler, uv, 0.0).r;
+        if (foliage < 0.5) {
+            return res;
+        }
+    }
 
     let h_raw = textureSampleLevel(textures[tile.tex_ids.z], linear_sampler, uv, 0.0).r;
     let local_y = h_raw;
@@ -104,7 +114,7 @@ fn project_texel(gid: vec3<u32>) -> ProjectedTexel {
             vec2<i32>(imp_dim) - vec2<i32>(1),
         );
         let imp_z = textureLoad(impostor_depth, imp_px, 0);
-        if (imp_z < 0.9999 && texel_ndc_z >= imp_z - 0.0005) {
+        if (imp_z < 0.9999 && texel_ndc_z > imp_z + 0.0002) {
             return res;
         }
     }

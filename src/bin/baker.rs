@@ -240,6 +240,7 @@ enum RenderMode {
     Normals,
     WorldY,
     Shadow,
+    Foliage,
 }
 
 impl RenderMode {
@@ -249,6 +250,7 @@ impl RenderMode {
             Self::Normals => "normals",
             Self::WorldY => "world-y",
             Self::Shadow => "shadow",
+            Self::Foliage => "foliage",
         }
     }
 
@@ -320,6 +322,10 @@ struct CliArgs {
 
     #[arg(long = "mode", value_enum, ignore_case = true)]
     mode: Vec<RenderMode>,
+
+    /// Optional impostor .glb for --mode foliage (marks texels in front of or absent from the impostor).
+    #[arg(long, value_name = "IMPOSTOR.GLB")]
+    impostor: Option<PathBuf>,
 
     #[arg(long)]
     ortho: bool,
@@ -1141,7 +1147,7 @@ fn save_ktx2(
     let format_str = ktx2.format.as_deref().unwrap_or(match mode {
         RenderMode::Albedo => "intel_bc7",
         RenderMode::Normals => "bc5",
-        RenderMode::WorldY | RenderMode::Shadow => "bc4",
+        RenderMode::WorldY | RenderMode::Shadow | RenderMode::Foliage => "bc4",
     });
     let parsed_format = ctt::parse_format(format_str)?;
     let target_format = {
@@ -1725,6 +1731,14 @@ fn run_baker(args: CliArgs) {
     } else {
         args.mode
     };
+    if modes.contains(&RenderMode::Foliage) && args.impostor.is_none() {
+        CliArgs::command()
+            .error(
+                ErrorKind::MissingRequiredArgument,
+                "--mode foliage requires --impostor <IMPOSTOR.GLB>",
+            )
+            .exit();
+    }
     let mut passes = if let Some(out) = &args.output {
         resolve_passes(out, &views, &lights, &modes)
     } else {
@@ -1987,6 +2001,21 @@ fn run_baker(args: CliArgs) {
         &mat_layout,
         &tex_sampler,
     );
+    let impostor_model = if modes.contains(&RenderMode::Foliage) {
+        args.impostor.as_ref().map(|path| {
+            load_glb(
+                path,
+                &queue,
+                &mem,
+                &cmd_alloc,
+                &ds_alloc,
+                &mat_layout,
+                &tex_sampler,
+            )
+        })
+    } else {
+        None
+    };
 
     // Pre-render shadow map per unique light angle
     let mut shadow_maps: HashMap<(u32, u32), (Arc<ImageView>, [[f32; 4]; 4])> = HashMap::new();
@@ -2171,61 +2200,6 @@ fn run_baker(args: CliArgs) {
             far,
         );
 
-        let (color_fmt, is_rgba16f, pipes, clear_rgba) = match pass.mode {
-            RenderMode::Albedo => (
-                Format::R8G8B8A8_SRGB,
-                false,
-                &pipe_albedo,
-                [0.01938f32, 0.01938, 0.02732, 0.0],
-            ),
-            RenderMode::Normals => (
-                Format::R16G16B16A16_SFLOAT,
-                true,
-                &pipe_normals,
-                [0.15f32, 0.15, 0.18, 0.0],
-            ),
-            RenderMode::WorldY => (
-                Format::R16G16B16A16_SFLOAT,
-                true,
-                &pipe_world_y,
-                [0.0f32, 0.0, 0.0, 0.0],
-            ),
-            RenderMode::Shadow => (
-                Format::R8G8B8A8_UNORM,
-                false,
-                &pipe_shadow,
-                [0.15f32, 0.15, 0.18, 0.0],
-            ),
-        };
-
-        let color_img = Image::new(
-            &mem,
-            &ImageCreateInfo {
-                image_type: ImageType::Dim2d,
-                format: color_fmt,
-                extent: [fit.width, fit.height, 1],
-                usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::TRANSFER_SRC,
-                ..Default::default()
-            },
-            &AllocationCreateInfo::default(),
-        )
-        .unwrap();
-        let color_view = ImageView::new_default(&color_img).unwrap();
-
-        let depth_img = Image::new(
-            &mem,
-            &ImageCreateInfo {
-                image_type: ImageType::Dim2d,
-                format: Format::D32_SFLOAT,
-                extent: [fit.width, fit.height, 1],
-                usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT,
-                ..Default::default()
-            },
-            &AllocationCreateInfo::default(),
-        )
-        .unwrap();
-        let depth_view = ImageView::new_default(&depth_img).unwrap();
-
         let (shadow_view, light_vp) = if pass.mode == RenderMode::Shadow {
             let key = (pass.light.yaw_deg.to_bits(), pass.light.pitch_deg.to_bits());
             let (v, m) = &shadow_maps[&key];
@@ -2282,6 +2256,190 @@ fn run_baker(args: CliArgs) {
             &[],
         )
         .unwrap();
+
+        if pass.mode == RenderMode::Foliage {
+            let imp = impostor_model
+                .as_ref()
+                .expect("impostor model required for foliage mode");
+            let depth_bytes_len = (fit.width as usize) * (fit.height as usize) * 4;
+            let render_depth = |m: &LoadedModel| -> Vec<u8> {
+                let d_img = Image::new(
+                    &mem,
+                    &ImageCreateInfo {
+                        image_type: ImageType::Dim2d,
+                        format: Format::D32_SFLOAT,
+                        extent: [fit.width, fit.height, 1],
+                        usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT | ImageUsage::TRANSFER_SRC,
+                        ..Default::default()
+                    },
+                    &AllocationCreateInfo::default(),
+                )
+                .unwrap();
+                let d_view = ImageView::new_default(&d_img).unwrap();
+                let d_buf = Buffer::new_slice::<u8>(
+                    &mem,
+                    &BufferCreateInfo {
+                        usage: BufferUsage::TRANSFER_DST,
+                        ..Default::default()
+                    },
+                    &AllocationCreateInfo {
+                        memory_type_filter: MemoryTypeFilter::PREFER_HOST
+                            | MemoryTypeFilter::HOST_RANDOM_ACCESS,
+                        ..Default::default()
+                    },
+                    depth_bytes_len as u64,
+                )
+                .unwrap();
+
+                let mut builder = AutoCommandBufferBuilder::primary(
+                    cmd_alloc.clone(),
+                    queue.queue_family_index(),
+                    CommandBufferUsage::OneTimeSubmit,
+                )
+                .unwrap();
+                builder
+                    .begin_rendering(RenderingInfo {
+                        depth_attachment: Some(RenderingAttachmentInfo {
+                            load_op: AttachmentLoadOp::Clear,
+                            store_op: AttachmentStoreOp::Store,
+                            clear_value: Some(1.0f32.into()),
+                            ..RenderingAttachmentInfo::new(d_view)
+                        }),
+                        ..Default::default()
+                    })
+                    .unwrap()
+                    .set_viewport(
+                        0,
+                        [Viewport {
+                            offset: [0.0, 0.0],
+                            extent: [fit.width as f32, fit.height as f32],
+                            min_depth: 0.0,
+                            max_depth: 1.0,
+                        }]
+                        .into_iter()
+                        .collect(),
+                    )
+                    .unwrap();
+
+                for prim in &m.primitives {
+                    let pipe = &pipe_shadow_depth[usize::from(prim.double_sided)];
+                    builder
+                        .bind_pipeline_graphics(pipe.clone())
+                        .unwrap()
+                        .bind_descriptor_sets(
+                            PipelineBindPoint::Graphics,
+                            pipeline_layout.clone(),
+                            0,
+                            vec![pass_ds.clone(), prim.mat_ds.clone()],
+                        )
+                        .unwrap()
+                        .bind_vertex_buffers(0, prim.vb.clone())
+                        .unwrap()
+                        .bind_index_buffer(IndexBuffer::U32(prim.ib.clone()))
+                        .unwrap();
+                    unsafe {
+                        builder.draw_indexed(prim.index_count, 1, 0, 0, 0).unwrap();
+                    }
+                }
+                builder
+                    .end_rendering()
+                    .unwrap()
+                    .copy_image_to_buffer(CopyImageToBufferInfo::new(d_img, d_buf.clone()))
+                    .unwrap();
+
+                let cb = builder.build().unwrap();
+                cb.execute(queue.clone())
+                    .unwrap()
+                    .then_signal_fence_and_flush()
+                    .unwrap()
+                    .wait(None)
+                    .unwrap();
+                d_buf.read().unwrap().to_vec()
+            };
+
+            let full_depth = render_depth(&model);
+            let imp_depth = render_depth(imp);
+            let mut bytes = Vec::with_capacity(depth_bytes_len);
+            for (f_chunk, i_chunk) in full_depth.chunks_exact(4).zip(imp_depth.chunks_exact(4)) {
+                let fz = f32::from_le_bytes(f_chunk.try_into().unwrap());
+                let iz = f32::from_le_bytes(i_chunk.try_into().unwrap());
+                let is_foliage = fz < 0.99999 && (iz >= 0.99999 || fz < iz - 5e-6);
+                let v = if is_foliage { 255u8 } else { 0u8 };
+                bytes.extend_from_slice(&[v, v, v, 255]);
+            }
+            pool.submit(SaveKind::Pass {
+                bytes,
+                width: fit.width,
+                height: fit.height,
+                is_rgba16f: false,
+                output: pass.output.clone(),
+                mode: pass.mode,
+                ktx2: ktx2_opts.clone(),
+                meta: (
+                    fit.width,
+                    fit.height,
+                    fit.base_resolution,
+                    fit.center_offset_px,
+                ),
+            });
+            continue;
+        }
+
+        let (color_fmt, is_rgba16f, pipes, clear_rgba) = match pass.mode {
+            RenderMode::Albedo => (
+                Format::R8G8B8A8_SRGB,
+                false,
+                &pipe_albedo,
+                [0.01938f32, 0.01938, 0.02732, 0.0],
+            ),
+            RenderMode::Normals => (
+                Format::R16G16B16A16_SFLOAT,
+                true,
+                &pipe_normals,
+                [0.15f32, 0.15, 0.18, 0.0],
+            ),
+            RenderMode::WorldY => (
+                Format::R16G16B16A16_SFLOAT,
+                true,
+                &pipe_world_y,
+                [0.0f32, 0.0, 0.0, 0.0],
+            ),
+            RenderMode::Shadow => (
+                Format::R8G8B8A8_UNORM,
+                false,
+                &pipe_shadow,
+                [0.15f32, 0.15, 0.18, 0.0],
+            ),
+            RenderMode::Foliage => unreachable!(),
+        };
+
+        let color_img = Image::new(
+            &mem,
+            &ImageCreateInfo {
+                image_type: ImageType::Dim2d,
+                format: color_fmt,
+                extent: [fit.width, fit.height, 1],
+                usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::TRANSFER_SRC,
+                ..Default::default()
+            },
+            &AllocationCreateInfo::default(),
+        )
+        .unwrap();
+        let color_view = ImageView::new_default(&color_img).unwrap();
+
+        let depth_img = Image::new(
+            &mem,
+            &ImageCreateInfo {
+                image_type: ImageType::Dim2d,
+                format: Format::D32_SFLOAT,
+                extent: [fit.width, fit.height, 1],
+                usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT,
+                ..Default::default()
+            },
+            &AllocationCreateInfo::default(),
+        )
+        .unwrap();
+        let depth_view = ImageView::new_default(&depth_img).unwrap();
 
         let pixel_bytes = if is_rgba16f { 8usize } else { 4usize };
         let readback_len = (fit.width as usize) * (fit.height as usize) * pixel_bytes;

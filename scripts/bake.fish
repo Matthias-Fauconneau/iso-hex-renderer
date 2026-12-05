@@ -11,6 +11,7 @@ set -l sun 180,(math 90-13) # south, 13° latitude
 set -l scale 6 # center to side of 3d glb hexagons (allows ulam scripts to keep their own spatial scale, in this case 6 meters)
 set -l assets $root/assets
 set -l glb $assets/3d/$name.glb
+set -l impostor_glb $assets/impostors/$name.glb
 set -l target $assets/baked/$name
 set -l runtime_dir /tmp
 if set -q XDG_RUNTIME_DIR[1]
@@ -55,9 +56,19 @@ for yaw in $yaws
     set -a light_args --light (math "180 + $yaw"),$light_pitch
 end
 
+set -l extra_modes
+set -l extra_args
+set -l has_impostor 0
+if test -f $impostor_glb
+    set has_impostor 1
+    set extra_modes --mode foliage
+    set extra_args --impostor $impostor_glb
+end
+
 set -l base $tmp/tile
 run $baker_bin $glb --ortho $view_args $light_args \
-    --mode albedo --mode normals --mode world-y --mode shadow \
+    --mode albedo --mode normals --mode world-y --mode shadow $extra_modes \
+    $extra_args \
     --output $base.ktx2 --scale "1/2/$scale" --resolution $res \
     --zstd --mipmap-mode albedo --mipmap-count 5 --mipmap-filter lanczos3 \
     --sun-view $sun --sun-out $target
@@ -69,6 +80,9 @@ for yaw in $yaws
     run mv {$view_prefix}-albedo.ktx2 $target/{$yaw}_albedo.ktx2
     run mv {$view_prefix}-normals.ktx2 $target/{$yaw}_normal.ktx2
     run mv {$view_prefix}-world-y.ktx2 $target/{$yaw}_height.ktx2
+    if test $has_impostor -eq 1
+        run mv {$view_prefix}-foliage.ktx2 $target/{$yaw}_foliage.ktx2
+    end
 
     # Per-yaw intra-tile shadow passes for all 6 world-relative sun directions
     for sun_rel in (seq 0 5)

@@ -210,6 +210,8 @@ pub struct ScatterTile {
     pub center_offset: [f32; 2],
     pub tex_size: [u32; 2],
     pub tex_ids: [u32; 4],
+    pub foliage_tex_id: u32,
+    pub _pad: [u32; 3],
 }
 
 #[repr(C)]
@@ -225,6 +227,7 @@ struct LazyYawTextures {
     albedo_id: Option<u32>,
     normal_id: Option<u32>,
     height_id: Option<u32>,
+    foliage_id: Option<u32>,
     shadow_ids: [Option<u32>; 6],
 }
 
@@ -246,6 +249,7 @@ pub struct ResolvedTileTextures {
     pub normal_id: u32,
     pub height_id: u32,
     pub shadow_id: u32,
+    pub foliage_id: u32,
     pub meta: TileMeta,
 }
 
@@ -1024,11 +1028,21 @@ impl HexRenderer {
             Format::R8_UNORM,
             &[255],
         )?;
+        let foliage_id = Self::ensure_cached_texture(
+            &mut self.textures,
+            &mut yaw_state.foliage_id,
+            context,
+            commands,
+            &asset_dir.join(format!("{yaw}_foliage.ktx2")),
+            Format::R8_UNORM,
+            &[255],
+        )?;
         Ok(ResolvedTileTextures {
             albedo_id: proj.albedo_id,
             normal_id,
             height_id: proj.height_id,
             shadow_id,
+            foliage_id,
             meta: proj.meta,
         })
     }

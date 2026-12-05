@@ -874,6 +874,8 @@ impl Widget for App {
                             tex_a.height_id,
                             tex_a.shadow_id,
                         ],
+                        foliage_tex_id: tex_a.foliage_id,
+                        _pad: [0; 3],
                     });
                 }
 
@@ -919,6 +921,8 @@ impl Widget for App {
                             tex_b.height_id,
                             tex_b.shadow_id,
                         ],
+                        foliage_tex_id: tex_b.foliage_id,
+                        _pad: [0; 3],
                     });
                 }
             }

@@ -13,7 +13,7 @@ Architecture and invariants for low-poly impostors, scatter composition, project
 ## 2. Scatter + Impostor Composition
 
 - **1x impostor background + elevated scatter foreground**: In `RendererMode::Scatter` and yaw transitions, `impostor_renderer` (`assets/impostors/*.glb`) renders the base terrain/trunks at 1x target resolution first.
-- **Depth culling in `shaders/scatter.wgsl`**: Each scattered texel computes its ortho `ndc.z` and is culled against `impostor_depth` (`texel_ndc_z >= imp_z - 0.0005`), so only elevated foliage/canopy scatters into `depth_buf` / `color_buf`.
+- **Foliage mask + occlusion culling in `shaders/scatter.wgsl`**: `baker` (`--mode foliage --impostor <IMPOSTOR.GLB>`) bakes a per-yaw `{yaw}_foliage.ktx2` mask marking texels strictly in front of or absent from the impostor mesh. When `has_impostor_depth != 0`, `scatter.wgsl` culls non-foliage texels (`foliage < 0.5`) via this mask and uses `impostor_depth` only for occlusion behind impostor geometry (`texel_ndc_z > imp_z + 0.0002`), preserving low foliage resting on the terrain/impostor surface.
 - **Pinhole resolve (`shaders/scatter_resolve.wgsl`)**: Uses a single 3x3 (`dx, dy in -1..=1`) pinhole fill on foliage gaps and alpha-blends over the impostor background (`AttachmentLoadOp::Load`).
 - **Free yaw**: Explicit `scatter` mode does not snap yaw to 60° steps (`has_free_yaw`).
 
