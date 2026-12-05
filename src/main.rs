@@ -260,6 +260,21 @@ fn parse_yaw_degrees(s: &str) -> std::result::Result<f32, String> {
     Ok(deg.rem_euclid(360.0))
 }
 
+fn parse_pan(s: &str) -> std::result::Result<[f32; 2], String> {
+    let Some((x, y)) = s.split_once(',') else {
+        return Err(format!("Invalid --pan '{s}'. Expected X,Y (e.g. 0,120)"));
+    };
+    let px = x
+        .trim()
+        .parse::<f32>()
+        .map_err(|e| format!("Invalid --pan X '{x}': {e}"))?;
+    let py = y
+        .trim()
+        .parse::<f32>()
+        .map_err(|e| format!("Invalid --pan Y '{y}': {e}"))?;
+    Ok([px, py])
+}
+
 fn parse_resolution(s: &str) -> std::result::Result<[u32; 2], String> {
     let (w_str, h_str) = s
         .trim()
@@ -288,6 +303,7 @@ impl App {
         shadow_3d_mode: Shadow3dMode,
         impostor_shading: ImpostorShadingMode,
         initial_yaw_deg: f32,
+        sun_elev_deg: f32,
         debug_world: bool,
         supersample: bool,
     ) -> Result<Self> {
@@ -310,12 +326,12 @@ impl App {
             None
         };
         let cells = if debug_world {
-            build_debug_grid(DEFAULT_WORLD_RADIUS)
+            build_debug_grid(1)
         } else {
             build_river_grid(DEFAULT_WORLD_RADIUS)
         };
-        // Sun at 13 deg zenith angle (77 deg elevation), matching bake.fish --light (180 + yaw, 90 - 13)
-        let elev = (90.0f32 - 13.0f32).to_radians();
+        // Sun at 13 deg zenith angle (77 deg elevation) by default, matching bake.fish --light (180 + yaw, 90 - 13)
+        let elev = sun_elev_deg.to_radians();
         let sun_dir = normalize3([0.0, elev.sin(), elev.cos()]);
 
         let nearest_step = (initial_yaw_deg / 60.0).round() as isize;
@@ -1084,7 +1100,7 @@ impl Widget for App {
                     't' => {
                         self.debug_world = !self.debug_world;
                         self.cells = if self.debug_world {
-                            build_debug_grid(DEFAULT_WORLD_RADIUS)
+                            build_debug_grid(1)
                         } else {
                             build_river_grid(DEFAULT_WORLD_RADIUS)
                         };
@@ -1109,10 +1125,12 @@ fn run_headless(
     shadow_3d_mode: Shadow3dMode,
     impostor_shading: ImpostorShadingMode,
     initial_yaw_deg: f32,
+    sun_elev_deg: f32,
     debug_world: bool,
     supersample: bool,
     [width, height]: [u32; 2],
     zoom: f32,
+    pan: [f32; 2],
     profile_frames: Option<usize>,
     out_path: &Path,
 ) -> Result {
@@ -1175,8 +1193,9 @@ fn run_headless(
         CommandBufferUsage::OneTimeSubmit,
     )?;
 
-    let mut app = App::new(&context, &mut commands, lighting_mode, renderer_mode, shadow_3d_mode, impostor_shading, initial_yaw_deg, debug_world, supersample)?;
+    let mut app = App::new(&context, &mut commands, lighting_mode, renderer_mode, shadow_3d_mode, impostor_shading, initial_yaw_deg, sun_elev_deg, debug_world, supersample)?;
     app.zoom = zoom;
+    app.camera_offset = pan;
 
     let target_image = Image::new(
         &context.memory_allocator,
@@ -1316,10 +1335,12 @@ fn main() -> Result {
     let mut shadow_3d_mode = Shadow3dMode::Map;
     let mut impostor_shading = ImpostorShadingMode::ProjChecked;
     let mut initial_yaw_deg = 0.0f32;
+    let mut sun_elev_deg = 77.0f32;
     let mut debug_world = false;
     let mut supersample = true;
     let mut resolution = [1280u32, 720u32];
     let mut zoom = 1.0f32;
+    let mut pan = [0.0f32, 0.0f32];
     let mut profile_frames: Option<usize> = None;
     let mut out_path = std::path::PathBuf::from("output.png");
     let mut args = std::env::args().skip(1);
@@ -1339,6 +1360,7 @@ fn main() -> Result {
                            --debug-world                 Load the debug colored primitive world instead of mangroves\n  \
                            --no-supersample              Disable 2x2 supersampling in the standard renderer\n  \
                            --resolution <WxH>            Headless output resolution (default: 1280x720)\n  \
+                           --pan <X,Y>                   Initial camera pan offset (default: 0,0)\n  \
                        -o, --output <PATH>               Headless output PNG path (default: output.png)\n  \
                        -h, --help                        Show this help message\n\n\
                      Interactive controls:\n  \
@@ -1408,6 +1430,16 @@ fn main() -> Result {
                 let val = &arg["--yaw=".len()..];
                 initial_yaw_deg = parse_yaw_degrees(val)?;
             }
+            "--sun-elev" => {
+                let val = args
+                    .next()
+                    .ok_or("Missing value for --sun-elev (expected angle in degrees)")?;
+                sun_elev_deg = val.parse::<f32>().map_err(|e| format!("Invalid --sun-elev: {e}"))?;
+            }
+            _ if arg.starts_with("--sun-elev=") => {
+                let val = &arg["--sun-elev=".len()..];
+                sun_elev_deg = val.parse::<f32>().map_err(|e| format!("Invalid --sun-elev: {e}"))?;
+            }
             "--output" | "-o" => {
                 let val = args
                     .next()
@@ -1436,6 +1468,14 @@ fn main() -> Result {
                 let val = &arg["--zoom=".len()..];
                 zoom = val.parse::<f32>().map_err(|e| format!("Invalid --zoom: {e}"))?;
             }
+            "--pan" => {
+                let val = args.next().ok_or("Missing value for --pan (expected X,Y)")?;
+                pan = parse_pan(&val)?;
+            }
+            _ if arg.starts_with("--pan=") => {
+                let val = &arg["--pan=".len()..];
+                pan = parse_pan(val)?;
+            }
             "--profile" => {
                 let val = args.next().ok_or("Missing value for --profile")?;
                 profile_frames = Some(val.parse::<usize>().map_err(|e| format!("Invalid --profile: {e}"))?.max(1));
@@ -1458,7 +1498,7 @@ fn main() -> Result {
         run(
             "iso-hex-renderer",
             Box::new(move |context, commands| {
-                Ok(Box::new(App::new(context, commands, lighting_mode, renderer_mode, shadow_3d_mode, impostor_shading, initial_yaw_deg, debug_world, supersample)?))
+                Ok(Box::new(App::new(context, commands, lighting_mode, renderer_mode, shadow_3d_mode, impostor_shading, initial_yaw_deg, sun_elev_deg, debug_world, supersample)?))
             }),
         )
     } else {
@@ -1468,10 +1508,12 @@ fn main() -> Result {
             shadow_3d_mode,
             impostor_shading,
             initial_yaw_deg,
+            sun_elev_deg,
             debug_world,
             supersample,
             resolution,
             zoom,
+            pan,
             profile_frames,
             &out_path,
         )

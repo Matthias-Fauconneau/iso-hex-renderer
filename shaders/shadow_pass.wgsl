@@ -38,8 +38,8 @@ fn vertex(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
 
     // Shift quad center along horizontal sun projection based on caster height and sun_meta center_offset
-    let c = cos(in.yaw_radians);
-    let s = sin(in.yaw_radians);
+    let c = -cos(in.yaw_radians);
+    let s = -sin(in.yaw_radians);
     let rot_offset = vec2<f32>(
         in.center_offset.x * c + in.center_offset.y * s,
         -in.center_offset.x * s + in.center_offset.y * c,
@@ -49,7 +49,7 @@ fn vertex(in: VertexInput) -> VertexOutput {
 
     // Map world XZ into [-1, 1] NDC for the shadow buffer render target
     let shadow_uv = world_xz * u.world_to_shadow_uv.xy + u.world_to_shadow_uv.zw;
-    out.clip_pos = vec4<f32>(shadow_uv * 2.0 - 1.0, 0.0, 1.0);
+    out.clip_pos = vec4<f32>(shadow_uv.x * 2.0 - 1.0, 1.0 - shadow_uv.y * 2.0, 0.0, 1.0);
     out.uv = vec2<f32>(in.corner.x + 0.5, 0.5 - in.corner.y);
     out.world_xz = world_xz;
     out.caster_base_y = in.caster_pos.y;
@@ -69,8 +69,8 @@ fn fragment(in: VertexOutput) -> @location(0) f32 {
 
     // Rotate UV into tile-local sun space
     let centered = in.uv - 0.5;
-    let c = cos(in.yaw_radians);
-    let s = sin(in.yaw_radians);
+    let c = -cos(in.yaw_radians);
+    let s = -sin(in.yaw_radians);
     let rot_uv = vec2<f32>(
         centered.x * c - centered.y * s,
         centered.x * s + centered.y * c
