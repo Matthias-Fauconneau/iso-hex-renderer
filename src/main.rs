@@ -403,9 +403,10 @@ impl App {
             let wz0 = -1.5 * cell.r as f32;
             let wx = wx0 * cos_v - wz0 * sin_v;
             let wz = wx0 * sin_v + wz0 * cos_v;
+            let sun_rel = cell.yaw_index % 6;
             let (sdf_tex_id, sun_meta) =
-                renderer.ensure_sdf(context, commands, cell.variant_index)?;
-            let yaw_radians = (cell.yaw_index as f32) * FRAC_PI_3 + view_angle;
+                renderer.ensure_sdf(context, commands, cell.variant_index, sun_rel)?;
+            let yaw_radians = view_angle;
             let sun_base_res = sun_meta.base_resolution.max(1) as f32;
             let sun_world_scale = sqrt3 / sun_base_res;
             casters.push(ShadowCasterInstance {
@@ -822,7 +823,7 @@ impl Widget for App {
                 if need_scatter_casters {
                     let (sdf_tex_id, sun_meta) =
                         self.renderer
-                            .ensure_sdf(context, commands, cell.variant_index)?;
+                            .ensure_sdf(context, commands, cell.variant_index, sun_rel)?;
                     let sun_base_res = sun_meta.base_resolution.max(1) as f32;
                     let sun_world_scale = sqrt3 / sun_base_res;
                     shadow_casters.push(ShadowCasterInstance {
@@ -838,7 +839,7 @@ impl Widget for App {
                         ],
                         sdf_tex_id,
                         receiver_h_tex_id: u32::MAX,
-                        yaw_radians,
+                        yaw_radians: view_angle,
                     });
                 }
 
@@ -1012,15 +1013,16 @@ impl Widget for App {
                 let view_world_pos = [wx, wy, wz];
                 let sx = (hex_w / sqrt3) * wx;
                 let sy = (row_dy / 1.5) * wz + wy * y_scale;
+                let sun_rel = cell.yaw_index % 6;
                 let (sdf_tex_id, sun_meta) =
                     self.renderer
-                        .ensure_sdf(context, commands, cell.variant_index)?;
+                        .ensure_sdf(context, commands, cell.variant_index, sun_rel)?;
                 let tex = self.renderer.ensure_sprite_textures(
                     context,
                     commands,
                     cell.variant_index,
                     (cell.yaw_index + yaw_a_idx) % 6,
-                    cell.yaw_index % 6,
+                    sun_rel,
                 )?;
 
                 let yaw_radians = (cell.yaw_index as f32) * FRAC_PI_3 + view_angle;
@@ -1039,7 +1041,7 @@ impl Widget for App {
                     ],
                     sdf_tex_id,
                     receiver_h_tex_id: u32::MAX,
-                    yaw_radians,
+                    yaw_radians: view_angle,
                 });
 
                 let meta_scale = tile_px / tex.meta.base_resolution.max(1) as f32;

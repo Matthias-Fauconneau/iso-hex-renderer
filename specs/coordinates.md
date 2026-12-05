@@ -45,7 +45,7 @@ Quick reference for axis signs, Y-flips, rotations, and shadow/projection transf
   - `world_to_shadow_uv = [inv_x, inv_z, 0.5 - cx * inv_x, 0.5 - cz * inv_z]` (`build_sdf_shadow_uv`, view-dependent bounds & 64px-aligned extent via `snap_shadow_bounds`).
 - **`shaders/shadow_pass.wgsl` Y-flip & bake yaw**:
   - Output clip position: `clip_pos = vec4(shadow_uv.x * 2.0 - 1.0, 1.0 - shadow_uv.y * 2.0, 0.0, 1.0)` so `-wz` (North) writes to the top of `shadow_buffer` (`uv.y = 0`), matching `textureSampleLevel(..., shadow_uv)` in `mesh3d.wgsl`, `scatter.wgsl`, and `hex_tile.wgsl`.
-  - `sun_caster.ktx2` is baked at `--sun-view 180,77` (`scripts/bake.fish`), and `quad_size` is non-square, so `shadow_pass.wgsl` expands the vertex quad to the rotated AABB and rotates `world_offset` in world space before dividing by `quad_size`:
+  - `sun_caster_{sun_rel}.ktx2` (`sun_rel = cell.yaw_index % 6`) is baked at `--sun-view 180,77` (`scripts/bake.fish`) with the camera rotated by `Quat::from_rotation_y(sun_rel * 60°)` so tile yaw is baked under the fixed sun (`ShadowCasterInstance::yaw_radians = view_angle`). Because `quad_size` is non-square, `shadow_pass.wgsl` expands the vertex quad to the rotated AABB and rotates `world_offset` in world space before dividing by `quad_size`:
     ```wgsl
     let c = -cos(in.yaw_radians);
     let s = -sin(in.yaw_radians);

@@ -25,7 +25,7 @@ Architecture and invariants for low-poly impostors, scatter composition, project
 
 ## 4. SDF Shadow Baking & Runtime
 
-- **Terrain height gate (`src/bin/baker.rs`)**: Because `--sun-out` renders the full tile (ground + water + trees), `sun_caster.ktx2` / `sun_sdf_16bit.ktx2` gates `inside` above max terrain `world_y` (`> 0.085`) before `edt_2d`, preventing flat ground/water from casting full-hex SDF shadows.
+- **Receiver-only material exclusion (`src/bin/baker.rs`)**: `.ulam` scripts tag ground/mud/water surfaces via `material(..., name: "receiver_*")`, and `baker` skips `!prim.casts_shadow` primitives during `--sun-out` so only elevated trunks/foliage/pillars cast SDF shadows without any magic `world_y` threshold.
 - **Metadata validation**: `scripts/bake.fish` writes `sun_elev` (`77°`) alongside `pitch` (`45°`), and `HexRenderer` asserts that all baked variants match and agree with the runtime sun elevation.
 - **Shadow modes**:
   - `scatter` / yaw transitions render `shadow_buffer` once via `render_sdf_shadows` and share it with the impostor background (skipping `Mesh3dRenderer`'s depth shadow pass).
@@ -39,4 +39,4 @@ Architecture and invariants for low-poly impostors, scatter composition, project
 - `{yaw}_height.ktx2`: BC4 (`R8_UNORM`), scaled `local_y`.
 - `{yaw}_foliage.ktx2`: BC4 (`R8_UNORM`), binary foliage mask (`255` where full mesh is in front of or absent from the impostor, `0` otherwise).
 - `{yaw}_shadow_{sun_rel}.ktx2`: BC4 (`R8_UNORM`), 6 per camera yaw (one per relative sun direction), intra-tile visibility (`intra_vis`).
-- `sun_sdf_16bit.ktx2` / `sun_caster.ktx2`: sun-view SDF and caster mask for inter-tile shadows.
+- `sun_sdf_16bit_{0..5}.ktx2` / `sun_caster_{0..5}.ktx2` / `sun_meta_{0..5}.json`: per-`sun_rel` (`cell.yaw_index % 6`) sun-view SDF and caster masks for inter-tile shadows (`sun_caster.ktx2` / `sun_meta.json` kept as `sun_rel = 0` aliases).

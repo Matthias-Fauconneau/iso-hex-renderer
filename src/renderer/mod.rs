@@ -235,8 +235,8 @@ struct LazyYawTextures {
 
 #[derive(Default)]
 struct LazyTileVariant {
-    sdf_tex_id: Option<u32>,
-    sun_meta: Option<TileMeta>,
+    sdf_tex_ids: [Option<u32>; 6],
+    sun_metas: [Option<TileMeta>; 6],
     yaws: [LazyYawTextures; 6],
 }
 
@@ -916,26 +916,37 @@ impl HexRenderer {
         context: &Context,
         commands: &mut Commands,
         variant_idx: usize,
+        sun_rel: usize,
     ) -> Result<(u32, TileMeta)> {
+        let sun_rel = sun_rel % 6;
         let asset_dir = self.asset_root.join(TILE_VARIANT_DIRS[variant_idx]);
         let variant = &mut self.variants[variant_idx];
-        let sun_meta = match variant.sun_meta {
+        let sun_meta = match variant.sun_metas[sun_rel] {
             Some(meta) => meta,
             None => {
-                let meta = load_tile_meta_or_default(&asset_dir.join("sun_meta.json"));
-                variant.sun_meta = Some(meta);
+                let per_rel_meta = asset_dir.join(format!("sun_meta_{sun_rel}.json"));
+                let meta_path = if per_rel_meta.exists() {
+                    per_rel_meta
+                } else {
+                    asset_dir.join("sun_meta.json")
+                };
+                let meta = load_tile_meta_or_default(&meta_path);
+                variant.sun_metas[sun_rel] = Some(meta);
                 meta
             }
         };
+        let per_rel_caster = asset_dir.join(format!("sun_caster_{sun_rel}.ktx2"));
         let sun_caster_path = asset_dir.join("sun_caster.ktx2");
-        let sun_tex_path = if sun_caster_path.exists() {
+        let sun_tex_path = if per_rel_caster.exists() {
+            per_rel_caster
+        } else if sun_caster_path.exists() {
             sun_caster_path
         } else {
             asset_dir.join("sun_sdf_16bit.ktx2")
         };
         let sdf_tex_id = Self::ensure_cached_texture(
             &mut self.textures,
-            &mut variant.sdf_tex_id,
+            &mut variant.sdf_tex_ids[sun_rel],
             context,
             commands,
             &sun_tex_path,

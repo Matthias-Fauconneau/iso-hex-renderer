@@ -178,7 +178,10 @@ fn scatter_color(@builtin(global_invocation_id) gid: vec3<u32>) {
             let sun_horiz = u.sun_dir.xz / max(u.sun_dir.y, 0.15);
             let sample_world_xz = tile.world_pos.xz + sun_horiz * pixel_world_y;
             let shadow_uv = sample_world_xz * u.world_to_shadow_uv.xy + u.world_to_shadow_uv.zw;
-            let inter_shadow = textureSampleLevel(shadow_buffer, linear_sampler, shadow_uv, 0.0).r;
+            let shadow_sample = textureSampleLevel(shadow_buffer, linear_sampler, shadow_uv, 0.0).rg;
+            let caster_top_y = shadow_sample.g * 2.0;
+            let height_gate = smoothstep(pixel_world_y - 0.01, pixel_world_y + 0.05, caster_top_y);
+            let inter_shadow = shadow_sample.r * height_gate;
             cast_shadow = max(intra_shadow, inter_shadow);
         }
 

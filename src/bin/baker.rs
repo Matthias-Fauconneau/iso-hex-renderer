@@ -412,7 +412,7 @@ struct RenderPassSpec {
     light: Angle,
     mode: RenderMode,
     output: PathBuf,
-    is_sun_caster: bool,
+    sun_rel: Option<usize>,
 }
 
 #[derive(Clone)]
@@ -508,7 +508,7 @@ fn resolve_passes(
                     light: light.angle,
                     mode,
                     output,
-                    is_sun_caster: false,
+                    sun_rel: None,
                 });
             }
         }
@@ -657,6 +657,7 @@ struct GpuPrimitive {
     ib: Subbuffer<[u32]>,
     index_count: u32,
     double_sided: bool,
+    casts_shadow: bool,
     mat_ds: Arc<DescriptorSet>,
 }
 
@@ -689,6 +690,7 @@ enum SaveKind {
         out_dir: PathBuf,
         zstd: bool,
         meta: (u32, u32, u32, [f32; 2]),
+        sun_rel: usize,
     },
 }
 
@@ -1011,12 +1013,16 @@ fn save_sun_caster(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Sen
         out_dir,
         zstd,
         meta,
+        sun_rel,
     } = job
     else {
         unreachable!()
     };
     fs::create_dir_all(out_dir)?;
-    write_meta_json(&out_dir.join("sun_meta.json"), *meta)?;
+    write_meta_json(&out_dir.join(format!("sun_meta_{sun_rel}.json")), *meta)?;
+    if *sun_rel == 0 {
+        write_meta_json(&out_dir.join("sun_meta.json"), *meta)?;
+    }
 
     let w = *width as usize;
     let h = *height as usize;
@@ -1031,8 +1037,8 @@ fn save_sun_caster(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Sen
             let idx = (y * w + x) * 8;
             let a = f16_bytes_to_u16(&bytes[idx + 6..idx + 8]);
             let wy = f16_bytes_to_u16(&bytes[idx..idx + 2]);
-            // Exclude flat terrain/water (world_y <= 0.085) so only elevated trunks/canopies cast SDF shadows.
-            let inside = a > 32767 && wy > 5570;
+            // Only non-receiver geometry casts SDF shadows (receiver_* materials are excluded in the sun pass).
+            let inside = a > 32767;
             mask[(y + pad) * pw + (x + pad)] = inside;
             if inside {
                 world_y[y * w + x] = wy;
@@ -1073,7 +1079,10 @@ fn save_sun_caster(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Sen
         "bc4",
         *zstd,
     )?;
-    fs::write(out_dir.join("sun_sdf_16bit.ktx2"), sdf_ktx2)?;
+    fs::write(out_dir.join(format!("sun_sdf_16bit_{sun_rel}.ktx2")), &sdf_ktx2)?;
+    if *sun_rel == 0 {
+        fs::write(out_dir.join("sun_sdf_16bit.ktx2"), sdf_ktx2)?;
+    }
 
     let caster_ktx2 = encode_ktx2_bytes(
         &bc5_bytes,
@@ -1084,7 +1093,10 @@ fn save_sun_caster(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Sen
         "bc5",
         *zstd,
     )?;
-    fs::write(out_dir.join("sun_caster.ktx2"), caster_ktx2)?;
+    fs::write(out_dir.join(format!("sun_caster_{sun_rel}.ktx2")), &caster_ktx2)?;
+    if *sun_rel == 0 {
+        fs::write(out_dir.join("sun_caster.ktx2"), caster_ktx2)?;
+    }
     Ok(())
 }
 
@@ -1563,6 +1575,7 @@ fn load_glb(
                 .unwrap();
 
                 let mat = prim.material();
+                let casts_shadow = !mat.name().is_some_and(|n| n.starts_with("receiver"));
                 let pbr = mat.pbr_metallic_roughness();
                 let tex_idx = pbr.base_color_texture().map(|t| t.texture().source().index());
                 let is_masked = mat.alpha_mode() == GltfAlphaMode::Mask;
@@ -1587,6 +1600,7 @@ fn load_glb(
                     ib,
                     index_count,
                     double_sided: mat.double_sided(),
+                    casts_shadow,
                     mat_ds,
                 });
             }
@@ -1750,13 +1764,15 @@ fn run_baker(args: CliArgs) {
             .as_ref()
             .map(|v| v.angle)
             .unwrap_or(views[0].angle);
-        passes.push(RenderPassSpec {
-            view: sun_angle,
-            light: lights[0].angle,
-            mode: RenderMode::WorldY,
-            output: PathBuf::new(),
-            is_sun_caster: true,
-        });
+        for sun_rel in 0..6 {
+            passes.push(RenderPassSpec {
+                view: sun_angle,
+                light: lights[0].angle,
+                mode: RenderMode::WorldY,
+                output: PathBuf::new(),
+                sun_rel: Some(sun_rel),
+            });
+        }
     }
     let ktx2_opts = Ktx2Options {
         format: args.ktx2_format,
@@ -2183,7 +2199,12 @@ fn run_baker(args: CliArgs) {
 
     // Render every pass
     for pass in &passes {
-        let view_rot = pass.view.rotation();
+        let view_rot = if let Some(sun_rel) = pass.sun_rel {
+            let theta = (sun_rel as f32) * std::f32::consts::FRAC_PI_3;
+            Quat::from_rotation_y(theta).mul(pass.view.rotation())
+        } else {
+            pass.view.rotation()
+        };
         let fit = compute_ortho_fit(&model.points, view_rot, args.resolution, args.scale);
 
         let distance = model.radius * 4.0 + 10.0;
@@ -2322,6 +2343,9 @@ fn run_baker(args: CliArgs) {
                     .unwrap();
 
                 for prim in &m.primitives {
+                    if pass.sun_rel.is_some() && !prim.casts_shadow {
+                        continue;
+                    }
                     let pipe = &pipe_shadow_depth[usize::from(prim.double_sided)];
                     builder
                         .bind_pipeline_graphics(pipe.clone())
@@ -2532,7 +2556,7 @@ fn run_baker(args: CliArgs) {
             .unwrap();
 
         let bytes = readback_buf.read().unwrap().to_vec();
-        if pass.is_sun_caster {
+        if let Some(sun_rel) = pass.sun_rel {
             let out_dir = args.sun_out.as_ref().expect("sun_out set");
             pool.submit(SaveKind::SunCaster {
                 bytes,
@@ -2546,6 +2570,7 @@ fn run_baker(args: CliArgs) {
                     fit.base_resolution,
                     fit.center_offset_px,
                 ),
+                sun_rel,
             });
         } else {
             pool.submit(SaveKind::Pass {
