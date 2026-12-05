@@ -1024,10 +1024,12 @@ fn save_sun_caster(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Sen
         for x in 0..w {
             let idx = (y * w + x) * 8;
             let a = f16_bytes_to_u16(&bytes[idx + 6..idx + 8]);
-            let inside = a > 32767;
+            let wy = f16_bytes_to_u16(&bytes[idx..idx + 2]);
+            // Exclude flat terrain/water (world_y <= 0.085) so only elevated trunks/canopies cast SDF shadows.
+            let inside = a > 32767 && wy > 5570;
             mask[(y + pad) * pw + (x + pad)] = inside;
             if inside {
-                world_y[y * w + x] = f16_bytes_to_u16(&bytes[idx..idx + 2]);
+                world_y[y * w + x] = wy;
             }
         }
     }
