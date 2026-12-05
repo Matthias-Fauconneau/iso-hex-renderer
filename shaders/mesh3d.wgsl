@@ -9,6 +9,11 @@ struct Mesh3dUniforms {
     glb_to_world: f32,
     ground_ambient: vec3<f32>,
     _pad: f32,
+    world_to_shadow_uv: vec4<f32>,
+    sun_view: vec3<f32>,
+    use_sdf_shadow: u32,
+    sdf_rot_sin_cos: vec2<f32>,
+    _pad2: vec2<f32>,
 };
 
 struct Mesh3dPush {
@@ -23,6 +28,8 @@ struct Mesh3dPush {
 @group(0) @binding(0) var<uniform> u: Mesh3dUniforms;
 @group(1) @binding(0) var shadow_map: texture_depth_2d;
 @group(1) @binding(1) var shadow_sampler: sampler_comparison;
+@group(1) @binding(2) var sdf_shadow_buf: texture_2d<f32>;
+@group(1) @binding(3) var sdf_shadow_sampler: sampler;
 @group(2) @binding(0) var base_color_tex: texture_2d<f32>;
 @group(2) @binding(1) var base_color_sampler: sampler;
 @group(2) @binding(2) var<uniform> pc: Mesh3dPush;
@@ -42,6 +49,7 @@ struct VertexOutput {
     @location(1) uv: vec2<f32>,
     @location(2) vertex_color: vec4<f32>,
     @location(3) shadow_clip: vec4<f32>,
+    @location(4) world_pos: vec3<f32>,
 };
 
 fn rotate_y(v: vec3<f32>, cos_yaw: f32, sin_yaw: f32) -> vec3<f32> {
@@ -73,6 +81,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.uv = in.uv;
     out.vertex_color = in.color;
     out.shadow_clip = u.shadow_view_proj * vec4<f32>(world_pos, 1.0);
+    out.world_pos = world_pos;
     return out;
 }
 
@@ -85,6 +94,7 @@ fn vs_shadow(in: VertexInput) -> VertexOutput {
     out.uv = in.uv;
     out.vertex_color = in.color;
     out.shadow_clip = out.clip_pos;
+    out.world_pos = world_pos;
     return out;
 }
 
@@ -117,6 +127,18 @@ fn sample_shadow(shadow_clip: vec4<f32>, ndotl: f32) -> f32 {
     return sum / 9.0;
 }
 
+fn sample_sdf_shadow(world_pos: vec3<f32>) -> f32 {
+    let wx0 = world_pos.x;
+    let wz0 = -world_pos.z;
+    let wx = wx0 * u.sdf_rot_sin_cos.y + wz0 * u.sdf_rot_sin_cos.x;
+    let wz = -wx0 * u.sdf_rot_sin_cos.x + wz0 * u.sdf_rot_sin_cos.y;
+    let sun_horiz = u.sun_view.xz / max(u.sun_view.y, 0.15);
+    let sample_world_xz = vec2<f32>(wx, wz) + sun_horiz * world_pos.y;
+    let shadow_uv = sample_world_xz * u.world_to_shadow_uv.xy + u.world_to_shadow_uv.zw;
+    let shadow = textureSampleLevel(sdf_shadow_buf, sdf_shadow_sampler, shadow_uv, 0.0).r;
+    return 1.0 - shadow;
+}
+
 @fragment
 fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
     let tex = textureSample(base_color_tex, base_color_sampler, in.uv);
@@ -139,7 +161,11 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location
 
     var visibility = 1.0;
     if (u.lighting_mode == 2u) {
-        visibility = sample_shadow(in.shadow_clip, n_dot_l);
+        if (u.use_sdf_shadow != 0u) {
+            visibility = sample_sdf_shadow(in.world_pos);
+        } else {
+            visibility = sample_shadow(in.shadow_clip, n_dot_l);
+        }
     }
 
     let direct = u.sun_color * n_dot_l * visibility;

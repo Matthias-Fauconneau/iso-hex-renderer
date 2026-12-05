@@ -144,11 +144,42 @@ impl YawTransition {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shadow3dMode {
+    Map,
+    Sdf,
+}
+
+impl Shadow3dMode {
+    fn toggle(self) -> Self {
+        match self {
+            Self::Map => Self::Sdf,
+            Self::Sdf => Self::Map,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Map => "map",
+            Self::Sdf => "sdf",
+        }
+    }
+
+    fn parse(s: &str) -> std::result::Result<Self, String> {
+        match s {
+            "map" | "depth" => Ok(Self::Map),
+            "sdf" => Ok(Self::Sdf),
+            _ => Err(format!("Invalid --3d-shadow '{s}'. Expected one of: map, sdf")),
+        }
+    }
+}
+
 struct App {
     renderer: HexRenderer,
     mesh3d_renderer: Option<Mesh3dRenderer>,
     impostor_renderer: Option<Mesh3dRenderer>,
     renderer_mode: RendererMode,
+    shadow_3d_mode: Shadow3dMode,
     cells: Vec<HexCell>,
     debug_world: bool,
     supersample: bool,
@@ -217,6 +248,7 @@ impl App {
         commands: &mut Commands,
         lighting_mode: LightingMode,
         renderer_mode: RendererMode,
+        shadow_3d_mode: Shadow3dMode,
         initial_yaw_deg: f32,
         debug_world: bool,
         supersample: bool,
@@ -259,6 +291,7 @@ impl App {
             mesh3d_renderer,
             impostor_renderer,
             renderer_mode,
+            shadow_3d_mode,
             cells,
             debug_world,
             supersample,
@@ -275,6 +308,39 @@ impl App {
             sun_dir,
             lighting_mode,
         })
+    }
+
+    fn build_shadow_casters(&self, view_angle: f32) -> Vec<ShadowCasterInstance> {
+        let sqrt3 = 3.0f32.sqrt();
+        let (sin_v, cos_v) = view_angle.sin_cos();
+        self.cells
+            .iter()
+            .map(|cell| {
+                let wx0 = sqrt3 * (cell.q as f32 + cell.r as f32 * 0.5);
+                let wz0 = 1.5 * cell.r as f32;
+                let wx = wx0 * cos_v + wz0 * sin_v;
+                let wz = -wx0 * sin_v + wz0 * cos_v;
+                let variant = &self.renderer.variants[cell.variant_index];
+                let yaw_radians = (cell.yaw_index as f32) * FRAC_PI_3 + view_angle;
+                let sun_base_res = variant.sun_meta.base_resolution.max(1) as f32;
+                let sun_world_scale = sqrt3 / sun_base_res;
+                ShadowCasterInstance {
+                    caster_pos: [wx, cell.world_pos[1], wz],
+                    caster_height: cell.caster_height,
+                    quad_size: [
+                        (variant.sun_meta.width + 40) as f32 * sun_world_scale,
+                        (variant.sun_meta.height + 40) as f32 * sun_world_scale,
+                    ],
+                    center_offset: [
+                        variant.sun_meta.center_offset_px[0] * sun_world_scale,
+                        variant.sun_meta.center_offset_px[1] * sun_world_scale,
+                    ],
+                    sdf_tex_id: variant.sdf_tex_id,
+                    receiver_h_tex_id: u32::MAX,
+                    yaw_radians,
+                }
+            })
+            .collect()
     }
 
     fn current_view_angle(&self, now: Instant) -> f32 {
@@ -423,6 +489,19 @@ impl Widget for App {
             );
             let (shadow_view_proj, shadow_size) =
                 build_sun_shadow_view_proj(sun_dir_3d, view_proj, [width, height]);
+            let use_sdf = self.shadow_3d_mode == Shadow3dMode::Sdf
+                && self.lighting_mode == LightingMode::Shadowed;
+            let sdf_shadow_buf = if use_sdf {
+                let casters = self.build_shadow_casters(view_angle);
+                Some(self.renderer.render_sdf_shadows(
+                    context,
+                    commands,
+                    &shadow_uniforms,
+                    &casters,
+                )?)
+            } else {
+                None
+            };
             let uniforms = Mesh3dUniforms {
                 view_proj,
                 shadow_view_proj,
@@ -434,6 +513,11 @@ impl Widget for App {
                 glb_to_world: GLB_TO_WORLD_SCALE,
                 ground_ambient: [0.28, 0.24, 0.18],
                 _pad: 0.0,
+                world_to_shadow_uv,
+                sun_view,
+                use_sdf_shadow: u32::from(use_sdf),
+                sdf_rot_sin_cos: [sin_v, cos_v],
+                _pad2: [0.0, 0.0],
             };
             let mesh_cells: Vec<Mesh3dCell> = self
                 .cells
@@ -452,6 +536,7 @@ impl Widget for App {
                 shadow_size,
                 &mesh_cells,
                 u64::from(self.debug_world),
+                sdf_shadow_buf,
             );
         }
 
@@ -493,6 +578,17 @@ impl Widget for App {
             );
             let (shadow_view_proj, shadow_size) =
                 build_sun_shadow_view_proj(sun_dir_3d, view_proj, [width, height]);
+            let impostor_casters = self.build_shadow_casters(view_angle);
+            let sdf_shadow_buf = if self.lighting_mode == LightingMode::Shadowed {
+                Some(self.renderer.render_sdf_shadows(
+                    context,
+                    commands,
+                    &shadow_uniforms,
+                    &impostor_casters,
+                )?)
+            } else {
+                None
+            };
             let imp_uniforms = Mesh3dUniforms {
                 view_proj,
                 shadow_view_proj,
@@ -504,6 +600,11 @@ impl Widget for App {
                 glb_to_world: GLB_TO_WORLD_SCALE,
                 ground_ambient: [0.28, 0.24, 0.18],
                 _pad: 0.0,
+                world_to_shadow_uv,
+                sun_view,
+                use_sdf_shadow: u32::from(sdf_shadow_buf.is_some()),
+                sdf_rot_sin_cos: [sin_v, cos_v],
+                _pad2: [0.0, 0.0],
             };
             let mesh_cells: Vec<Mesh3dCell> = self
                 .cells
@@ -522,6 +623,7 @@ impl Widget for App {
                 shadow_size,
                 &mesh_cells,
                 u64::from(self.debug_world),
+                sdf_shadow_buf,
             )?;
             let impostor_depth = impostor.depth_view();
 
@@ -690,6 +792,7 @@ impl Widget for App {
                 &uniforms_b,
                 &tiles_b,
                 impostor_depth.as_ref(),
+                sdf_shadow_buf.is_some(),
             )
         } else {
             let tile_uniforms = HexTileUniforms {
@@ -864,6 +967,10 @@ impl Widget for App {
                     'm' => {
                         self.lighting_mode = self.lighting_mode.next();
                     }
+                    'g' => {
+                        self.shadow_3d_mode = self.shadow_3d_mode.toggle();
+                        println!("3D shadow mode: {}", self.shadow_3d_mode.as_str());
+                    }
                     'r' => {
                         let now = Instant::now();
                         let cur_angle = self.current_view_angle(now);
@@ -908,6 +1015,7 @@ impl Widget for App {
 fn run_headless(
     lighting_mode: LightingMode,
     renderer_mode: RendererMode,
+    shadow_3d_mode: Shadow3dMode,
     initial_yaw_deg: f32,
     debug_world: bool,
     supersample: bool,
@@ -975,7 +1083,7 @@ fn run_headless(
         CommandBufferUsage::OneTimeSubmit,
     )?;
 
-    let mut app = App::new(&context, &mut commands, lighting_mode, renderer_mode, initial_yaw_deg, debug_world, supersample)?;
+    let mut app = App::new(&context, &mut commands, lighting_mode, renderer_mode, shadow_3d_mode, initial_yaw_deg, debug_world, supersample)?;
     app.zoom = zoom;
 
     let target_image = Image::new(
@@ -1113,6 +1221,7 @@ fn main() -> Result {
     let mut list_tiles = false;
     let mut lighting_mode = LightingMode::Shadowed;
     let mut renderer_mode = RendererMode::Sprite;
+    let mut shadow_3d_mode = Shadow3dMode::Map;
     let mut initial_yaw_deg = 0.0f32;
     let mut debug_world = false;
     let mut supersample = true;
@@ -1131,6 +1240,7 @@ fn main() -> Result {
                        -l, --list-tiles                  List used tile variants after resolving the grid and exit\n  \
                            --mode <MODE>                 Lighting mode: albedo, diffuse-only, shadowed (default: shadowed)\n  \
                            --renderer <MODE>             Renderer: sprite, scatter, 3d, impostor (default: sprite)\n  \
+                           --3d-shadow <MODE>            3D renderer shadow mode: map, sdf (default: map)\n  \
                            --yaw <DEG>                   Initial view yaw in degrees (default: 0)\n  \
                            --debug-world                 Load the debug colored primitive world instead of mangroves\n  \
                            --no-supersample              Disable 2x2 supersampling in the standard renderer\n  \
@@ -1142,6 +1252,7 @@ fn main() -> Result {
                        q / e / Right-drag                Rotate view yaw\n  \
                        + / - / Scroll                    Zoom\n  \
                        m                                 Cycle lighting mode\n  \
+                       g                                 Toggle 3D shadow mode (map / sdf)\n  \
                        r                                 Cycle renderer (sprite / scatter / 3d / impostor)\n  \
                        f                                 Toggle 2x2 supersampling\n  \
                        t                                 Toggle debug primitive world"
@@ -1171,6 +1282,16 @@ fn main() -> Result {
             _ if arg.starts_with("--renderer=") => {
                 let val = &arg["--renderer=".len()..];
                 renderer_mode = RendererMode::parse(val)?;
+            }
+            "--3d-shadow" => {
+                let val = args
+                    .next()
+                    .ok_or("Missing value for --3d-shadow (expected: map, sdf)")?;
+                shadow_3d_mode = Shadow3dMode::parse(&val)?;
+            }
+            _ if arg.starts_with("--3d-shadow=") => {
+                let val = &arg["--3d-shadow=".len()..];
+                shadow_3d_mode = Shadow3dMode::parse(val)?;
             }
             "--yaw" => {
                 let val = args
@@ -1232,13 +1353,14 @@ fn main() -> Result {
         run(
             "iso-hex-renderer",
             Box::new(move |context, commands| {
-                Ok(Box::new(App::new(context, commands, lighting_mode, renderer_mode, initial_yaw_deg, debug_world, supersample)?))
+                Ok(Box::new(App::new(context, commands, lighting_mode, renderer_mode, shadow_3d_mode, initial_yaw_deg, debug_world, supersample)?))
             }),
         )
     } else {
         run_headless(
             lighting_mode,
             renderer_mode,
+            shadow_3d_mode,
             initial_yaw_deg,
             debug_world,
             supersample,

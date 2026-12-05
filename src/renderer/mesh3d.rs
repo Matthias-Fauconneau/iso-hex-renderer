@@ -92,6 +92,11 @@ pub struct Mesh3dUniforms {
     pub glb_to_world: f32,
     pub ground_ambient: [f32; 3],
     pub _pad: f32,
+    pub world_to_shadow_uv: [f32; 4],
+    pub sun_view: [f32; 3],
+    pub use_sdf_shadow: u32,
+    pub sdf_rot_sin_cos: [f32; 2],
+    pub _pad2: [f32; 2],
 }
 
 #[repr(C)]
@@ -132,6 +137,8 @@ pub struct Mesh3dRenderer {
     pipeline_layout: Arc<PipelineLayout>,
     shadow_map_view: RefCell<Arc<ImageView>>,
     shadow_sampler: Arc<Sampler>,
+    dummy_sdf_shadow: Arc<ImageView>,
+    sdf_shadow_sampler: Arc<Sampler>,
     depth_buffer: RefCell<Option<Arc<ImageView>>>,
     cached_shadow_key: RefCell<Option<([[f32; 4]; 4], [u32; 2], u64)>>,
     variants: Vec<Mesh3dVariant>,
@@ -465,6 +472,16 @@ fn create_set_layouts(device: &Arc<Device>) -> Result<[Arc<DescriptorSetLayout>;
                 },
                 DescriptorSetLayoutBinding {
                     binding: 1,
+                    stages: ShaderStages::FRAGMENT,
+                    ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler)
+                },
+                DescriptorSetLayoutBinding {
+                    binding: 2,
+                    stages: ShaderStages::FRAGMENT,
+                    ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
+                },
+                DescriptorSetLayoutBinding {
+                    binding: 3,
                     stages: ShaderStages::FRAGMENT,
                     ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler)
                 },
@@ -881,6 +898,16 @@ impl Mesh3dRenderer {
         )?;
 
         let white_view = upload_rgba_image(context, commands, 1, 1, &[255, 255, 255, 255])?;
+        let dummy_sdf_shadow = upload_rgba_image(context, commands, 1, 1, &[0, 0, 0, 0])?;
+        let sdf_shadow_sampler = Sampler::new(
+            device,
+            &SamplerCreateInfo {
+                mag_filter: Filter::Linear,
+                min_filter: Filter::Linear,
+                address_mode: [SamplerAddressMode::ClampToEdge; 3],
+                ..default()
+            },
+        )?;
 
         let glb_root = asset_root.join(subdir);
         let mut variants = Vec::with_capacity(TILE_VARIANT_DIRS.len());
@@ -903,6 +930,8 @@ impl Mesh3dRenderer {
             pipeline_layout,
             shadow_map_view,
             shadow_sampler,
+            dummy_sdf_shadow,
+            sdf_shadow_sampler,
             depth_buffer: RefCell::new(None),
             cached_shadow_key: RefCell::new(None),
             variants,
@@ -973,6 +1002,7 @@ impl Mesh3dRenderer {
         shadow_size: [u32; 2],
         cells: &[Mesh3dCell],
         scene_key: u64,
+        sdf_shadow_buf: Option<&Arc<ImageView>>,
     ) -> Result {
         let shadow_extent = [
             shadow_size[0].clamp(MIN_SHADOW_MAP_SIZE, MAX_SHADOW_MAP_SIZE),
@@ -1014,10 +1044,10 @@ impl Mesh3dRenderer {
             &[],
         )?;
 
-        // Pass 1: Directional Shadow Map Pass (only when shadowed lighting is active and cache is stale)
+        // Pass 1: Directional Shadow Map Pass (only when shadowed lighting is active, SDF shadows are off, and cache is stale)
         let shadow_key = (uniforms.shadow_view_proj, shadow_extent, scene_key);
         let shadow_stale = *self.cached_shadow_key.borrow() != Some(shadow_key);
-        if uniforms.lighting_mode == 2 && shadow_stale {
+        if uniforms.lighting_mode == 2 && uniforms.use_sdf_shadow == 0 && shadow_stale {
             *self.cached_shadow_key.borrow_mut() = Some(shadow_key);
             commands
                 .begin_rendering(RenderingInfo {
@@ -1101,6 +1131,7 @@ impl Mesh3dRenderer {
             slot.as_ref().unwrap().clone()
         };
 
+        let sdf_buf_view = sdf_shadow_buf.unwrap_or(&self.dummy_sdf_shadow);
         let shadow_set1 = DescriptorSet::new(
             &context.descriptor_set_allocator,
             &self.pipeline_layout.set_layouts()[1],
@@ -1116,6 +1147,20 @@ impl Mesh3dRenderer {
                     1,
                     &DescriptorImageInfo {
                         sampler: Some(&self.shadow_sampler),
+                        ..default()
+                    },
+                ),
+                WriteDescriptorSet::image(
+                    2,
+                    &DescriptorImageInfo {
+                        image_view: Some(sdf_buf_view),
+                        ..default()
+                    },
+                ),
+                WriteDescriptorSet::image(
+                    3,
+                    &DescriptorImageInfo {
+                        sampler: Some(&self.sdf_shadow_sampler),
                         ..default()
                     },
                 ),

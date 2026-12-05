@@ -1078,6 +1078,29 @@ impl HexRenderer {
         Ok(())
     }
 
+    pub fn render_sdf_shadows(
+        &self,
+        context: &Context,
+        commands: &mut Commands,
+        shadow_uniforms: &ShadowUniforms,
+        shadow_casters: &[ShadowCasterInstance],
+    ) -> Result<&Arc<ImageView>> {
+        let tex_infos = self.texture_descriptors();
+        let sampler_info = DescriptorImageInfo {
+            sampler: Some(&self.linear_sampler),
+            ..default()
+        };
+        self.render_shadow_pass(
+            context,
+            commands,
+            &tex_infos,
+            &sampler_info,
+            shadow_uniforms,
+            shadow_casters,
+        )?;
+        Ok(&self.shadow_buffer)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn render_scatter(
         &self,
@@ -1091,6 +1114,7 @@ impl HexRenderer {
         uniforms_b: &ScatterUniforms,
         tiles_b: &[ScatterTile],
         impostor_depth: Option<&Arc<ImageView>>,
+        skip_shadow_pass: bool,
     ) -> Result {
         let tex_infos = self.texture_descriptors();
         let sampler_info = DescriptorImageInfo {
@@ -1099,14 +1123,16 @@ impl HexRenderer {
         };
 
         // Pass 1: Shadow Pass -> offscreen shadow buffer
-        self.render_shadow_pass(
-            context,
-            commands,
-            &tex_infos,
-            &sampler_info,
-            shadow_uniforms,
-            shadow_casters,
-        )?;
+        if !skip_shadow_pass {
+            self.render_shadow_pass(
+                context,
+                commands,
+                &tex_infos,
+                &sampler_info,
+                shadow_uniforms,
+                shadow_casters,
+            )?;
+        }
 
         let extent = target.image().extent();
         let [w, h, _] = extent;
