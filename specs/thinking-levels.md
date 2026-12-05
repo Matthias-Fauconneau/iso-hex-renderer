@@ -18,4 +18,4 @@ Observed during the session implementing impostor optimization (`scripts/optimiz
    - Recognizing that pre-seeding `color_buf` would break `scatter_resolve.wgsl`'s `fill_color`, and instead compositing over a 1x impostor background with `impostor_depth` culling.
    - Catching that `baker.rs`'s `--sun-out` included flat terrain/water in the SDF mask (`world_y <= 0.085`).
 
-In short: `medium` gave enough reasoning budget to analyze root causes and design clean fixes without over-thinking straightforward edits (like CLI flags, `AGENTS.md`, or `specs/`).
+In short: `medium` gave enough reasoning budget to analyze root causes and design clean fixes without over-thinking straightforward edits (like CLI flags, `AGENTS.md`, or `specs/`). **`high`** wasn't necessary for most of the session—while it might have caught the `shadow_pass.wgsl` Y-flip and `180°` bake yaw earlier on first read, using `--debug-world` (single off-center pillar) + `--pan` + non-30° `--yaw` let `medium` isolate them quickly without paying `high` latency on every turn.
