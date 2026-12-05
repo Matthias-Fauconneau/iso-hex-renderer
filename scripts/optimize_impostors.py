@@ -221,10 +221,65 @@ def _remap_accessors_and_repack_bin(gltf: dict, bin_data: bytearray) -> bytearra
 def _is_on_hex_border(
     v: tuple[float, float, float], apothem: float, eps: float
 ) -> bool:
-    """Return True if vertex XZ lies on the pointy-top hex border (center-to-side = apothem)."""
+    """Return True if vertex XZ lies within eps of the pointy-top hex border."""
     x, _, z = v
     d = max(abs(x), abs(x * COS60 + z * SIN60), abs(x * COS60 - z * SIN60))
     return abs(d - apothem) <= eps
+
+
+def _hex_dist(v: tuple[float, float, float]) -> float:
+    """Return pointy-top hex apothem distance in XZ."""
+    x, _, z = v
+    return max(abs(x), abs(x * COS60 + z * SIN60), abs(x * COS60 - z * SIN60))
+
+
+def _connected_border_mask(
+    verts: list[tuple[float, float, float]],
+    tris: list[tuple[int, int, int]],
+    large_tri: list[bool],
+    border_tri: list[bool],
+    hex_apothem: float,
+    border_eps: float,
+) -> list[bool]:
+    """Return mask of triangles belonging to components with interior large triangles."""
+    n_tris = len(tris)
+    parent = list(range(n_tris))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    pos_map: dict[tuple[int, int, int], int] = {}
+    for t, (i0, i1, i2) in enumerate(tris):
+        rt = find(t)
+        for idx in (i0, i1, i2):
+            v = verts[idx]
+            key = (round(v[0] * 10000), round(v[1] * 10000), round(v[2] * 10000))
+            other = pos_map.get(key)
+            if other is None:
+                pos_map[key] = rt
+            else:
+                ro = find(other)
+                if ro != rt:
+                    parent[ro] = rt
+
+    core_limit = hex_apothem - border_eps
+    interior_large_comps: set[int] = set()
+    for t, (i0, i1, i2) in enumerate(tris):
+        if large_tri[t]:
+            if (
+                _hex_dist(verts[i0]) < core_limit
+                or _hex_dist(verts[i1]) < core_limit
+                or _hex_dist(verts[i2]) < core_limit
+            ):
+                interior_large_comps.add(find(t))
+
+    return [
+        border_tri[t] and find(t) in interior_large_comps
+        for t in range(n_tris)
+    ]
 
 
 def trim_small_triangles(
@@ -285,18 +340,21 @@ def trim_small_triangles(
                 kept_prims.append(prim)
                 continue
 
+            n_tris = idx_count // 3
+            tris: list[tuple[int, int, int]] = []
+            large_tri = [False] * n_tris
+            border_tri = [False] * n_tris
             on_border = (
                 [_is_on_hex_border(v, hex_apothem, border_eps) for v in verts]
                 if border_eps > 0.0
                 else None
             )
 
-            kept_inds: list[int] = []
-            for t in range(0, idx_count, 3):
-                i0, i1, i2 = struct.unpack_from(fmt3, bin_data, idx_off + t * step)
-                if on_border is not None and (on_border[i0] or on_border[i1] or on_border[i2]):
-                    kept_inds.extend((i0, i1, i2))
-                    continue
+            any_large = False
+            any_small_border = False
+            for t in range(n_tris):
+                i0, i1, i2 = struct.unpack_from(fmt3, bin_data, idx_off + t * 3 * step)
+                tris.append((i0, i1, i2))
                 v0, v1, v2 = verts[i0], verts[i1], verts[i2]
                 ax, ay, az = v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2]
                 bx, by, bz = v2[0] - v0[0], v2[1] - v0[1], v2[2] - v0[2]
@@ -304,6 +362,23 @@ def trim_small_triangles(
                 cy = az * bx - ax * bz
                 cz = ax * by - ay * bx
                 if 0.5 * math.sqrt(cx * cx + cy * cy + cz * cz) >= min_area:
+                    large_tri[t] = True
+                    any_large = True
+                elif on_border is not None and (on_border[i0] or on_border[i1] or on_border[i2]):
+                    border_tri[t] = True
+                    any_small_border = True
+
+            keep_border = (
+                _connected_border_mask(
+                    verts, tris, large_tri, border_tri, hex_apothem, border_eps
+                )
+                if any_large and any_small_border
+                else None
+            )
+
+            kept_inds: list[int] = []
+            for t, (i0, i1, i2) in enumerate(tris):
+                if large_tri[t] or (keep_border is not None and keep_border[t]):
                     kept_inds.extend((i0, i1, i2))
 
             if not kept_inds:
