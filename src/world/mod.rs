@@ -197,7 +197,7 @@ pub fn build_river_grid(radius: i32) -> Vec<HexCell> {
                 world_pos: [x, 0.0, z],
                 variant_index,
                 yaw_index,
-                caster_height: 0.0,
+                caster_height: 1.0,
             });
         }
     }
@@ -223,7 +223,7 @@ pub fn build_debug_grid(radius: i32) -> Vec<HexCell> {
                 world_pos: [x, 0.0, z],
                 variant_index: DEBUG_VARIANT_INDEX,
                 yaw_index: 0,
-                caster_height: 0.0,
+                caster_height: 1.0,
             });
         }
     }
