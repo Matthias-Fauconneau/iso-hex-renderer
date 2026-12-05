@@ -8,9 +8,20 @@
 - **Assert baked-vs-runtime invariants at load time**: Record baking parameters (such as camera pitch and sun elevation) in asset metadata and validate them against runtime expectations so asset/shader drift fails fast.
 - **Check lowest world Y after generating tiles**: After generating tile `.glb` files, run `./scripts/align_glb_y.py` so that the lowest point starts at `Y = 0`, preventing negative Y values from clamping in world-Y baking.
 - **Use `./scripts/optimize_impostors.py`** when generating low-poly impostors rather than raw `glb-opt`.
-- **Verify visual changes cheaply first, then spot-check**: Don't rely solely on `shadowed` vs `diffuse-only` pixel diffs (a globally shadowed frame still has a large diff); compare against `--renderer 3d --3d-shadow map` or check brightness first, and use image reads sparingly (at reduced resolution).
+- **Verify visual changes cheaply first, then spot-check**: Use `./scripts/compare_modes.py` to render two modes, check mean brightness and pixel diffs first, and inspect the reduced-resolution `preview.png` sparingly (don't rely solely on `shadowed` vs `diffuse-only` pixel diffs).
+- **Propose missing tools or scripts early**: If a task would be noticeably faster or more reliable with a dedicated tool, MCP server (e.g., semantic code navigation), or helper script that is unavailable or misconfigured, proactively ask the user or propose adding it rather than falling back to repetitive manual searches.
+- **Ask for clarification when context is thin**: If a request is ambiguous or lacks context, ask the user briefly before spending turns investigating or guessing.
 - **Isolate one pipeline layer at a time**: When debugging a composite rendering mode, test each pass or layer independently (e.g., lighting/shadow modes or standalone 3D/SDF modes) before inspecting composite frames.
 - **Debugging signs, Y-flips, and rotations**:
   - Test with `--debug-world` (single off-center pillar) using a non-30°-multiple `--yaw` and non-zero `--pan`, comparing against `--renderer 3d --3d-shadow map`.
   - When a bug is ambiguous or hard to isolate with existing flags/assets, proactively propose or ask for better diagnostic inputs or tooling (e.g., simpler debug geometry or missing CLI overrides) before looping.
   - When unsure about a sign or stuck in a visual debug loop, stop and ask the user to verify interactively rather than looping on image reads.
+
+## File Map
+
+- **App, CLI, camera & frame orchestration**: `src/main.rs`
+- **Hex grid & tile variant resolution**: `src/world/mod.rs`
+- **Sprite, scatter & SDF shadow renderer**: `src/renderer/mod.rs`, `src/renderer/ktx2_loader.rs`, `shaders/hex_tile.wgsl`, `shaders/scatter.wgsl`, `shaders/scatter_resolve.wgsl`, `shaders/shadow_pass.wgsl`
+- **3D & impostor mesh renderer**: `src/renderer/mesh3d.rs`, `shaders/mesh3d.wgsl`
+- **Offline tile baker**: `src/bin/baker.rs`, `shaders/baker.wgsl`, `scripts/bake.fish`
+- **Asset prep, impostors & visual diffing**: `scripts/align_glb_y.py`, `scripts/optimize_impostors.py`, `scripts/compare_modes.py`

@@ -31,3 +31,12 @@ Architecture and invariants for low-poly impostors, scatter composition, project
   - `scatter` / yaw transitions render `shadow_buffer` once via `render_sdf_shadows` and share it with the impostor background (skipping `Mesh3dRenderer`'s depth shadow pass).
   - `3d` and `impostor` modes support `--3d-shadow <map|sdf>` (toggle interactively with `g`).
   - `shadow_buffer` is camera-centered and sized to the visible viewport (`world_to_shadow_uv`).
+
+## 5. Baked Texture Layout (`assets/baked/<tile>/`)
+
+- `{yaw}_albedo.ktx2`: BC7 (`intel_bc7`), sRGB RGBA with mipmaps (`--mipmap-mode albedo`).
+- `{yaw}_normal.ktx2`: BC5 (`R8G8_UNORM`), 2-channel `xz` normal (`n_y` reconstructed in shader; no B/A channels).
+- `{yaw}_height.ktx2`: BC4 (`R8_UNORM`), scaled `local_y`.
+- `{yaw}_foliage.ktx2`: BC4 (`R8_UNORM`), binary foliage mask (`255` where full mesh is in front of or absent from the impostor, `0` otherwise).
+- `{yaw}_shadow_{sun_rel}.ktx2`: BC4 (`R8_UNORM`), 6 per camera yaw (one per relative sun direction), intra-tile visibility (`intra_vis`).
+- `sun_sdf_16bit.ktx2` / `sun_caster.ktx2`: sun-view SDF and caster mask for inter-tile shadows.
