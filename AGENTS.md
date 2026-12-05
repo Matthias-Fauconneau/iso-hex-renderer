@@ -9,4 +9,5 @@
 - **Verify visual changes cheaply first, then spot-check**: Don't rely solely on `shadowed` vs `diffuse-only` pixel diffs (a globally shadowed frame still has a large diff); compare against `--renderer 3d --3d-shadow map` or check brightness first, and use image reads sparingly (at reduced resolution).
 - **Debugging signs, Y-flips, and rotations**:
   - Test with `--debug-world` (single off-center pillar) using a non-30°-multiple `--yaw` and non-zero `--pan`, comparing against `--renderer 3d --3d-shadow map`.
+  - When a bug is ambiguous or hard to isolate with existing flags/assets, proactively propose or ask for better diagnostic inputs or tooling (e.g., simpler debug geometry or missing CLI overrides) before looping.
   - When unsure about a sign or stuck in a visual debug loop, stop and ask the user to verify interactively rather than looping on image reads.
