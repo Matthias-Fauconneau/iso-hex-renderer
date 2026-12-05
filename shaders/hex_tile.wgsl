@@ -9,7 +9,7 @@ struct Uniforms {
     sun_color: vec3<f32>,
     y_scale: f32,              // Vertical screen pixels per 1.0 unit of World Y
     sky_ambient: vec3<f32>,
-    lighting_mode: u32,            // 0 = albedo, 1 = diffuse-only, 2 = shadowed
+    lighting_mode: u32,            // 0 = albedo, 1 = diffuse-only, 2 = shadowed, 3 = shadow-debug
     ground_ambient: vec3<f32>,
     supersample: u32,              // 1 = 2x2 supersampling, 0 = single sample
 };
@@ -87,7 +87,7 @@ fn shade_subpixel(
 
     // 3. Combine pre-baked per-yaw intra-tile shadow with offscreen inter-tile shadow buffer
     var cast_shadow = 0.0;
-    if (u.lighting_mode == 2u) {
+    if (u.lighting_mode >= 2u) {
         let intra_visibility = textureSample(textures[in.shadow_tex_id], linear_sampler, uv).r;
         let intra_shadow = 1.0 - intra_visibility;
 
@@ -101,6 +101,9 @@ fn shade_subpixel(
         let inter_shadow = textureSample(shadow_buffer, linear_sampler, shadow_uv).r;
 
         cast_shadow = max(intra_shadow, inter_shadow);
+    }
+    if (u.lighting_mode == 3u) {
+        return vec4<f32>(vec3<f32>(1.0 - cast_shadow), albedo.a);
     }
 
     // 4. Hemisphere Ambient + Directional Sun Lighting

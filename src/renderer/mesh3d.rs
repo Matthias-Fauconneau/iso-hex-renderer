@@ -1083,7 +1083,7 @@ impl Mesh3dRenderer {
         // Pass 1: Directional Shadow Map Pass (only when shadowed lighting is active, SDF shadows are off, and cache is stale)
         let shadow_key = (uniforms.shadow_view_proj, shadow_extent, scene_key);
         let shadow_stale = *self.cached_shadow_key.borrow() != Some(shadow_key);
-        if uniforms.lighting_mode == 2 && uniforms.use_sdf_shadow == 0 && shadow_stale {
+        if uniforms.lighting_mode >= 2 && uniforms.use_sdf_shadow == 0 && shadow_stale {
             *self.cached_shadow_key.borrow_mut() = Some(shadow_key);
             commands
                 .begin_rendering(RenderingInfo {

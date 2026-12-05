@@ -170,7 +170,7 @@ fn scatter_color(@builtin(global_invocation_id) gid: vec3<u32>) {
         let world_normal = normalize(vec3<f32>(rot_nx, n_y, rot_nz));
 
         var cast_shadow = 0.0;
-        if (u.lighting_mode == 2u) {
+        if (u.lighting_mode >= 2u) {
             let intra_vis = textureSampleLevel(textures[tile.tex_ids.w], linear_sampler, p.uv, 0.0).r;
             let intra_shadow = 1.0 - intra_vis;
 
@@ -182,11 +182,15 @@ fn scatter_color(@builtin(global_invocation_id) gid: vec3<u32>) {
             cast_shadow = max(intra_shadow, inter_shadow);
         }
 
-        let sun_dir_norm = normalize(u.sun_dir);
-        let n_dot_l = max(dot(world_normal, sun_dir_norm), 0.0);
-        let direct = u.sun_color * n_dot_l * (1.0 - cast_shadow);
-        let ambient = mix(u.ground_ambient, u.sky_ambient, world_normal.y * 0.5 + 0.5) * u.ambient_strength;
-        lit_rgb = p.albedo.rgb * (direct + ambient);
+        if (u.lighting_mode == 3u) {
+            lit_rgb = vec3<f32>(1.0 - cast_shadow);
+        } else {
+            let sun_dir_norm = normalize(u.sun_dir);
+            let n_dot_l = max(dot(world_normal, sun_dir_norm), 0.0);
+            let direct = u.sun_color * n_dot_l * (1.0 - cast_shadow);
+            let ambient = mix(u.ground_ambient, u.sky_ambient, world_normal.y * 0.5 + 0.5) * u.ambient_strength;
+            lit_rgb = p.albedo.rgb * (direct + ambient);
+        }
     }
 
     let srgb = linear_to_srgb(lit_rgb);

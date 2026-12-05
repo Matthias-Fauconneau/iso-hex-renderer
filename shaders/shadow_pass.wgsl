@@ -25,12 +25,13 @@ struct VertexInput {
 struct VertexOutput {
     @builtin(position) clip_pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
-    @location(1) world_xz: vec2<f32>,
+    @location(1) world_offset: vec2<f32>,
     @location(2) caster_base_y: f32,
     @location(3) caster_height: f32,
     @location(4) @interpolate(flat) sdf_tex_id: u32,
     @location(5) @interpolate(flat) receiver_h_tex_id: u32,
     @location(6) yaw_radians: f32,
+    @location(7) @interpolate(flat) quad_size: vec2<f32>,
 };
 
 @vertex
@@ -45,18 +46,24 @@ fn vertex(in: VertexInput) -> VertexOutput {
         -in.center_offset.x * s + in.center_offset.y * c,
     );
     let projected_center = in.caster_pos.xz + rot_offset;
-    let world_xz = projected_center + in.corner * in.quad_size;
+    let aabb_size = vec2<f32>(
+        abs(c) * in.quad_size.x + abs(s) * in.quad_size.y,
+        abs(s) * in.quad_size.x + abs(c) * in.quad_size.y,
+    );
+    let world_offset = in.corner * aabb_size;
+    let world_xz = projected_center + world_offset;
 
     // Map world XZ into [-1, 1] NDC for the shadow buffer render target
     let shadow_uv = world_xz * u.world_to_shadow_uv.xy + u.world_to_shadow_uv.zw;
     out.clip_pos = vec4<f32>(shadow_uv.x * 2.0 - 1.0, 1.0 - shadow_uv.y * 2.0, 0.0, 1.0);
     out.uv = vec2<f32>(in.corner.x + 0.5, 0.5 - in.corner.y);
-    out.world_xz = world_xz;
+    out.world_offset = world_offset;
     out.caster_base_y = in.caster_pos.y;
     out.caster_height = in.caster_height;
     out.sdf_tex_id = in.sdf_tex_id;
     out.receiver_h_tex_id = in.receiver_h_tex_id;
     out.yaw_radians = in.yaw_radians;
+    out.quad_size = in.quad_size;
 
     return out;
 }
@@ -67,14 +74,17 @@ fn fragment(in: VertexOutput) -> @location(0) f32 {
         discard;
     }
 
-    // Rotate UV into tile-local sun space
-    let centered = in.uv - 0.5;
+    // Rotate world-space offset into tile-local sun space before normalizing by quad_size
     let c = -cos(in.yaw_radians);
     let s = -sin(in.yaw_radians);
-    let rot_uv = vec2<f32>(
-        centered.x * c + centered.y * s,
-        -centered.x * s + centered.y * c
-    ) + 0.5;
+    let local_xy = vec2<f32>(
+        in.world_offset.x * c - in.world_offset.y * s,
+        -in.world_offset.x * s - in.world_offset.y * c,
+    );
+    let rot_uv = local_xy / in.quad_size + 0.5;
+    if (rot_uv.x < 0.0 || rot_uv.x > 1.0 || rot_uv.y < 0.0 || rot_uv.y > 1.0) {
+        discard;
+    }
 
     // 1. Sample Sun-View Caster BC5 (R = SDF with 0.5 edge, G = dilated sun-view world Y)
     let caster_sample = textureSample(textures[in.sdf_tex_id], linear_sampler, rot_uv);

@@ -239,12 +239,15 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location
     let n_dot_l = max(dot(n, sun_dir_norm), 0.0);
 
     var visibility = 1.0;
-    if (u.lighting_mode == 2u) {
+    if (u.lighting_mode >= 2u) {
         if (u.use_sdf_shadow != 0u) {
             visibility = sample_sdf_shadow(in.world_pos);
         } else {
             visibility = sample_shadow(in.shadow_clip, n_dot_l);
         }
+    }
+    if (u.lighting_mode == 3u) {
+        return vec4<f32>(vec3<f32>(visibility), 1.0);
     }
 
     let direct = u.sun_color * n_dot_l * visibility;

@@ -44,14 +44,20 @@ enum LightingMode {
     Albedo = 0,
     DiffuseOnly = 1,
     Shadowed = 2,
+    ShadowDebug = 3,
 }
 
 impl LightingMode {
+    fn has_shadows(self) -> bool {
+        matches!(self, Self::Shadowed | Self::ShadowDebug)
+    }
+
     fn next(self) -> Self {
         match self {
             Self::Albedo => Self::DiffuseOnly,
             Self::DiffuseOnly => Self::Shadowed,
-            Self::Shadowed => Self::Albedo,
+            Self::Shadowed => Self::ShadowDebug,
+            Self::ShadowDebug => Self::Albedo,
         }
     }
 
@@ -60,6 +66,7 @@ impl LightingMode {
             Self::Albedo => "albedo",
             Self::DiffuseOnly => "diffuse-only",
             Self::Shadowed => "shadowed",
+            Self::ShadowDebug => "shadow-debug",
         }
     }
 
@@ -68,8 +75,9 @@ impl LightingMode {
             "albedo" => Ok(Self::Albedo),
             "diffuse-only" | "diffuse" => Ok(Self::DiffuseOnly),
             "shadowed" | "shadow" => Ok(Self::Shadowed),
+            "shadow-debug" => Ok(Self::ShadowDebug),
             _ => Err(format!(
-                "Invalid --mode '{s}'. Expected one of: albedo, diffuse-only, shadowed"
+                "Invalid --mode '{s}'. Expected one of: albedo, diffuse-only, shadowed, shadow-debug"
             )),
         }
     }
@@ -556,7 +564,7 @@ impl Widget for App {
             let (shadow_view_proj, shadow_size) =
                 build_sun_shadow_view_proj(sun_dir_3d, view_proj, [width, height]);
             let use_sdf = self.shadow_3d_mode == Shadow3dMode::Sdf
-                && self.lighting_mode == LightingMode::Shadowed;
+                && self.lighting_mode.has_shadows();
             let sdf_shadow_buf = if use_sdf {
                 let casters = Self::build_shadow_casters(
                     &mut self.renderer,
@@ -665,7 +673,7 @@ impl Widget for App {
             );
             let (shadow_view_proj, shadow_size) =
                 build_sun_shadow_view_proj(sun_dir_3d, view_proj, [width, height]);
-            let sdf_shadow_buf = if self.lighting_mode == LightingMode::Shadowed {
+            let sdf_shadow_buf = if self.lighting_mode.has_shadows() {
                 let impostor_casters = Self::build_shadow_casters(
                     &mut self.renderer,
                     &self.cells,
@@ -1448,7 +1456,7 @@ fn main() -> Result {
                      Options:\n  \
                        -i, --interactive                 Launch interactive window (default: headless output.png)\n  \
                        -l, --list-tiles                  List used tile variants after resolving the grid and exit\n  \
-                           --mode <MODE>                 Lighting mode: albedo, diffuse-only, shadowed (default: shadowed)\n  \
+                           --mode <MODE>                 Lighting mode: albedo, diffuse-only, shadowed, shadow-debug (default: shadowed)\n  \
                            --renderer <MODE>             Renderer: sprite, scatter, 3d, impostor (default: sprite)\n  \
                            --3d-shadow <MODE>            3D renderer shadow mode: map, sdf (default: map)\n  \
                            --impostor-shading <MODE>     Impostor shading: mesh, proj-checked, proj (default: proj-checked)\n  \
