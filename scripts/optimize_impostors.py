@@ -512,8 +512,8 @@ def parse_args(repo_root: Path) -> argparse.Namespace:
     parser.add_argument(
         "--border-eps",
         type=float,
-        default=1e-3,
-        help="Tolerance for preserving triangles on hex borders; 0 disables (default: 1e-3)",
+        default=0.1,
+        help="Distance band around hex borders where all triangles are preserved; 0 disables (default: 0.1)",
     )
     parser.add_argument(
         "-r",
