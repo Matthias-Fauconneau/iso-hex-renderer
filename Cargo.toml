@@ -22,5 +22,5 @@ image= { version= '*', default-features= false, features= ['png'] }
 [build-dependencies]
 naga= { version= '*', features= ['wgsl-in', 'spv-out'] }
 
-#[patch.'https://github.com/Matthias-Fauconneau/ui']
-#ui= { path= 'ui' }
+[patch.'https://github.com/Matthias-Fauconneau/ui']
+ui= { path= 'ui' }

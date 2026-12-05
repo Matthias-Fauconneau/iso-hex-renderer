@@ -1,7 +1,11 @@
 pub mod ktx2_loader;
 pub mod mesh3d;
 
-use std::{cell::RefCell, path::Path, sync::Arc};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use ui::{
     shader,
     vulkan::{
@@ -160,21 +164,34 @@ struct ResolveUniforms {
     inv_scale: [f32; 2],
 }
 
-pub struct TileTextureSet {
+#[derive(Default)]
+struct LazyYawTextures {
+    meta: Option<TileMeta>,
+    albedo_id: Option<u32>,
+    normal_id: Option<u32>,
+    height_id: Option<u32>,
+    shadow_ids: [Option<u32>; 6],
+}
+
+#[derive(Default)]
+struct LazyTileVariant {
+    sdf_tex_id: Option<u32>,
+    sun_meta: Option<TileMeta>,
+    yaws: [LazyYawTextures; 6],
+}
+
+pub struct ResolvedProjTextures {
+    pub albedo_id: u32,
+    pub height_id: u32,
+    pub meta: TileMeta,
+}
+
+pub struct ResolvedTileTextures {
     pub albedo_id: u32,
     pub normal_id: u32,
     pub height_id: u32,
-    pub shadow_ids: [u32; 6],
-    pub width: u32,
-    pub height: u32,
-    pub base_resolution: u32,
-    pub center_offset_px: [f32; 2],
-}
-
-pub struct TileVariant {
-    pub sdf_tex_id: u32,
-    pub sun_meta: TileMeta,
-    pub yaw_textures: [TileTextureSet; 6],
+    pub shadow_id: u32,
+    pub meta: TileMeta,
 }
 
 pub const DENSE_VARIANT_OFFSET: usize = 14;
@@ -231,8 +248,9 @@ pub struct HexRenderer {
     dummy_depth: Arc<ImageView>,
     depth_buffer: RefCell<Option<Arc<ImageView>>>,
     scatter_buffers: RefCell<Option<ScatterBuffers>>,
+    asset_root: PathBuf,
     textures: Vec<Arc<ImageView>>,
-    pub variants: Vec<TileVariant>,
+    variants: Vec<LazyTileVariant>,
     pub pitch: f32,
     pub sun_elev: f32,
 }
@@ -715,95 +733,16 @@ impl HexRenderer {
         )?;
         let shadow_buffer = ImageView::new_default(&shadow_image)?;
 
-        let mut textures = Vec::new();
+        let fallback_tex =
+            create_solid_texture(context, commands, Format::R8G8B8A8_UNORM, &[0, 0, 0, 0])?;
+        let textures = vec![fallback_tex];
         let mut variants = Vec::with_capacity(TILE_VARIANT_DIRS.len());
         let mut pitch = None;
         let mut sun_elev: Option<f32> = None;
 
         for dir_name in TILE_VARIANT_DIRS {
             let asset_dir = asset_root.join(dir_name);
-            let sdf_tex_id = textures.len() as u32;
-            let sun_caster_path = asset_dir.join("sun_caster.ktx2");
-            let sun_tex_path = if sun_caster_path.exists() {
-                sun_caster_path
-            } else {
-                asset_dir.join("sun_sdf_16bit.ktx2")
-            };
-            textures.push(load_texture_or_fallback(
-                context,
-                commands,
-                &sun_tex_path,
-                Format::R8G8_UNORM,
-                &[0, 0],
-            )?);
-
-            let mut yaw_textures = Vec::with_capacity(6);
-            for yaw in (0..360).step_by(60) {
-                let albedo_id = textures.len() as u32;
-                textures.push(load_texture_or_fallback(
-                    context,
-                    commands,
-                    &asset_dir.join(format!("{yaw}_albedo.ktx2")),
-                    Format::R8G8B8A8_SRGB,
-                    &[76, 130, 88, 255],
-                )?);
-
-                let normal_id = textures.len() as u32;
-                textures.push(load_texture_or_fallback(
-                    context,
-                    commands,
-                    &asset_dir.join(format!("{yaw}_normal.ktx2")),
-                    Format::R8G8_UNORM,
-                    &[128, 128],
-                )?);
-
-                let height_id = textures.len() as u32;
-                textures.push(load_texture_or_fallback(
-                    context,
-                    commands,
-                    &asset_dir.join(format!("{yaw}_height.ktx2")),
-                    Format::R8_UNORM,
-                    &[0],
-                )?);
-
-                let mut shadow_ids = [0u32; 6];
-                let legacy_shadow = asset_dir.join(format!("{yaw}_shadow.ktx2"));
-                for sun_rel in 0..6 {
-                    shadow_ids[sun_rel] = textures.len() as u32;
-                    let path = asset_dir.join(format!("{yaw}_shadow_{sun_rel}.ktx2"));
-                    let load_path = if path.exists() { &path } else { &legacy_shadow };
-                    textures.push(load_texture_or_fallback(
-                        context,
-                        commands,
-                        load_path,
-                        Format::R8_UNORM,
-                        &[255],
-                    )?);
-                }
-
-                let meta = load_tile_meta_or_default(&asset_dir.join(format!("{yaw}_meta.json")));
-
-                yaw_textures.push(TileTextureSet {
-                    albedo_id,
-                    normal_id,
-                    height_id,
-                    shadow_ids,
-                    width: meta.width,
-                    height: meta.height,
-                    base_resolution: meta.base_resolution,
-                    center_offset_px: meta.center_offset_px,
-                });
-            }
-
-            let yaw_textures: [TileTextureSet; 6] = yaw_textures
-                .try_into()
-                .map_err(|_| "Expected 6 yaw texture sets")?;
-            let sun_meta = load_tile_meta_or_default(&asset_dir.join("sun_meta.json"));
-            variants.push(TileVariant {
-                sdf_tex_id,
-                sun_meta,
-                yaw_textures,
-            });
+            variants.push(LazyTileVariant::default());
 
             if pitch.is_none() {
                 let pitch_path = asset_dir.join("pitch");
@@ -839,7 +778,6 @@ impl HexRenderer {
             }
         }
 
-        assert!(textures.len() <= MAX_BINDLESS_TEXTURES as usize);
         let pitch = pitch.ok_or("No tile variants configured")?;
         let sun_elev = sun_elev.ok_or("No tile variants configured")?;
 
@@ -881,10 +819,162 @@ impl HexRenderer {
             dummy_depth,
             depth_buffer: RefCell::new(None),
             scatter_buffers: RefCell::new(None),
+            asset_root: asset_root.to_path_buf(),
             textures,
             variants,
             pitch,
             sun_elev,
+        })
+    }
+
+    fn ensure_cached_texture(
+        textures: &mut Vec<Arc<ImageView>>,
+        slot: &mut Option<u32>,
+        context: &Context,
+        commands: &mut Commands,
+        path: &Path,
+        fallback_format: Format,
+        fallback_bytes: &[u8],
+    ) -> Result<u32> {
+        if let Some(id) = *slot {
+            return Ok(id);
+        }
+        let view = load_texture_or_fallback(context, commands, path, fallback_format, fallback_bytes)?;
+        let id = textures.len() as u32;
+        assert!(
+            (id as usize) < MAX_BINDLESS_TEXTURES as usize,
+            "Exceeded MAX_BINDLESS_TEXTURES ({MAX_BINDLESS_TEXTURES})"
+        );
+        textures.push(view);
+        *slot = Some(id);
+        Ok(id)
+    }
+
+    pub fn ensure_sdf(
+        &mut self,
+        context: &Context,
+        commands: &mut Commands,
+        variant_idx: usize,
+    ) -> Result<(u32, TileMeta)> {
+        let asset_dir = self.asset_root.join(TILE_VARIANT_DIRS[variant_idx]);
+        let variant = &mut self.variants[variant_idx];
+        let sun_meta = match variant.sun_meta {
+            Some(meta) => meta,
+            None => {
+                let meta = load_tile_meta_or_default(&asset_dir.join("sun_meta.json"));
+                variant.sun_meta = Some(meta);
+                meta
+            }
+        };
+        let sun_caster_path = asset_dir.join("sun_caster.ktx2");
+        let sun_tex_path = if sun_caster_path.exists() {
+            sun_caster_path
+        } else {
+            asset_dir.join("sun_sdf_16bit.ktx2")
+        };
+        let sdf_tex_id = Self::ensure_cached_texture(
+            &mut self.textures,
+            &mut variant.sdf_tex_id,
+            context,
+            commands,
+            &sun_tex_path,
+            Format::R8G8_UNORM,
+            &[0, 0],
+        )?;
+        Ok((sdf_tex_id, sun_meta))
+    }
+
+    pub fn ensure_yaw_meta(&mut self, variant_idx: usize, yaw_idx: usize) -> TileMeta {
+        let yaw_state = &mut self.variants[variant_idx].yaws[yaw_idx];
+        if let Some(meta) = yaw_state.meta {
+            return meta;
+        }
+        let yaw = yaw_idx * 60;
+        let meta = load_tile_meta_or_default(
+            &self
+                .asset_root
+                .join(TILE_VARIANT_DIRS[variant_idx])
+                .join(format!("{yaw}_meta.json")),
+        );
+        yaw_state.meta = Some(meta);
+        meta
+    }
+
+    pub fn ensure_proj_textures(
+        &mut self,
+        context: &Context,
+        commands: &mut Commands,
+        variant_idx: usize,
+        yaw_idx: usize,
+    ) -> Result<ResolvedProjTextures> {
+        let meta = self.ensure_yaw_meta(variant_idx, yaw_idx);
+        let yaw = yaw_idx * 60;
+        let asset_dir = self.asset_root.join(TILE_VARIANT_DIRS[variant_idx]);
+        let yaw_state = &mut self.variants[variant_idx].yaws[yaw_idx];
+        let albedo_id = Self::ensure_cached_texture(
+            &mut self.textures,
+            &mut yaw_state.albedo_id,
+            context,
+            commands,
+            &asset_dir.join(format!("{yaw}_albedo.ktx2")),
+            Format::R8G8B8A8_SRGB,
+            &[76, 130, 88, 255],
+        )?;
+        let height_id = Self::ensure_cached_texture(
+            &mut self.textures,
+            &mut yaw_state.height_id,
+            context,
+            commands,
+            &asset_dir.join(format!("{yaw}_height.ktx2")),
+            Format::R8_UNORM,
+            &[0],
+        )?;
+        Ok(ResolvedProjTextures {
+            albedo_id,
+            height_id,
+            meta,
+        })
+    }
+
+    pub fn ensure_sprite_textures(
+        &mut self,
+        context: &Context,
+        commands: &mut Commands,
+        variant_idx: usize,
+        yaw_idx: usize,
+        sun_rel: usize,
+    ) -> Result<ResolvedTileTextures> {
+        let proj = self.ensure_proj_textures(context, commands, variant_idx, yaw_idx)?;
+        let yaw = yaw_idx * 60;
+        let asset_dir = self.asset_root.join(TILE_VARIANT_DIRS[variant_idx]);
+        let yaw_state = &mut self.variants[variant_idx].yaws[yaw_idx];
+        let normal_id = Self::ensure_cached_texture(
+            &mut self.textures,
+            &mut yaw_state.normal_id,
+            context,
+            commands,
+            &asset_dir.join(format!("{yaw}_normal.ktx2")),
+            Format::R8G8_UNORM,
+            &[128, 128],
+        )?;
+        let path = asset_dir.join(format!("{yaw}_shadow_{sun_rel}.ktx2"));
+        let legacy_shadow = asset_dir.join(format!("{yaw}_shadow.ktx2"));
+        let shadow_path = if path.exists() { &path } else { &legacy_shadow };
+        let shadow_id = Self::ensure_cached_texture(
+            &mut self.textures,
+            &mut yaw_state.shadow_ids[sun_rel],
+            context,
+            commands,
+            shadow_path,
+            Format::R8_UNORM,
+            &[255],
+        )?;
+        Ok(ResolvedTileTextures {
+            albedo_id: proj.albedo_id,
+            normal_id,
+            height_id: proj.height_id,
+            shadow_id,
+            meta: proj.meta,
         })
     }
 
@@ -1108,7 +1198,7 @@ impl HexRenderer {
         commands: &mut Commands,
         shadow_uniforms: &ShadowUniforms,
         shadow_casters: &[ShadowCasterInstance],
-    ) -> Result<&Arc<ImageView>> {
+    ) -> Result<Arc<ImageView>> {
         let tex_infos = self.texture_descriptors();
         let sampler_info = DescriptorImageInfo {
             sampler: Some(&self.linear_sampler),
@@ -1122,7 +1212,7 @@ impl HexRenderer {
             shadow_uniforms,
             shadow_casters,
         )?;
-        Ok(&self.shadow_buffer)
+        Ok(self.shadow_buffer.clone())
     }
 
     #[allow(clippy::too_many_arguments)]
