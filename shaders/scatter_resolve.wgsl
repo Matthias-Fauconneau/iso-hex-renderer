@@ -40,25 +40,23 @@ fn fill_color(px: vec2<i32>) -> vec4<f32> {
         return c;
     }
 
-    // Expanding ring search only on rare empty/disoccluded pixels (zero cost on hit pixels).
-    for (var r = 1; r <= 8; r = r + 1) {
-        var sum = vec4<f32>(0.0);
-        var count = 0.0;
-        for (var d = -r; d <= r; d = d + 1) {
-            let s0 = sample_buf(px + vec2<i32>(d, -r));
-            let s1 = sample_buf(px + vec2<i32>(d, r));
-            if (s0.a >= 0.05) { sum += s0; count += 1.0; }
-            if (s1.a >= 0.05) { sum += s1; count += 1.0; }
+    // Single-ring (3x3) pinhole search only on empty foliage pixels (zero cost on hit pixels).
+    var sum = vec4<f32>(0.0);
+    var count = 0.0;
+    for (var dy = -1; dy <= 1; dy = dy + 1) {
+        for (var dx = -1; dx <= 1; dx = dx + 1) {
+            if (dx == 0 && dy == 0) {
+                continue;
+            }
+            let s = sample_buf(px + vec2<i32>(dx, dy));
+            if (s.a >= 0.05) {
+                sum += s;
+                count += 1.0;
+            }
         }
-        for (var d = -r + 1; d <= r - 1; d = d + 1) {
-            let s2 = sample_buf(px + vec2<i32>(-r, d));
-            let s3 = sample_buf(px + vec2<i32>(r, d));
-            if (s2.a >= 0.05) { sum += s2; count += 1.0; }
-            if (s3.a >= 0.05) { sum += s3; count += 1.0; }
-        }
-        if (count > 0.0) {
-            return sum / count;
-        }
+    }
+    if (count > 0.0) {
+        return sum / count;
     }
     return vec4<f32>(0.0);
 }

@@ -88,6 +88,10 @@ impl RendererMode {
         matches!(self, Self::Mesh3d | Self::Impostor3d)
     }
 
+    fn has_free_yaw(self) -> bool {
+        matches!(self, Self::Scatter | Self::Mesh3d | Self::Impostor3d)
+    }
+
     fn next(self) -> Self {
         match self {
             Self::Sprite => Self::Scatter,
@@ -223,7 +227,10 @@ impl App {
         } else {
             None
         };
-        let impostor_renderer = if renderer_mode == RendererMode::Impostor3d {
+        let impostor_renderer = if matches!(
+            renderer_mode,
+            RendererMode::Impostor3d | RendererMode::Scatter
+        ) {
             Some(Mesh3dRenderer::new_impostors(
                 context,
                 commands,
@@ -262,7 +269,7 @@ impl App {
             free_yaw: drag_angle,
             yaw_transition: None,
             dragging: false,
-            rotating: !is_exact_step && !renderer_mode.is_3d(),
+            rotating: !is_exact_step && !renderer_mode.has_free_yaw(),
             drag_angle,
             last_pointer: None,
             sun_dir,
@@ -276,7 +283,7 @@ impl App {
         } else {
             match &self.yaw_transition {
                 Some(tr) => tr.current_angle(now),
-                None if self.renderer_mode.is_3d() => self.free_yaw,
+                None if self.renderer_mode.has_free_yaw() => self.free_yaw,
                 None => (self.view_yaw_index as f32) * FRAC_PI_3,
             }
         }
@@ -289,7 +296,7 @@ impl App {
         let now = Instant::now();
         let from_angle = self.current_view_angle(now);
         self.rotating = false;
-        if self.renderer_mode.is_3d() {
+        if self.renderer_mode.has_free_yaw() {
             let base_target = match &self.yaw_transition {
                 Some(tr) => tr.to_angle,
                 None => self.free_yaw,
@@ -341,7 +348,8 @@ impl Widget for App {
         let screen_camera_offset = rotate_iso(self.camera_offset, view_angle, sin);
 
         let is_rotating = self.rotating || self.yaw_transition.is_some();
-        let (yaw_a_idx, yaw_b_idx, transition_blend, delta_a, delta_b) = if is_rotating {
+        let (yaw_a_idx, yaw_b_idx, transition_blend, delta_a, delta_b) =
+            if is_rotating || self.renderer_mode == RendererMode::Scatter {
             let step_pos = view_angle / FRAC_PI_3;
             let k = step_pos.floor();
             let blend = (step_pos - k).clamp(0.0, 1.0);
@@ -466,6 +474,57 @@ impl Widget for App {
         let row_dy = hex_w * (sqrt3 * 0.5) * sin;
 
         if self.renderer_mode == RendererMode::Scatter || is_rotating {
+            if self.impostor_renderer.is_none() {
+                self.impostor_renderer = Some(Mesh3dRenderer::new_impostors(
+                    context,
+                    commands,
+                    Path::new("assets"),
+                )?);
+            }
+            let impostor = self.impostor_renderer.as_ref().unwrap();
+            let sun_dir_3d = [self.sun_dir[0], self.sun_dir[1], -self.sun_dir[2]];
+            let view_proj = build_iso_ortho_view_proj(
+                width,
+                height,
+                tile_px,
+                pitch,
+                view_angle,
+                cam_off_px,
+            );
+            let (shadow_view_proj, shadow_size) =
+                build_sun_shadow_view_proj(sun_dir_3d, view_proj, [width, height]);
+            let imp_uniforms = Mesh3dUniforms {
+                view_proj,
+                shadow_view_proj,
+                sun_dir: sun_dir_3d,
+                ambient_strength: 0.45,
+                sun_color: [1.0, 0.96, 0.88],
+                lighting_mode: self.lighting_mode as u32,
+                sky_ambient: [0.55, 0.72, 0.95],
+                glb_to_world: GLB_TO_WORLD_SCALE,
+                ground_ambient: [0.28, 0.24, 0.18],
+                _pad: 0.0,
+            };
+            let mesh_cells: Vec<Mesh3dCell> = self
+                .cells
+                .iter()
+                .map(|c| Mesh3dCell {
+                    variant_index: c.variant_index,
+                    world_pos: [c.world_pos[0], c.world_pos[1], -c.world_pos[2]],
+                    yaw_index: c.yaw_index,
+                })
+                .collect();
+            impostor.render(
+                context,
+                commands,
+                target.clone(),
+                &imp_uniforms,
+                shadow_size,
+                &mesh_cells,
+                u64::from(self.debug_world),
+            )?;
+            let impostor_depth = impostor.depth_view();
+
             // Supersample scatter at >= 256px/tile (up to 3840x2400) to avoid max-pooling dilation on thin foliage,
             // and cap at 512px/tile (1:1 with baked sprites) when zoomed in.
             let desired_scale = if tile_px < 256.0 {
@@ -609,6 +668,10 @@ impl Widget for App {
                 rot_sin_cos: [delta.sin(), delta.cos()],
                 tile_count,
                 view_tie,
+                px_per_world: scatter_tile_px / sqrt3,
+                cos_pitch: cos,
+                has_impostor_depth: u32::from(impostor_depth.is_some()),
+                _pad: 0,
             };
 
             let tie_a = if transition_blend < 0.5 { 0 } else { 1 };
@@ -626,6 +689,7 @@ impl Widget for App {
                 &tiles_a,
                 &uniforms_b,
                 &tiles_b,
+                impostor_depth.as_ref(),
             )
         } else {
             let tile_uniforms = HexTileUniforms {
@@ -742,7 +806,7 @@ impl Widget for App {
                 } else if self.rotating {
                     self.rotating = false;
                     self.last_pointer = if self.dragging { Some(position) } else { None };
-                    if self.renderer_mode.is_3d() {
+                    if self.renderer_mode.has_free_yaw() {
                         self.free_yaw = self.drag_angle;
                         self.yaw_transition = None;
                     } else {
@@ -804,9 +868,9 @@ impl Widget for App {
                         let now = Instant::now();
                         let cur_angle = self.current_view_angle(now);
                         let next_mode = self.renderer_mode.next();
-                        if next_mode.is_3d() {
+                        if next_mode.has_free_yaw() {
                             self.free_yaw = cur_angle;
-                        } else if self.renderer_mode.is_3d() {
+                        } else if self.renderer_mode.has_free_yaw() {
                             let nearest_step = (cur_angle / FRAC_PI_3).round() as isize;
                             self.view_yaw_index = nearest_step.rem_euclid(6) as usize;
                         }

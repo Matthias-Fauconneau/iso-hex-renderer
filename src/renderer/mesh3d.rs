@@ -909,6 +909,10 @@ impl Mesh3dRenderer {
         })
     }
 
+    pub fn depth_view(&self) -> Option<Arc<ImageView>> {
+        self.depth_buffer.borrow().clone()
+    }
+
     fn build_culled_instances(
         &self,
         context: &Context,
@@ -1087,7 +1091,7 @@ impl Mesh3dRenderer {
                         image_type: ImageType::Dim2d,
                         format: Format::D32_SFLOAT,
                         extent,
-                        usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT,
+                        usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT | ImageUsage::SAMPLED,
                         ..default()
                     },
                     &default(),

@@ -15,6 +15,10 @@ struct ScatterUniforms {
     rot_sin_cos: vec2<f32>,
     tile_count: u32,
     view_tie: u32,
+    px_per_world: f32,
+    cos_pitch: f32,
+    has_impostor_depth: u32,
+    _pad: u32,
 };
 
 struct ScatterTile {
@@ -35,6 +39,7 @@ struct ScatterTile {
 @group(1) @binding(0) var textures: binding_array<texture_2d<f32>, 2048>;
 @group(1) @binding(1) var linear_sampler: sampler;
 @group(1) @binding(2) var shadow_buffer: texture_2d<f32>;
+@group(1) @binding(3) var impostor_depth: texture_depth_2d;
 
 struct ProjectedTexel {
     valid: bool,
@@ -88,6 +93,22 @@ fn project_texel(gid: vec3<u32>) -> ProjectedTexel {
     }
 
     let pixel_world_y = tile.world_pos.y + local_y;
+    if (u.has_impostor_depth != 0u) {
+        let dz_view = -ry0 / (max(u.px_per_world, 1e-4) * max(u.sin_pitch, 1e-4));
+        let wz_texel = tile.world_pos.z + dz_view;
+        let texel_ndc_z = 0.5 - 0.01 * (pixel_world_y * u.sin_pitch - wz_texel * u.cos_pitch);
+        let imp_dim = textureDimensions(impostor_depth);
+        let imp_px = clamp(
+            vec2<i32>(floor(vec2<f32>(px) * vec2<f32>(imp_dim) / vec2<f32>(u.viewport_size))),
+            vec2<i32>(0),
+            vec2<i32>(imp_dim) - vec2<i32>(1),
+        );
+        let imp_z = textureLoad(impostor_depth, imp_px, 0);
+        if (imp_z < 0.9999 && texel_ndc_z >= imp_z - 0.0005) {
+            return res;
+        }
+    }
+
     let depth_norm = clamp(0.5 - pixel_world_y * 0.1, 0.0, 0.9999);
     let depth_21 = u32(depth_norm * 2097151.0);
     let painter_10 = 1023u - min(gid.z, 1023u);

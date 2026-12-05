@@ -135,6 +135,10 @@ pub struct ScatterUniforms {
     pub rot_sin_cos: [f32; 2],
     pub tile_count: u32,
     pub view_tie: u32,
+    pub px_per_world: f32,
+    pub cos_pitch: f32,
+    pub has_impostor_depth: u32,
+    pub _pad: u32,
 }
 
 #[repr(C)]
@@ -224,6 +228,7 @@ pub struct HexRenderer {
     quad_ib: Subbuffer<[u16]>,
     linear_sampler: Arc<Sampler>,
     shadow_buffer: Arc<ImageView>,
+    dummy_depth: Arc<ImageView>,
     depth_buffer: RefCell<Option<Arc<ImageView>>>,
     scatter_buffers: RefCell<Option<ScatterBuffers>>,
     textures: Vec<Arc<ImageView>>,
@@ -564,6 +569,11 @@ impl HexRenderer {
                         stages: ShaderStages::COMPUTE,
                         ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
                     },
+                    DescriptorSetLayoutBinding {
+                        binding: 3,
+                        stages: ShaderStages::COMPUTE,
+                        ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
+                    },
                 ],
                 ..default()
             },
@@ -810,6 +820,31 @@ impl HexRenderer {
         assert!(textures.len() <= MAX_BINDLESS_TEXTURES as usize);
         let pitch = pitch.ok_or("No tile variants configured")?;
 
+        let dummy_depth_img = Image::new(
+            &context.memory_allocator,
+            &ImageCreateInfo {
+                image_type: ImageType::Dim2d,
+                format: Format::D32_SFLOAT,
+                extent: [1, 1, 1],
+                usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT | ImageUsage::SAMPLED,
+                ..default()
+            },
+            &default(),
+        )?;
+        let dummy_depth = ImageView::new_default(&dummy_depth_img)?;
+        commands
+            .begin_rendering(RenderingInfo {
+                render_area_extent: [1, 1],
+                depth_attachment: Some(RenderingAttachmentInfo {
+                    load_op: AttachmentLoadOp::Clear,
+                    store_op: AttachmentStoreOp::Store,
+                    clear_value: Some(1.0f32.into()),
+                    ..RenderingAttachmentInfo::new(dummy_depth.clone())
+                }),
+                ..default()
+            })?
+            .end_rendering()?;
+
         Ok(Self {
             shadow_pipeline,
             hex_pipeline,
@@ -820,6 +855,7 @@ impl HexRenderer {
             quad_ib,
             linear_sampler,
             shadow_buffer,
+            dummy_depth,
             depth_buffer: RefCell::new(None),
             scatter_buffers: RefCell::new(None),
             textures,
@@ -1054,6 +1090,7 @@ impl HexRenderer {
         tiles_a: &[ScatterTile],
         uniforms_b: &ScatterUniforms,
         tiles_b: &[ScatterTile],
+        impostor_depth: Option<&Arc<ImageView>>,
     ) -> Result {
         let tex_infos = self.texture_descriptors();
         let sampler_info = DescriptorImageInfo {
@@ -1110,6 +1147,11 @@ impl HexRenderer {
             image_view: Some(&self.shadow_buffer),
             ..default()
         };
+        let depth_view_ref = impostor_depth.unwrap_or(&self.dummy_depth);
+        let impostor_depth_info = DescriptorImageInfo {
+            image_view: Some(depth_view_ref),
+            ..default()
+        };
         let scatter_layouts = self.scatter_depth_pipeline.layout().set_layouts();
         let scatter_set1 = DescriptorSet::new(
             &context.descriptor_set_allocator,
@@ -1118,6 +1160,7 @@ impl HexRenderer {
                 WriteDescriptorSet::image_array(0, 0, &tex_infos),
                 WriteDescriptorSet::image(1, &sampler_info),
                 WriteDescriptorSet::image(2, &shadow_view_info),
+                WriteDescriptorSet::image(3, &impostor_depth_info),
             ],
             &[],
         )?;
@@ -1244,12 +1287,21 @@ impl HexRenderer {
             &[],
         )?;
 
+        let resolve_load_op = if impostor_depth.is_some() {
+            AttachmentLoadOp::Load
+        } else {
+            AttachmentLoadOp::Clear
+        };
         commands
             .begin_rendering(RenderingInfo {
                 color_attachments: vec![Some(RenderingAttachmentInfo {
-                    load_op: AttachmentLoadOp::Clear,
+                    load_op: resolve_load_op,
                     store_op: AttachmentStoreOp::Store,
-                    clear_value: Some([0.04f32, 0.06, 0.08, 1.0].into()),
+                    clear_value: if impostor_depth.is_none() {
+                        Some([0.04f32, 0.06, 0.08, 1.0].into())
+                    } else {
+                        None
+                    },
                     ..RenderingAttachmentInfo::new(target)
                 })],
                 ..default()
