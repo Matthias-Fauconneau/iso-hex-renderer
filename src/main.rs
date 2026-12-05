@@ -55,7 +55,7 @@ impl LightingMode {
         }
     }
 
-    fn as_str(self) -> &'static str {
+    #[allow(unused)] fn as_str(self) -> &'static str {
         match self {
             Self::Albedo => "albedo",
             Self::DiffuseOnly => "diffuse-only",

@@ -387,7 +387,7 @@ fn parse_light(value: &str) -> Result<LightAngleArg, String> {
 }
 
 fn parse_scale(value: &str) -> Result<f32, String> {
-    let s = meval::eval_str(value).map_err(|e| format!("invalid --scale '{value}': {e}"))? as f32;
+    let s = fasteval::ez_eval(value, &mut fasteval::EmptyNamespace).map_err(|e| format!("invalid --scale '{value}': {e}"))? as f32;
     if !s.is_finite() || s <= 0.0 {
         return Err(format!("--scale must be positive, got {s}"));
     }

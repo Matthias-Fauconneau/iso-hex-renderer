@@ -8,7 +8,7 @@ use gltf::material::AlphaMode as GltfAlphaMode;
 use ui::{
     shader,
     vulkan::{
-        default, from_iter, BufferContents, BufferUsage, Commands, Context,
+        default, from_iter, from_slice, BufferContents, BufferUsage, Commands, Context,
         DescriptorBufferInfo, DescriptorImageInfo, Format, Image, ImageCreateInfo, ImageType,
         ImageUsage, ImageView, Result, Shader as _, Subbuffer, Vertex, WriteDescriptorSet,
     },
@@ -401,7 +401,7 @@ fn upload_rgba_image(
     height: u32,
     rgba: &[u8],
 ) -> Result<Arc<ImageView>> {
-    let staging = from_iter(context, BufferUsage::TRANSFER_SRC, rgba.iter().copied())?;
+    let staging = from_slice(context, BufferUsage::TRANSFER_SRC, rgba)?;
     let image = Image::new(
         &context.memory_allocator,
         &ImageCreateInfo {

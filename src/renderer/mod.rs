@@ -9,7 +9,7 @@ use std::{
 use ui::{
     shader,
     vulkan::{
-        default, from_iter, BufferContents, BufferUsage, Commands, Context,
+        default, from_iter, from_slice, BufferContents, BufferUsage, Commands, Context,
         DescriptorBufferInfo, DescriptorImageInfo, Format, Image, ImageCreateInfo, ImageType,
         ImageUsage, ImageView, Result, Shader as _, Subbuffer, Vertex, WriteDescriptorSet,
     },
@@ -336,7 +336,7 @@ fn create_solid_texture(
         },
         &default(),
     )?;
-    let staging = from_iter(context, BufferUsage::TRANSFER_SRC, bytes.iter().copied())?;
+    let staging = from_slice(context, BufferUsage::TRANSFER_SRC, bytes)?;
     commands.copy_buffer_to_image(CopyBufferToImageInfo::new(staging, image.clone()))?;
     Ok(ImageView::new_default(&image)?)
 }
