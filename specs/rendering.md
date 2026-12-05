@@ -14,7 +14,7 @@ Architecture and invariants for low-poly impostors, scatter composition, project
 
 - **1x impostor background + elevated scatter foreground**: In `RendererMode::Scatter` and yaw transitions, `impostor_renderer` (`assets/impostors/*.glb`) renders the base terrain/trunks at 1x target resolution first.
 - **Foliage mask + occlusion culling in `shaders/scatter.wgsl`**: `baker` (`--mode foliage --impostor <IMPOSTOR.GLB>`) bakes a per-yaw `{yaw}_foliage.ktx2` mask marking texels strictly in front of or absent from the impostor mesh. When `has_impostor_depth != 0`, `scatter.wgsl` culls non-foliage texels (`foliage < 0.5`) via this mask and uses `impostor_depth` only for occlusion behind impostor geometry (`texel_ndc_z > imp_z + 0.0002`), preserving low foliage resting on the terrain/impostor surface.
-- **Pinhole resolve (`shaders/scatter_resolve.wgsl`)**: Uses a single 3x3 (`dx, dy in -1..=1`) pinhole fill on foliage gaps and alpha-blends over the impostor background (`AttachmentLoadOp::Load`).
+- **Pinhole resolve (`shaders/scatter_resolve.wgsl`)**: Uses a yaw-dependent pinhole fill radius (`0` when aligned to a 60° yaw so borders are never fattened, `1..=2` between yaws) gated by opposite-side bracketing so only interior foliage gaps are filled, and alpha-blends over the impostor background (`AttachmentLoadOp::Load`). When aligned (`transition_blend` within `0.02` of `0` or `1`), the far bracketing yaw pass is skipped.
 - **Free yaw**: Explicit `scatter` mode does not snap yaw to 60° steps (`has_free_yaw`).
 
 ## 3. Projective Sprite Shading (`--impostor-shading`, key `p`)

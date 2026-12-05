@@ -219,6 +219,8 @@ pub struct ScatterTile {
 struct ResolveUniforms {
     scatter_size: [u32; 2],
     inv_scale: [f32; 2],
+    pinhole_radius: u32,
+    _pad: [u32; 3],
 }
 
 #[derive(Default)]
@@ -1334,6 +1336,7 @@ impl HexRenderer {
         tiles_b: &[ScatterTile],
         impostor_depth: Option<&Arc<ImageView>>,
         skip_shadow_pass: bool,
+        pinhole_radius: u32,
     ) -> Result {
         let tex_infos = self.texture_descriptors();
         let sampler_info = DescriptorImageInfo {
@@ -1508,6 +1511,8 @@ impl HexRenderer {
         let resolve_u = ResolveUniforms {
             scatter_size: [sw, sh],
             inv_scale: [sw as f32 / w.max(1) as f32, sh as f32 / h.max(1) as f32],
+            pinhole_radius,
+            _pad: [0; 3],
         };
         let resolve_u_buf = from_iter(context, BufferUsage::UNIFORM_BUFFER, [resolve_u])?;
         let resolve_layouts = self.resolve_pipeline.layout().set_layouts();

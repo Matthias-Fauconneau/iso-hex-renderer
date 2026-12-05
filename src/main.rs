@@ -797,6 +797,8 @@ impl Widget for App {
 
             let mut tiles_a = Vec::with_capacity(self.cells.len());
             let mut tiles_b = Vec::with_capacity(self.cells.len());
+            let use_a = transition_blend < 0.98;
+            let use_b = transition_blend > 0.02;
 
             let need_scatter_casters = sdf_shadow_buf.is_none();
             for (wx, wz, cell) in view_cells {
@@ -832,98 +834,102 @@ impl Widget for App {
                     });
                 }
 
-                let meta_a = self.renderer.ensure_yaw_meta(cell.variant_index, yaw_a);
-                let meta_scale_a = scatter_tile_px / meta_a.base_resolution.max(1) as f32;
-                let sprite_size_a = [
-                    meta_a.width as f32 * meta_scale_a,
-                    meta_a.height as f32 * meta_scale_a,
-                ];
-                let center_offset_a = [
-                    meta_a.center_offset_px[0] * meta_scale_a,
-                    meta_a.center_offset_px[1] * meta_scale_a,
-                ];
-                if scatter_tile_visible(
-                    [sx, sy],
-                    sprite_size_a,
-                    center_offset_a,
-                    cell.caster_height,
-                    scatter_y_scale,
-                    sin,
-                    delta_a,
-                    scatter_cam_off,
-                    scatter_w as f32,
-                    scatter_h as f32,
-                ) {
-                    let tex_a = self.renderer.ensure_sprite_textures(
-                        context,
-                        commands,
-                        cell.variant_index,
-                        yaw_a,
-                        sun_rel,
-                    )?;
-                    tiles_a.push(ScatterTile {
-                        screen_pos: [sx, sy],
-                        sprite_size: sprite_size_a,
-                        world_pos: view_world_pos,
-                        yaw_radians,
-                        center_offset: center_offset_a,
-                        tex_size: [tex_a.meta.width, tex_a.meta.height],
-                        tex_ids: [
-                            tex_a.albedo_id,
-                            tex_a.normal_id,
-                            tex_a.height_id,
-                            tex_a.shadow_id,
-                        ],
-                        foliage_tex_id: tex_a.foliage_id,
-                        _pad: [0; 3],
-                    });
+                if use_a {
+                    let meta_a = self.renderer.ensure_yaw_meta(cell.variant_index, yaw_a);
+                    let meta_scale_a = scatter_tile_px / meta_a.base_resolution.max(1) as f32;
+                    let sprite_size_a = [
+                        meta_a.width as f32 * meta_scale_a,
+                        meta_a.height as f32 * meta_scale_a,
+                    ];
+                    let center_offset_a = [
+                        meta_a.center_offset_px[0] * meta_scale_a,
+                        meta_a.center_offset_px[1] * meta_scale_a,
+                    ];
+                    if scatter_tile_visible(
+                        [sx, sy],
+                        sprite_size_a,
+                        center_offset_a,
+                        cell.caster_height,
+                        scatter_y_scale,
+                        sin,
+                        delta_a,
+                        scatter_cam_off,
+                        scatter_w as f32,
+                        scatter_h as f32,
+                    ) {
+                        let tex_a = self.renderer.ensure_sprite_textures(
+                            context,
+                            commands,
+                            cell.variant_index,
+                            yaw_a,
+                            sun_rel,
+                        )?;
+                        tiles_a.push(ScatterTile {
+                            screen_pos: [sx, sy],
+                            sprite_size: sprite_size_a,
+                            world_pos: view_world_pos,
+                            yaw_radians,
+                            center_offset: center_offset_a,
+                            tex_size: [tex_a.meta.width, tex_a.meta.height],
+                            tex_ids: [
+                                tex_a.albedo_id,
+                                tex_a.normal_id,
+                                tex_a.height_id,
+                                tex_a.shadow_id,
+                            ],
+                            foliage_tex_id: tex_a.foliage_id,
+                            _pad: [0; 3],
+                        });
+                    }
                 }
 
-                let meta_b = self.renderer.ensure_yaw_meta(cell.variant_index, yaw_b);
-                let meta_scale_b = scatter_tile_px / meta_b.base_resolution.max(1) as f32;
-                let sprite_size_b = [
-                    meta_b.width as f32 * meta_scale_b,
-                    meta_b.height as f32 * meta_scale_b,
-                ];
-                let center_offset_b = [
-                    meta_b.center_offset_px[0] * meta_scale_b,
-                    meta_b.center_offset_px[1] * meta_scale_b,
-                ];
-                if scatter_tile_visible(
-                    [sx, sy],
-                    sprite_size_b,
-                    center_offset_b,
-                    cell.caster_height,
-                    scatter_y_scale,
-                    sin,
-                    delta_b,
-                    scatter_cam_off,
-                    scatter_w as f32,
-                    scatter_h as f32,
-                ) {
-                    let tex_b = self.renderer.ensure_sprite_textures(
-                        context,
-                        commands,
-                        cell.variant_index,
-                        yaw_b,
-                        sun_rel,
-                    )?;
-                    tiles_b.push(ScatterTile {
-                        screen_pos: [sx, sy],
-                        sprite_size: sprite_size_b,
-                        world_pos: view_world_pos,
-                        yaw_radians,
-                        center_offset: center_offset_b,
-                        tex_size: [tex_b.meta.width, tex_b.meta.height],
-                        tex_ids: [
-                            tex_b.albedo_id,
-                            tex_b.normal_id,
-                            tex_b.height_id,
-                            tex_b.shadow_id,
-                        ],
-                        foliage_tex_id: tex_b.foliage_id,
-                        _pad: [0; 3],
-                    });
+                if use_b {
+                    let meta_b = self.renderer.ensure_yaw_meta(cell.variant_index, yaw_b);
+                    let meta_scale_b = scatter_tile_px / meta_b.base_resolution.max(1) as f32;
+                    let sprite_size_b = [
+                        meta_b.width as f32 * meta_scale_b,
+                        meta_b.height as f32 * meta_scale_b,
+                    ];
+                    let center_offset_b = [
+                        meta_b.center_offset_px[0] * meta_scale_b,
+                        meta_b.center_offset_px[1] * meta_scale_b,
+                    ];
+                    if scatter_tile_visible(
+                        [sx, sy],
+                        sprite_size_b,
+                        center_offset_b,
+                        cell.caster_height,
+                        scatter_y_scale,
+                        sin,
+                        delta_b,
+                        scatter_cam_off,
+                        scatter_w as f32,
+                        scatter_h as f32,
+                    ) {
+                        let tex_b = self.renderer.ensure_sprite_textures(
+                            context,
+                            commands,
+                            cell.variant_index,
+                            yaw_b,
+                            sun_rel,
+                        )?;
+                        tiles_b.push(ScatterTile {
+                            screen_pos: [sx, sy],
+                            sprite_size: sprite_size_b,
+                            world_pos: view_world_pos,
+                            yaw_radians,
+                            center_offset: center_offset_b,
+                            tex_size: [tex_b.meta.width, tex_b.meta.height],
+                            tex_ids: [
+                                tex_b.albedo_id,
+                                tex_b.normal_id,
+                                tex_b.height_id,
+                                tex_b.shadow_id,
+                            ],
+                            foliage_tex_id: tex_b.foliage_id,
+                            _pad: [0; 3],
+                        });
+                    }
                 }
             }
 
@@ -953,6 +959,15 @@ impl Widget for App {
             let uniforms_a = make_uniforms(delta_a, tie_a, tiles_a.len() as u32);
             let uniforms_b = make_uniforms(delta_b, tie_b, tiles_b.len() as u32);
 
+            let yaw_misalignment = 1.0 - (2.0 * transition_blend - 1.0).abs();
+            let pinhole_radius = if yaw_misalignment < 0.02 {
+                0
+            } else if yaw_misalignment < 0.6 {
+                1
+            } else {
+                2
+            };
+
             self.renderer.render_scatter(
                 context,
                 commands,
@@ -966,6 +981,7 @@ impl Widget for App {
                 &tiles_b,
                 impostor_depth.as_ref(),
                 sdf_shadow_buf.is_some(),
+                pinhole_radius,
             )
         } else {
             let tile_uniforms = HexTileUniforms {
