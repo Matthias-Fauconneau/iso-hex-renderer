@@ -160,7 +160,7 @@ pub fn build_river_grid(radius: i32) -> Vec<HexCell> {
         let r2 = radius.min(-q + radius);
         for r in r1..=r2 {
             let x = sqrt3 * (q as f32 + r as f32 * 0.5);
-            let z = 1.5 * r as f32;
+            let z = -1.5 * r as f32;
 
             let (variant_index, yaw_index) = if river_coords.contains(&(q, r)) {
                 let mut mask = 0u8;
@@ -216,7 +216,7 @@ pub fn build_debug_grid(radius: i32) -> Vec<HexCell> {
         let r2 = radius.min(-q + radius);
         for r in r1..=r2 {
             let x = sqrt3 * (q as f32 + r as f32 * 0.5);
-            let z = 1.5 * r as f32;
+            let z = -1.5 * r as f32;
             cells.push(HexCell {
                 q,
                 r,

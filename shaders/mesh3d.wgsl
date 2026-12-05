@@ -155,16 +155,17 @@ fn sample_shadow(shadow_clip: vec4<f32>, ndotl: f32) -> f32 {
     return sum / 9.0;
 }
 
-fn sample_sdf_shadow(world_pos: vec3<f32>) -> f32 {
-    let wx0 = world_pos.x;
-    let wz0 = -world_pos.z;
-    let wx = wx0 * u.sdf_rot_sin_cos.y + wz0 * u.sdf_rot_sin_cos.x;
-    let wz = -wx0 * u.sdf_rot_sin_cos.x + wz0 * u.sdf_rot_sin_cos.y;
+fn sample_sdf_shadow(world_pos: vec3<f32>, world_normal: vec3<f32>) -> f32 {
+    let biased_pos = world_pos + world_normal * 0.025;
+    let wx = biased_pos.x * u.sdf_rot_sin_cos.y - biased_pos.z * u.sdf_rot_sin_cos.x;
+    let wz = biased_pos.x * u.sdf_rot_sin_cos.x + biased_pos.z * u.sdf_rot_sin_cos.y;
     let sun_horiz = u.sun_view.xz / max(u.sun_view.y, 0.15);
-    let sample_world_xz = vec2<f32>(wx, wz) + sun_horiz * world_pos.y;
+    let sample_world_xz = vec2<f32>(wx, wz) + sun_horiz * biased_pos.y;
     let shadow_uv = sample_world_xz * u.world_to_shadow_uv.xy + u.world_to_shadow_uv.zw;
-    let shadow = textureSampleLevel(sdf_shadow_buf, sdf_shadow_sampler, shadow_uv, 0.0).r;
-    return 1.0 - shadow;
+    let s = textureSampleLevel(sdf_shadow_buf, sdf_shadow_sampler, shadow_uv, 0.0).rg;
+    let caster_top_y = s.g * 2.0;
+    let height_gate = smoothstep(biased_pos.y - 0.01, biased_pos.y + 0.05, caster_top_y);
+    return 1.0 - s.r * height_gate;
 }
 
 fn project_sprite_uv(local_p: vec3<f32>, rot_sc: vec2<f32>, rect: vec4<f32>) -> vec2<f32> {
@@ -241,7 +242,7 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location
     var visibility = 1.0;
     if (u.lighting_mode >= 2u) {
         if (u.use_sdf_shadow != 0u) {
-            visibility = sample_sdf_shadow(in.world_pos);
+            visibility = sample_sdf_shadow(in.world_pos, n);
         } else {
             visibility = sample_shadow(in.shadow_clip, n_dot_l);
         }

@@ -104,9 +104,9 @@ fn project_texel(gid: vec3<u32>) -> ProjectedTexel {
 
     let pixel_world_y = tile.world_pos.y + local_y;
     if (u.has_impostor_depth != 0u) {
-        let dz_view = -ry0 / (max(u.px_per_world, 1e-4) * max(u.sin_pitch, 1e-4));
+        let dz_view = ry0 / (max(u.px_per_world, 1e-4) * max(u.sin_pitch, 1e-4));
         let wz_texel = tile.world_pos.z + dz_view;
-        let texel_ndc_z = 0.5 - 0.01 * (pixel_world_y * u.sin_pitch - wz_texel * u.cos_pitch);
+        let texel_ndc_z = 0.5 - 0.01 * (pixel_world_y * u.sin_pitch + wz_texel * u.cos_pitch);
         let imp_dim = textureDimensions(impostor_depth);
         let imp_px = clamp(
             vec2<i32>(floor(vec2<f32>(px) * vec2<f32>(imp_dim) / vec2<f32>(u.viewport_size))),
@@ -165,8 +165,8 @@ fn scatter_color(@builtin(global_invocation_id) gid: vec3<u32>) {
         let n_y = sqrt(max(0.0, 1.0 - dot(n_xz, n_xz)));
         let cos_yaw = cos(tile.yaw_radians);
         let sin_yaw = sin(tile.yaw_radians);
-        let rot_nx = n_xz.x * cos_yaw + n_xz.y * sin_yaw;
-        let rot_nz = -n_xz.x * sin_yaw + n_xz.y * cos_yaw;
+        let rot_nx = n_xz.x * cos_yaw - n_xz.y * sin_yaw;
+        let rot_nz = n_xz.x * sin_yaw + n_xz.y * cos_yaw;
         let world_normal = normalize(vec3<f32>(rot_nx, n_y, rot_nz));
 
         var cast_shadow = 0.0;

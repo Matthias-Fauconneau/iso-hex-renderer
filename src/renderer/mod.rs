@@ -49,7 +49,7 @@ use vulkano::{
 
 pub const MIN_SHADOW_MAP_SIZE: u32 = 256;
 pub const MAX_SHADOW_MAP_SIZE: u32 = 4096;
-pub const SHADOW_FORMAT: Format = Format::R16_UNORM;
+pub const SHADOW_FORMAT: Format = Format::R16G16_UNORM;
 pub const MAX_BINDLESS_TEXTURES: u32 = 2048;
 
 /// Snap a 2D world/light-space AABB to a 64px-aligned shadow texture extent
@@ -85,7 +85,7 @@ pub fn build_sdf_shadow_uv(
     let ppw = px_per_world.max(1e-4);
     let ppw_z = (ppw * sin_pitch).max(1e-4);
     let cam_wx = cam_off_px[0] / ppw;
-    let cam_wz = -cam_off_px[1] / ppw_z;
+    let cam_wz = cam_off_px[1] / ppw_z;
 
     let half_w = 0.5 * width / ppw;
     let half_h = 0.5 * height / ppw_z;
@@ -94,8 +94,8 @@ pub fn build_sdf_shadow_uv(
 
     let min_wx = cam_wx - half_w - pad;
     let max_wx = cam_wx + half_w + pad;
-    let min_wz = cam_wz - half_h - pad;
-    let max_wz = cam_wz + half_h + height_ext_z + pad;
+    let min_wz = cam_wz - half_h - height_ext_z - pad;
+    let max_wz = cam_wz + half_h + pad;
 
     let ([cx, cz], [span_x, span_z], shadow_size) =
         snap_shadow_bounds([min_wx, min_wz], [max_wx, max_wz], [ppw, ppw_z]);

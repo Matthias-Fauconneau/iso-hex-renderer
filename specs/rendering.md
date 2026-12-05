@@ -30,7 +30,7 @@ Architecture and invariants for low-poly impostors, scatter composition, project
 - **Shadow modes**:
   - `scatter` / yaw transitions render `shadow_buffer` once via `render_sdf_shadows` and share it with the impostor background (skipping `Mesh3dRenderer`'s depth shadow pass).
   - `3d` and `impostor` modes support `--3d-shadow <map|sdf>` (toggle interactively with `g`).
-  - `shadow_buffer` is camera-centered and sized to the visible viewport (`world_to_shadow_uv`).
+  - `shadow_buffer` is camera-centered and sized to the visible viewport (`world_to_shadow_uv`), stored as `R16G16_UNORM` (`R = shadow_alpha`, `G = clamp(caster_top_y * 0.5, 0, 1)` with `BlendOp::Max`). `mesh3d.wgsl`'s `sample_sdf_shadow` applies a normal-offset bias (`0.025`) and smooth `caster_top_y` height gate to prevent tall impostors from self-shadowing.
 
 ## 5. Baked Texture Layout (`assets/baked/<tile>/`)
 

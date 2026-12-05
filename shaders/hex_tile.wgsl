@@ -80,9 +80,9 @@ fn shade_subpixel(
     let n_xz = textureSample(textures[in.normal_tex_id], linear_sampler, uv).rg * 2.0 - 1.0;
     let n_y = sqrt(max(0.0, 1.0 - dot(n_xz, n_xz)));
 
-    // Rotate (n.x, n.z) clockwise by tile yaw around the Y-axis so rotated hexes face the fixed sun
-    let rot_nx = n_xz.x * cos_yaw + n_xz.y * sin_yaw;
-    let rot_nz = -n_xz.x * sin_yaw + n_xz.y * cos_yaw;
+    // Rotate (n.x, n.z) by -tile_yaw around Y to match view-rotated world space
+    let rot_nx = n_xz.x * cos_yaw - n_xz.y * sin_yaw;
+    let rot_nz = n_xz.x * sin_yaw + n_xz.y * cos_yaw;
     let world_normal = normalize(vec3<f32>(rot_nx, n_y, rot_nz));
 
     // 3. Combine pre-baked per-yaw intra-tile shadow with offscreen inter-tile shadow buffer

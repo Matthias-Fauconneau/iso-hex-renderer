@@ -69,7 +69,7 @@ fn vertex(in: VertexInput) -> VertexOutput {
 }
 
 @fragment
-fn fragment(in: VertexOutput) -> @location(0) f32 {
+fn fragment(in: VertexOutput) -> @location(0) vec2<f32> {
     if (in.caster_height <= 0.004) {
         discard;
     }
@@ -78,8 +78,8 @@ fn fragment(in: VertexOutput) -> @location(0) f32 {
     let c = -cos(in.yaw_radians);
     let s = -sin(in.yaw_radians);
     let local_xy = vec2<f32>(
-        in.world_offset.x * c - in.world_offset.y * s,
-        -in.world_offset.x * s - in.world_offset.y * c,
+        in.world_offset.x * c + in.world_offset.y * s,
+        -in.world_offset.x * s + in.world_offset.y * c,
     );
     let rot_uv = local_xy / in.quad_size + 0.5;
     if (rot_uv.x < 0.0 || rot_uv.x > 1.0 || rot_uv.y < 0.0 || rot_uv.y > 1.0) {
@@ -107,5 +107,5 @@ fn fragment(in: VertexOutput) -> @location(0) f32 {
     let penumbra = clamp(height_diff * u.penumbra_scale, 0.008, 0.25);
     let shadow_alpha = smoothstep(0.5 - penumbra, 0.5 + penumbra, sdf);
 
-    return shadow_alpha;
+    return vec2<f32>(shadow_alpha, clamp(caster_top_y * 0.5, 0.0, 1.0));
 }

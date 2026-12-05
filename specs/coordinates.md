@@ -6,30 +6,30 @@ Quick reference for axis signs, Y-flips, rotations, and shadow/projection transf
 
 | Space | Axes | Origin / Scale | Where |
 | :--- | :--- | :--- | :--- |
-| **Axial hex** | `(q, r)` pointy-top | `x = sqrt(3) * (q + r * 0.5)`, `z = 1.5 * r` | `src/world/mod.rs` |
-| **2.5D world** | `+X` East (right), `+Y` Up, `+Z` North (up on screen at `yaw=0`) | Hex width = `sqrt(3)` | `HexCell::world_pos` |
-| **3D world** | `+X` East, `+Y` Up, `+Z` South (`z_3d = -z_25d`) | `GLB_TO_WORLD_SCALE = sqrt(3) / 12.0` (GLB apothem = `6.0`) | `Mesh3dCell::world_pos`, `src/renderer/mesh3d.rs` |
+| **Axial hex** | `(q, r)` pointy-top | `x = sqrt(3) * (q + r * 0.5)`, `z = -1.5 * r` | `src/world/mod.rs` |
+| **Unified 2.5D / 3D world** | `+X` East (right), `+Y` Up, `+Z` South (down on screen at `yaw=0`) | Hex width = `sqrt(3)`, `GLB_TO_WORLD_SCALE = sqrt(3) / 12.0` (GLB apothem = `6.0`) | `HexCell::world_pos`, `Mesh3dCell::world_pos` |
 
 ## 2. View Yaw & Tile Rotation
 
 - **View yaw (`view_angle`)**: Increasing `view_angle` (`e` / right-drag right) rotates the camera CCW around `+Y` (`Quat::from_rotation_y(view_angle)` in `build_iso_ortho_view_proj`), rotating world geometry CW on screen.
-- **2.5D view-space XZ** (`view_cells`, `build_shadow_casters`, `sample_sdf_shadow`):
+- **2.5D view-space XZ** (`view_cells`, `build_shadow_casters`, `sample_sdf_shadow`, `sun_view`):
   ```text
-  wx =  wx0 * cos(v) + wz0 * sin(v)
-  wz = -wx0 * sin(v) + wz0 * cos(v)
+  wx = wx0 * cos(v) - wz0 * sin(v)
+  wz = wx0 * sin(v) + wz0 * cos(v)
   ```
 - **Per-tile yaw (`cell.yaw_index` in `0..5`, `60°` steps)**:
   - `Mesh3dRenderer`: `inst_yaw_radians = -(cell.yaw_index as f32) * FRAC_PI_3` (`rotate_y(local_p, c, s)`).
   - `Sprite` / `Scatter`: selects `yaw_textures[(cell.yaw_index + yaw_idx) % 6]`.
+  - **Baked normals (`*_normal.ktx2`)**: `shaders/baker.wgsl` packs 3D world normals (`+Z` = South), matching the unified 2.5D/3D space directly (`rot_nx = n_xz.x * cos_yaw - n_xz.y * sin_yaw`, `rot_nz = n_xz.x * sin_yaw + n_xz.y * cos_yaw`).
 
 ## 3. Screen Space, Panning, & Vulkan NDC
 
 - **Screen pixels**: origin at viewport center (`vp_half` added in `scatter.wgsl`), `+X` right, `+Y` **down**.
   ```text
   sx = px_per_world * wx                                        (px_per_world = tile_px / sqrt(3))
-  sy = -(px_per_world * sin(pitch)) * wz + (px_per_world * cos(pitch)) * wy
+  sy = (px_per_world * sin(pitch)) * wz + (px_per_world * cos(pitch)) * wy
   ```
-- **Vulkan NDC**: `clip_pos.x in [-1, 1]` (left to right), `clip_pos.y in [-1, 1]` (**top to bottom**), `clip_pos.z in [0, 1]` (near to far).
+- **Vulkan NDC**: `clip_pos.x in [-1, 1]` (left to right), `clip_pos.y in [-1, 1]` (**`-1` = top / `uv.y = 0`, `+1` = bottom / `uv.y = 1`**), `clip_pos.z in [0, 1]` (near to far). Always verify render-target Y against `textureSampleLevel` UV (`uv.y = 0` top): `shadow_pass.wgsl` uses `1.0 - shadow_uv.y * 2.0` only because `shadow_uv.y` is already oriented to match its target convention, whereas flipping `clip_pos.y` directly inverts top/bottom.
 - **Vertical pan (`cam_off_px[1]`)**: `+cam_off_px[1]` moves the rendered world **up** on screen (`-y` in screen pixels? Note: `hex_tile.wgsl` and `build_iso_ortho_view_proj` both apply `+cam_off_px[1]` in `ndc.y`, while `scatter.wgsl` applies `-u.camera_offset.y` directly in pixel space):
   - `shaders/hex_tile.wgsl` (`sprite`): `pixel_pos = screen_pos - camera_offset`, `ndc.y = -pixel_pos.y * (2 / height)` -> `+cam_off_px[1]` in `ndc.y`.
   - `build_iso_ortho_view_proj` (`3d` / `impostor`): `view[3][1] = +cam_off_px[1] / px_per_world` -> `+cam_off_px[1]` in `clip_y`.
@@ -37,20 +37,19 @@ Quick reference for axis signs, Y-flips, rotations, and shadow/projection transf
 
 ## 4. Sun Direction & SDF Shadow Buffer
 
-- **Base sun** (`77°` elevation / `13°` zenith, South):
-  - 2.5D: `sun_dir = [0, sin(77°), cos(77°)]`
-  - 3D: `sun_dir_3d = [sun_dir[0], sun_dir[1], -sun_dir[2]]`
-  - View-rotated: `sun_view = [sun_dir.x * cos_v + sun_dir.z * sin_v, sun_dir.y, -sun_dir.x * sin_v + sun_dir.z * cos_v]`
+- **Base sun** (`77°` elevation / `13°` zenith, North `-Z`):
+  - Unified `sun_dir`: `[0, sin(77°), -cos(77°)]`
+  - View-rotated: `sun_view = [sun_dir.x * cos_v - sun_dir.z * sin_v, sun_dir.y, sun_dir.x * sin_v + sun_dir.z * cos_v]`
 - **Shadow buffer window (`world_to_shadow_uv`)**:
-  - Camera center in view-space XZ: `cam_wx = cam_off_px[0] / px_per_world`, `cam_wz = -cam_off_px[1] / (px_per_world * sin(pitch))`.
+  - Camera center in view-space XZ: `cam_wx = cam_off_px[0] / px_per_world`, `cam_wz = cam_off_px[1] / (px_per_world * sin(pitch))`.
   - `world_to_shadow_uv = [inv_x, inv_z, 0.5 - cx * inv_x, 0.5 - cz * inv_z]` (`build_sdf_shadow_uv`, view-dependent bounds & 64px-aligned extent via `snap_shadow_bounds`).
 - **`shaders/shadow_pass.wgsl` Y-flip & bake yaw**:
-  - Output clip position: `clip_pos = vec4(shadow_uv.x * 2.0 - 1.0, 1.0 - shadow_uv.y * 2.0, 0.0, 1.0)` so `+wz` writes to the top of `shadow_buffer` (`uv.y = 0`), matching `textureSampleLevel(..., shadow_uv)` in `mesh3d.wgsl`, `scatter.wgsl`, and `hex_tile.wgsl`.
+  - Output clip position: `clip_pos = vec4(shadow_uv.x * 2.0 - 1.0, 1.0 - shadow_uv.y * 2.0, 0.0, 1.0)` so `-wz` (North) writes to the top of `shadow_buffer` (`uv.y = 0`), matching `textureSampleLevel(..., shadow_uv)` in `mesh3d.wgsl`, `scatter.wgsl`, and `hex_tile.wgsl`.
   - `sun_caster.ktx2` is baked at `--sun-view 180,77` (`scripts/bake.fish`), and `quad_size` is non-square, so `shadow_pass.wgsl` expands the vertex quad to the rotated AABB and rotates `world_offset` in world space before dividing by `quad_size`:
     ```wgsl
     let c = -cos(in.yaw_radians);
     let s = -sin(in.yaw_radians);
-    let local_xy = vec2<f32>(in.world_offset.x * c - in.world_offset.y * s, -in.world_offset.x * s - in.world_offset.y * c);
+    let local_xy = vec2<f32>(in.world_offset.x * c + in.world_offset.y * s, -in.world_offset.x * s + in.world_offset.y * c);
     let rot_uv = local_xy / in.quad_size + 0.5;
     ```
 

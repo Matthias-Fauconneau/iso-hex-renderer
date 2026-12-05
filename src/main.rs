@@ -355,7 +355,7 @@ impl App {
             expected_elev.to_degrees()
         );
         let elev = renderer.sun_elev;
-        let sun_dir = normalize3([0.0, elev.sin(), elev.cos()]);
+        let sun_dir = normalize3([0.0, elev.sin(), -elev.cos()]);
 
         let nearest_step = (initial_yaw_deg / 60.0).round() as isize;
         let snapped_deg = (nearest_step as f32) * 60.0;
@@ -400,9 +400,9 @@ impl App {
         let mut casters = Vec::with_capacity(cells.len());
         for cell in cells {
             let wx0 = sqrt3 * (cell.q as f32 + cell.r as f32 * 0.5);
-            let wz0 = 1.5 * cell.r as f32;
-            let wx = wx0 * cos_v + wz0 * sin_v;
-            let wz = -wx0 * sin_v + wz0 * cos_v;
+            let wz0 = -1.5 * cell.r as f32;
+            let wx = wx0 * cos_v - wz0 * sin_v;
+            let wz = wx0 * sin_v + wz0 * cos_v;
             let (sdf_tex_id, sun_meta) =
                 renderer.ensure_sdf(context, commands, cell.variant_index)?;
             let yaw_radians = (cell.yaw_index as f32) * FRAC_PI_3 + view_angle;
@@ -512,9 +512,9 @@ impl Widget for App {
 
         let (sin_v, cos_v) = view_angle.sin_cos();
         let sun_view = [
-            self.sun_dir[0] * cos_v + self.sun_dir[2] * sin_v,
+            self.sun_dir[0] * cos_v - self.sun_dir[2] * sin_v,
             self.sun_dir[1],
-            -self.sun_dir[0] * sin_v + self.sun_dir[2] * cos_v,
+            self.sun_dir[0] * sin_v + self.sun_dir[2] * cos_v,
         ];
 
         let y_scale = tile_px * cos;
@@ -552,7 +552,7 @@ impl Widget for App {
                 }
                 _ => {}
             }
-            let sun_dir_3d = [self.sun_dir[0], self.sun_dir[1], -self.sun_dir[2]];
+            let sun_dir_3d = self.sun_dir;
             let view_proj = build_iso_ortho_view_proj(
                 width,
                 height,
@@ -610,7 +610,7 @@ impl Widget for App {
                 .iter()
                 .map(|c| Mesh3dCell {
                     variant_index: c.variant_index,
-                    world_pos: [c.world_pos[0], c.world_pos[1], -c.world_pos[2]],
+                    world_pos: c.world_pos,
                     yaw_index: c.yaw_index,
                     proj_tex_ids: [0, 0],
                     proj_rect_a: [1.0, 1.0, 0.0, 0.0],
@@ -643,14 +643,14 @@ impl Widget for App {
             .iter()
             .map(|cell| {
                 let wx0 = sqrt3 * (cell.q as f32 + cell.r as f32 * 0.5);
-                let wz0 = 1.5 * cell.r as f32;
-                let wx = wx0 * cos_v + wz0 * sin_v;
-                let wz = -wx0 * sin_v + wz0 * cos_v;
+                let wz0 = -1.5 * cell.r as f32;
+                let wx = wx0 * cos_v - wz0 * sin_v;
+                let wz = wx0 * sin_v + wz0 * cos_v;
                 (wx, wz, cell)
             })
             .collect();
-        // Painter's order in view space: top-to-bottom on screen (+wz is up, so draw highest wz first)
-        view_cells.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.total_cmp(&b.0)));
+        // Painter's order in view space: top-to-bottom on screen (-wz is North/up, so draw lowest wz first)
+        view_cells.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.total_cmp(&b.0)));
 
         let row_dy = hex_w * (sqrt3 * 0.5) * sin;
 
@@ -662,7 +662,7 @@ impl Widget for App {
                     Path::new("assets"),
                 )?);
             }
-            let sun_dir_3d = [self.sun_dir[0], self.sun_dir[1], -self.sun_dir[2]];
+            let sun_dir_3d = self.sun_dir;
             let view_proj = build_iso_ortho_view_proj(
                 width,
                 height,
@@ -758,7 +758,7 @@ impl Widget for App {
                     };
                 mesh_cells.push(Mesh3dCell {
                     variant_index: c.variant_index,
-                    world_pos: [c.world_pos[0], c.world_pos[1], -c.world_pos[2]],
+                    world_pos: c.world_pos,
                     yaw_index: c.yaw_index,
                     proj_tex_ids: [tex_a_albedo, tex_b_albedo],
                     proj_rect_a: rect_a,
@@ -813,7 +813,7 @@ impl Widget for App {
                 let wy = cell.world_pos[1];
                 let view_world_pos = [wx, wy, wz];
                 let sx = (hex_w / sqrt3) * wx * sx_scale;
-                let sy = (-(row_dy / 1.5) * wz + wy * y_scale) * sy_scale;
+                let sy = ((row_dy / 1.5) * wz + wy * y_scale) * sy_scale;
                 let yaw_a = (cell.yaw_index + yaw_a_idx) % 6;
                 let yaw_b = (cell.yaw_index + yaw_b_idx) % 6;
                 let sun_rel = cell.yaw_index % 6;
@@ -1011,7 +1011,7 @@ impl Widget for App {
                 let wy = cell.world_pos[1];
                 let view_world_pos = [wx, wy, wz];
                 let sx = (hex_w / sqrt3) * wx;
-                let sy = -(row_dy / 1.5) * wz + wy * y_scale;
+                let sy = (row_dy / 1.5) * wz + wy * y_scale;
                 let (sdf_tex_id, sun_meta) =
                     self.renderer
                         .ensure_sdf(context, commands, cell.variant_index)?;
@@ -1464,6 +1464,7 @@ fn main() -> Result {
                            --debug-world                 Load the debug colored primitive world instead of mangroves\n  \
                            --no-supersample              Disable 2x2 supersampling in the standard renderer\n  \
                            --resolution <WxH>            Headless output resolution (default: 1280x720)\n  \
+                           --zoom <FACTOR>               Initial camera zoom factor (default: 1.0)\n  \
                            --pan <X,Y>                   Initial camera pan offset (default: 0,0)\n  \
                        -o, --output <PATH>               Headless output PNG path (default: output.png)\n  \
                        -h, --help                        Show this help message\n\n\
@@ -1557,10 +1558,16 @@ fn main() -> Result {
             "--zoom" => {
                 let val = args.next().ok_or("Missing value for --zoom")?;
                 zoom = val.parse::<f32>().map_err(|e| format!("Invalid --zoom: {e}"))?;
+                if !zoom.is_finite() || zoom <= 0.0 {
+                    return Err(format!("Invalid --zoom '{val}': must be > 0").into());
+                }
             }
             _ if arg.starts_with("--zoom=") => {
                 let val = &arg["--zoom=".len()..];
                 zoom = val.parse::<f32>().map_err(|e| format!("Invalid --zoom: {e}"))?;
+                if !zoom.is_finite() || zoom <= 0.0 {
+                    return Err(format!("Invalid --zoom '{val}': must be > 0").into());
+                }
             }
             "--pan" => {
                 let val = args.next().ok_or("Missing value for --pan (expected X,Y)")?;
@@ -1593,7 +1600,10 @@ fn main() -> Result {
             "iso-hex-renderer",
             renderer_mode.preferred_gpu(),
             Box::new(move |context, commands| {
-                Ok(Box::new(App::new(context, commands, lighting_mode, renderer_mode, shadow_3d_mode, impostor_shading, initial_yaw_deg, debug_world, supersample)?))
+                let mut app = App::new(context, commands, lighting_mode, renderer_mode, shadow_3d_mode, impostor_shading, initial_yaw_deg, debug_world, supersample)?;
+                app.zoom = zoom;
+                app.camera_offset = pan;
+                Ok(Box::new(app))
             }),
         )
     } else {
