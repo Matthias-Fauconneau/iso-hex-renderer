@@ -44,8 +44,7 @@ fn vertex(in: VertexInput) -> VertexOutput {
         in.center_offset.x * c + in.center_offset.y * s,
         -in.center_offset.x * s + in.center_offset.y * c,
     );
-    let sun_horiz = u.sun_dir.xz / max(u.sun_dir.y, 0.15);
-    let projected_center = in.caster_pos.xz + rot_offset - sun_horiz * (in.caster_height * 0.5);
+    let projected_center = in.caster_pos.xz + rot_offset;
     let world_xz = projected_center + in.corner * in.quad_size;
 
     // Map world XZ into [-1, 1] NDC for the shadow buffer render target
@@ -80,7 +79,7 @@ fn fragment(in: VertexOutput) -> @location(0) f32 {
     // 1. Sample Sun-View Caster BC5 (R = SDF with 0.5 edge, G = dilated sun-view world Y)
     let caster_sample = textureSample(textures[in.sdf_tex_id], linear_sampler, rot_uv);
     let sdf = caster_sample.r;
-    let caster_top_y = in.caster_base_y + in.caster_height + caster_sample.g;
+    let caster_top_y = in.caster_base_y + caster_sample.g;
 
     // 2. Sample Receiver World Y (0.0 if flat ground plane)
     var receiver_y = 0.0;
