@@ -766,6 +766,23 @@ fn load_glb_variant(
 
 impl Mesh3dRenderer {
     pub fn new(context: &Context, commands: &mut Commands, asset_root: &Path) -> Result<Self> {
+        Self::new_from_subdir(context, commands, asset_root, "3d")
+    }
+
+    pub fn new_impostors(
+        context: &Context,
+        commands: &mut Commands,
+        asset_root: &Path,
+    ) -> Result<Self> {
+        Self::new_from_subdir(context, commands, asset_root, "impostors")
+    }
+
+    pub fn new_from_subdir(
+        context: &Context,
+        commands: &mut Commands,
+        asset_root: &Path,
+        subdir: &str,
+    ) -> Result<Self> {
         let device = &context.device;
         let module = mesh3d::Shader::load(device)?;
 
@@ -865,7 +882,7 @@ impl Mesh3dRenderer {
 
         let white_view = upload_rgba_image(context, commands, 1, 1, &[255, 255, 255, 255])?;
 
-        let glb_root = asset_root.join("3d");
+        let glb_root = asset_root.join(subdir);
         let mut variants = Vec::with_capacity(TILE_VARIANT_DIRS.len());
         for &name in &TILE_VARIANT_DIRS {
             let glb_path = glb_root.join(format!("{name}.glb"));

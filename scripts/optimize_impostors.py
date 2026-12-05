@@ -19,6 +19,7 @@ from pathlib import Path
 
 GLB_MAGIC = 0x46546C67  # "glTF"
 CHUNK_JSON = 0x4E4F534A  # "JSON"
+CHUNK_BIN = 0x004E4942   # "BIN\0"
 
 
 @dataclass(frozen=True)
@@ -101,6 +102,80 @@ def compute_ratio(src_tris: int, target_tris: int, fixed_ratio: float | None) ->
     return max(1e-5, min(1.0, target_tris / src_tris))
 
 
+def prune_empty_primitives(path: Path) -> None:
+    """Remove 0-triangle primitives and 0-count accessors emitted by aggressive simplification."""
+    with path.open("rb") as f:
+        magic, version, _ = struct.unpack("<III", f.read(12))
+        if magic != GLB_MAGIC or version != 2:
+            return
+        json_len, json_type = struct.unpack("<II", f.read(8))
+        if json_type != CHUNK_JSON:
+            return
+        gltf = json.loads(f.read(json_len))
+        bin_len, bin_type = struct.unpack("<II", f.read(8))
+        if bin_type != CHUNK_BIN:
+            return
+        bin_data = f.read(bin_len)
+
+    accessors = gltf.get("accessors", [])
+    has_empty = any(acc.get("count", 0) == 0 for acc in accessors)
+    if not has_empty:
+        return
+
+    for mesh in gltf.get("meshes", []):
+        kept = []
+        for prim in mesh.get("primitives", []):
+            idx_acc = prim.get("indices")
+            pos_acc = prim.get("attributes", {}).get("POSITION")
+            if idx_acc is not None and accessors[idx_acc].get("count", 0) == 0:
+                continue
+            if pos_acc is not None and accessors[pos_acc].get("count", 0) == 0:
+                continue
+            kept.append(prim)
+        mesh["primitives"] = kept
+
+    remap: dict[int, int] = {}
+    new_accessors = []
+    for old_idx, acc in enumerate(accessors):
+        if acc.get("count", 0) > 0:
+            remap[old_idx] = len(new_accessors)
+            new_accessors.append(acc)
+    gltf["accessors"] = new_accessors
+
+    for mesh in gltf.get("meshes", []):
+        for prim in mesh.get("primitives", []):
+            if "indices" in prim:
+                prim["indices"] = remap[prim["indices"]]
+            attrs = prim.get("attributes", {})
+            for k, v in list(attrs.items()):
+                attrs[k] = remap[v]
+            for tgt in prim.get("targets") or []:
+                for k, v in list(tgt.items()):
+                    tgt[k] = remap[v]
+    for skin in gltf.get("skins", []):
+        if "inverseBindMatrices" in skin:
+            skin["inverseBindMatrices"] = remap[skin["inverseBindMatrices"]]
+    for anim in gltf.get("animations", []):
+        for sampler in anim.get("samplers", []):
+            if "input" in sampler:
+                sampler["input"] = remap[sampler["input"]]
+            if "output" in sampler:
+                sampler["output"] = remap[sampler["output"]]
+
+    json_bytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
+    json_bytes += b" " * ((4 - len(json_bytes) % 4) % 4)
+    bin_pad = (4 - len(bin_data) % 4) % 4
+    total_len = 12 + 8 + len(json_bytes) + 8 + len(bin_data) + bin_pad
+    with path.open("wb") as f:
+        f.write(struct.pack("<III", GLB_MAGIC, 2, total_len))
+        f.write(struct.pack("<II", len(json_bytes), CHUNK_JSON))
+        f.write(json_bytes)
+        f.write(struct.pack("<II", len(bin_data) + bin_pad, CHUNK_BIN))
+        f.write(bin_data)
+        if bin_pad:
+            f.write(b"\x00" * bin_pad)
+
+
 def optimize_one(
     src: Path,
     dst: Path,
@@ -155,6 +230,7 @@ def optimize_one(
     cmd[-1] = str(tmp_dst)
     try:
         subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        prune_empty_primitives(tmp_dst)
         tmp_dst.replace(dst)
     except subprocess.CalledProcessError as exc:
         tmp_dst.unlink(missing_ok=True)

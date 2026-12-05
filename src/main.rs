@@ -80,14 +80,20 @@ enum RendererMode {
     Sprite,
     Scatter,
     Mesh3d,
+    Impostor3d,
 }
 
 impl RendererMode {
+    fn is_3d(self) -> bool {
+        matches!(self, Self::Mesh3d | Self::Impostor3d)
+    }
+
     fn next(self) -> Self {
         match self {
             Self::Sprite => Self::Scatter,
             Self::Scatter => Self::Mesh3d,
-            Self::Mesh3d => Self::Sprite,
+            Self::Mesh3d => Self::Impostor3d,
+            Self::Impostor3d => Self::Sprite,
         }
     }
 
@@ -96,6 +102,7 @@ impl RendererMode {
             Self::Sprite => "sprite",
             Self::Scatter => "scatter",
             Self::Mesh3d => "3d",
+            Self::Impostor3d => "impostor",
         }
     }
 
@@ -104,8 +111,9 @@ impl RendererMode {
             "sprite" | "sprites" => Ok(Self::Sprite),
             "scatter" => Ok(Self::Scatter),
             "3d" | "mesh3d" => Ok(Self::Mesh3d),
+            "impostor" | "impostors" | "impostor3d" | "3d-impostor" => Ok(Self::Impostor3d),
             _ => Err(format!(
-                "Invalid --renderer '{s}'. Expected one of: sprite, scatter, 3d"
+                "Invalid --renderer '{s}'. Expected one of: sprite, scatter, 3d, impostor"
             )),
         }
     }
@@ -135,6 +143,7 @@ impl YawTransition {
 struct App {
     renderer: HexRenderer,
     mesh3d_renderer: Option<Mesh3dRenderer>,
+    impostor_renderer: Option<Mesh3dRenderer>,
     renderer_mode: RendererMode,
     cells: Vec<HexCell>,
     debug_world: bool,
@@ -214,6 +223,15 @@ impl App {
         } else {
             None
         };
+        let impostor_renderer = if renderer_mode == RendererMode::Impostor3d {
+            Some(Mesh3dRenderer::new_impostors(
+                context,
+                commands,
+                Path::new("assets"),
+            )?)
+        } else {
+            None
+        };
         let cells = if debug_world {
             build_debug_grid(DEFAULT_WORLD_RADIUS)
         } else {
@@ -232,6 +250,7 @@ impl App {
         Ok(Self {
             renderer,
             mesh3d_renderer,
+            impostor_renderer,
             renderer_mode,
             cells,
             debug_world,
@@ -243,7 +262,7 @@ impl App {
             free_yaw: drag_angle,
             yaw_transition: None,
             dragging: false,
-            rotating: !is_exact_step && renderer_mode != RendererMode::Mesh3d,
+            rotating: !is_exact_step && !renderer_mode.is_3d(),
             drag_angle,
             last_pointer: None,
             sun_dir,
@@ -257,7 +276,7 @@ impl App {
         } else {
             match &self.yaw_transition {
                 Some(tr) => tr.current_angle(now),
-                None if self.renderer_mode == RendererMode::Mesh3d => self.free_yaw,
+                None if self.renderer_mode.is_3d() => self.free_yaw,
                 None => (self.view_yaw_index as f32) * FRAC_PI_3,
             }
         }
@@ -270,7 +289,7 @@ impl App {
         let now = Instant::now();
         let from_angle = self.current_view_angle(now);
         self.rotating = false;
-        if self.renderer_mode == RendererMode::Mesh3d {
+        if self.renderer_mode.is_3d() {
             let base_target = match &self.yaw_transition {
                 Some(tr) => tr.to_angle,
                 None => self.free_yaw,
@@ -361,15 +380,30 @@ impl Widget for App {
             screen_camera_offset[1] * viewport_scale * self.zoom,
         ];
 
-        if self.renderer_mode == RendererMode::Mesh3d {
-            if self.mesh3d_renderer.is_none() {
-                self.mesh3d_renderer = Some(Mesh3dRenderer::new(
-                    context,
-                    commands,
-                    Path::new("assets"),
-                )?);
-            }
-            let mesh3d = self.mesh3d_renderer.as_ref().unwrap();
+        if self.renderer_mode.is_3d() {
+            let mesh3d = match self.renderer_mode {
+                RendererMode::Mesh3d => {
+                    if self.mesh3d_renderer.is_none() {
+                        self.mesh3d_renderer = Some(Mesh3dRenderer::new(
+                            context,
+                            commands,
+                            Path::new("assets"),
+                        )?);
+                    }
+                    self.mesh3d_renderer.as_ref().unwrap()
+                }
+                RendererMode::Impostor3d => {
+                    if self.impostor_renderer.is_none() {
+                        self.impostor_renderer = Some(Mesh3dRenderer::new_impostors(
+                            context,
+                            commands,
+                            Path::new("assets"),
+                        )?);
+                    }
+                    self.impostor_renderer.as_ref().unwrap()
+                }
+                _ => unreachable!(),
+            };
             let sun_dir_3d = [self.sun_dir[0], self.sun_dir[1], -self.sun_dir[2]];
             let view_proj = build_iso_ortho_view_proj(
                 width,
@@ -708,7 +742,7 @@ impl Widget for App {
                 } else if self.rotating {
                     self.rotating = false;
                     self.last_pointer = if self.dragging { Some(position) } else { None };
-                    if self.renderer_mode == RendererMode::Mesh3d {
+                    if self.renderer_mode.is_3d() {
                         self.free_yaw = self.drag_angle;
                         self.yaw_transition = None;
                     } else {
@@ -770,9 +804,9 @@ impl Widget for App {
                         let now = Instant::now();
                         let cur_angle = self.current_view_angle(now);
                         let next_mode = self.renderer_mode.next();
-                        if next_mode == RendererMode::Mesh3d {
+                        if next_mode.is_3d() {
                             self.free_yaw = cur_angle;
-                        } else if self.renderer_mode == RendererMode::Mesh3d {
+                        } else if self.renderer_mode.is_3d() {
                             let nearest_step = (cur_angle / FRAC_PI_3).round() as isize;
                             self.view_yaw_index = nearest_step.rem_euclid(6) as usize;
                         }
@@ -1032,7 +1066,7 @@ fn main() -> Result {
                        -i, --interactive                 Launch interactive window (default: headless output.png)\n  \
                        -l, --list-tiles                  List used tile variants after resolving the grid and exit\n  \
                            --mode <MODE>                 Lighting mode: albedo, diffuse-only, shadowed (default: shadowed)\n  \
-                           --renderer <MODE>             Renderer: sprite, scatter, 3d (default: sprite)\n  \
+                           --renderer <MODE>             Renderer: sprite, scatter, 3d, impostor (default: sprite)\n  \
                            --yaw <DEG>                   Initial view yaw in degrees (default: 0)\n  \
                            --debug-world                 Load the debug colored primitive world instead of mangroves\n  \
                            --no-supersample              Disable 2x2 supersampling in the standard renderer\n  \
@@ -1044,7 +1078,7 @@ fn main() -> Result {
                        q / e / Right-drag                Rotate view yaw\n  \
                        + / - / Scroll                    Zoom\n  \
                        m                                 Cycle lighting mode\n  \
-                       r                                 Cycle renderer (sprite / scatter / 3d)\n  \
+                       r                                 Cycle renderer (sprite / scatter / 3d / impostor)\n  \
                        f                                 Toggle 2x2 supersampling\n  \
                        t                                 Toggle debug primitive world"
                 );
@@ -1067,7 +1101,7 @@ fn main() -> Result {
             "--renderer" => {
                 let val = args
                     .next()
-                    .ok_or("Missing value for --renderer (expected: sprite, scatter, 3d)")?;
+                    .ok_or("Missing value for --renderer (expected: sprite, scatter, 3d, impostor)")?;
                 renderer_mode = RendererMode::parse(&val)?;
             }
             _ if arg.starts_with("--renderer=") => {
@@ -1214,9 +1248,11 @@ mod tests {
         assert_eq!(RendererMode::parse("sprite").unwrap(), RendererMode::Sprite);
         assert_eq!(RendererMode::parse("scatter").unwrap(), RendererMode::Scatter);
         assert_eq!(RendererMode::parse("3d").unwrap(), RendererMode::Mesh3d);
+        assert_eq!(RendererMode::parse("impostor").unwrap(), RendererMode::Impostor3d);
         assert_eq!(RendererMode::Sprite.next(), RendererMode::Scatter);
         assert_eq!(RendererMode::Scatter.next(), RendererMode::Mesh3d);
-        assert_eq!(RendererMode::Mesh3d.next(), RendererMode::Sprite);
+        assert_eq!(RendererMode::Mesh3d.next(), RendererMode::Impostor3d);
+        assert_eq!(RendererMode::Impostor3d.next(), RendererMode::Sprite);
     }
 
     #[test]
