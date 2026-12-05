@@ -114,6 +114,8 @@ struct MeshPrimitive {
 
 pub struct Mesh3dVariant {
     primitives: Vec<MeshPrimitive>,
+    bounds_min: [f32; 3],
+    bounds_max: [f32; 3],
 }
 
 pub struct Mesh3dCell {
@@ -540,6 +542,8 @@ fn load_glb_variant(
     }
 
     let mut primitives = Vec::new();
+    let mut bounds_min = [f32::INFINITY; 3];
+    let mut bounds_max = [f32::NEG_INFINITY; 3];
 
     #[allow(clippy::too_many_arguments)]
     fn visit_node(
@@ -552,6 +556,8 @@ fn load_glb_variant(
         tex_views: &[Arc<ImageView>],
         white_view: &Arc<ImageView>,
         primitives: &mut Vec<MeshPrimitive>,
+        bounds_min: &mut [f32; 3],
+        bounds_max: &mut [f32; 3],
     ) -> Result<()> {
         let world = mat4_mul(parent, node.transform().matrix());
 
@@ -562,6 +568,13 @@ fn load_glb_variant(
                     continue;
                 };
                 let positions: Vec<[f32; 3]> = pos_iter.collect();
+                for &p in &positions {
+                    let wp = mat4_mul_point(world, p);
+                    for k in 0..3 {
+                        bounds_min[k] = bounds_min[k].min(wp[k]);
+                        bounds_max[k] = bounds_max[k].max(wp[k]);
+                    }
+                }
                 let normals: Vec<[f32; 3]> = reader
                     .read_normals()
                     .map(|it| it.collect())
@@ -688,6 +701,8 @@ fn load_glb_variant(
                 tex_views,
                 white_view,
                 primitives,
+                bounds_min,
+                bounds_max,
             )?;
         }
         Ok(())
@@ -705,11 +720,17 @@ fn load_glb_variant(
                 &tex_views,
                 white_view,
                 &mut primitives,
+                &mut bounds_min,
+                &mut bounds_max,
             )?;
         }
     }
 
-    Ok(Mesh3dVariant { primitives })
+    Ok(Mesh3dVariant {
+        primitives,
+        bounds_min,
+        bounds_max,
+    })
 }
 
 impl Mesh3dRenderer {
@@ -840,27 +861,38 @@ impl Mesh3dRenderer {
         })
     }
 
-    pub fn render(
+    fn build_culled_instances(
         &self,
         context: &Context,
-        commands: &mut Commands,
-        target: Arc<ImageView>,
-        uniforms: &Mesh3dUniforms,
         cells: &[Mesh3dCell],
-        scene_key: u64,
-    ) -> Result {
-        // Bucket instances by variant_index for instanced drawing per primitive.
+        glb_to_world: f32,
+        view_proj: [[f32; 4]; 4],
+    ) -> Result<(Option<Subbuffer<[Mesh3dInstance]>>, Vec<(usize, u32, u32)>)> {
         let mut buckets: Vec<Vec<Mesh3dInstance>> = vec![Vec::new(); self.variants.len()];
+        let mut total = 0usize;
         for cell in cells {
-            if let Some(bucket) = buckets.get_mut(cell.variant_index) {
-                bucket.push(Mesh3dInstance {
-                    inst_world_pos: cell.world_pos,
-                    inst_yaw_radians: -(cell.yaw_index as f32) * FRAC_PI_3,
-                });
+            let Some(variant) = self.variants.get(cell.variant_index) else {
+                continue;
+            };
+            let yaw_radians = -(cell.yaw_index as f32) * FRAC_PI_3;
+            if !aabb_intersects_clip_xy(
+                variant.bounds_min,
+                variant.bounds_max,
+                cell.world_pos,
+                yaw_radians,
+                glb_to_world,
+                view_proj,
+            ) {
+                continue;
             }
+            buckets[cell.variant_index].push(Mesh3dInstance {
+                inst_world_pos: cell.world_pos,
+                inst_yaw_radians: yaw_radians,
+            });
+            total += 1;
         }
 
-        let mut flat_instances = Vec::with_capacity(cells.len());
+        let mut flat_instances = Vec::with_capacity(total);
         let mut ranges: Vec<(usize, u32, u32)> = Vec::new();
         for (variant_idx, bucket) in buckets.into_iter().enumerate() {
             if bucket.is_empty() {
@@ -877,6 +909,20 @@ impl Mesh3dRenderer {
         } else {
             None
         };
+        Ok((instance_vb, ranges))
+    }
+
+    pub fn render(
+        &self,
+        context: &Context,
+        commands: &mut Commands,
+        target: Arc<ImageView>,
+        uniforms: &Mesh3dUniforms,
+        cells: &[Mesh3dCell],
+        scene_key: u64,
+    ) -> Result {
+        let (main_instance_vb, main_ranges) =
+            self.build_culled_instances(context, cells, uniforms.glb_to_world, uniforms.view_proj)?;
 
         let u_buf = from_iter(context, BufferUsage::UNIFORM_BUFFER, [*uniforms])?;
         let u_info = DescriptorBufferInfo {
@@ -917,9 +963,15 @@ impl Mesh3dRenderer {
                     .collect(),
                 )?;
 
-            if let Some(inst_vb) = &instance_vb {
+            let (shadow_instance_vb, shadow_ranges) = self.build_culled_instances(
+                context,
+                cells,
+                uniforms.glb_to_world,
+                uniforms.shadow_view_proj,
+            )?;
+            if let Some(inst_vb) = &shadow_instance_vb {
                 let mut current_cull: Option<bool> = None;
-                for &(variant_idx, first_inst, inst_count) in &ranges {
+                for &(variant_idx, first_inst, inst_count) in &shadow_ranges {
                     for prim in &self.variants[variant_idx].primitives {
                         if current_cull != Some(true) {
                             commands.bind_pipeline_graphics(self.shadow_cull_none.clone())?;
@@ -1020,9 +1072,9 @@ impl Mesh3dRenderer {
                 .collect(),
             )?;
 
-        if let Some(inst_vb) = &instance_vb {
+        if let Some(inst_vb) = &main_instance_vb {
             let mut current_cull: Option<bool> = None;
-            for &(variant_idx, first_inst, inst_count) in &ranges {
+            for &(variant_idx, first_inst, inst_count) in &main_ranges {
                 for prim in &self.variants[variant_idx].primitives {
                     if current_cull != Some(prim.double_sided) {
                         let pipe = if prim.double_sided {
@@ -1052,5 +1104,81 @@ impl Mesh3dRenderer {
 
         commands.end_rendering()?;
         Ok(())
+    }
+}
+
+fn mat4_mul_point(m: [[f32; 4]; 4], p: [f32; 3]) -> [f32; 3] {
+    [
+        m[0][0] * p[0] + m[1][0] * p[1] + m[2][0] * p[2] + m[3][0],
+        m[0][1] * p[0] + m[1][1] * p[1] + m[2][1] * p[2] + m[3][1],
+        m[0][2] * p[0] + m[1][2] * p[1] + m[2][2] * p[2] + m[3][2],
+    ]
+}
+
+fn aabb_intersects_clip_xy(
+    bounds_min: [f32; 3],
+    bounds_max: [f32; 3],
+    world_pos: [f32; 3],
+    yaw_radians: f32,
+    glb_to_world: f32,
+    view_proj: [[f32; 4]; 4],
+) -> bool {
+    if bounds_min[0] > bounds_max[0] {
+        return false;
+    }
+    let (sin_y, cos_y) = yaw_radians.sin_cos();
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for ix in 0..2 {
+        let lx = if ix == 0 { bounds_min[0] } else { bounds_max[0] };
+        for iy in 0..2 {
+            let ly = if iy == 0 { bounds_min[1] } else { bounds_max[1] };
+            for iz in 0..2 {
+                let lz = if iz == 0 { bounds_min[2] } else { bounds_max[2] };
+                let wx = (lx * cos_y + lz * sin_y) * glb_to_world + world_pos[0];
+                let wy = ly * glb_to_world + world_pos[1];
+                let wz = (-lx * sin_y + lz * cos_y) * glb_to_world + world_pos[2];
+                let cx = view_proj[0][0] * wx
+                    + view_proj[1][0] * wy
+                    + view_proj[2][0] * wz
+                    + view_proj[3][0];
+                let cy = view_proj[0][1] * wx
+                    + view_proj[1][1] * wy
+                    + view_proj[2][1] * wz
+                    + view_proj[3][1];
+                let cw = view_proj[0][3] * wx
+                    + view_proj[1][3] * wy
+                    + view_proj[2][3] * wz
+                    + view_proj[3][3];
+                if cw <= 0.0 {
+                    return true;
+                }
+                let nx = cx / cw;
+                let ny = cy / cw;
+                min_x = min_x.min(nx);
+                max_x = max_x.max(nx);
+                min_y = min_y.min(ny);
+                max_y = max_y.max(ny);
+            }
+        }
+    }
+    max_x >= -1.0 && min_x <= 1.0 && max_y >= -1.0 && min_y <= 1.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aabb_culls_offscreen_tiles_and_keeps_overlapping() {
+        let vp = mat4_identity();
+        let bmin = [-1.0, 0.0, -1.0];
+        let bmax = [1.0, 2.0, 1.0];
+        assert!(aabb_intersects_clip_xy(bmin, bmax, [0.0, 0.0, 0.0], 0.0, 0.5, vp));
+        assert!(aabb_intersects_clip_xy(bmin, bmax, [1.4, 0.0, 0.0], 0.0, 0.5, vp));
+        assert!(!aabb_intersects_clip_xy(bmin, bmax, [2.0, 0.0, 0.0], 0.0, 0.5, vp));
+        assert!(!aabb_intersects_clip_xy(bmin, bmax, [0.0, -3.0, 0.0], 0.0, 0.5, vp));
     }
 }

@@ -571,18 +571,31 @@ fn compute_ortho_fit(
         )
     };
 
-    let width = ((fit_max_x - fit_min_x) * ppu).ceil().max(1.0) as u32;
-    let height = ((fit_max_y - fit_min_y) * ppu).ceil().max(1.0) as u32;
+    let min_px_x = (fit_min_x * ppu).floor();
+    let mut max_px_x = (fit_max_x * ppu).ceil().max(min_px_x + 1.0);
+    if ((max_px_x - min_px_x) as i32) & 1 != 0 {
+        max_px_x += 1.0;
+    }
+    let min_px_y = (fit_min_y * ppu).floor();
+    let mut max_px_y = (fit_max_y * ppu).ceil().max(min_px_y + 1.0);
+    if ((max_px_y - min_px_y) as i32) & 1 != 0 {
+        max_px_y += 1.0;
+    }
+
+    let width = (max_px_x - min_px_x) as u32;
+    let height = (max_px_y - min_px_y) as u32;
     let exact_world_width = (width as f32) / ppu;
     let exact_world_height = (height as f32) / ppu;
-    let center_vx = 0.5 * (fit_min_x + fit_max_x);
-    let center_vy = 0.5 * (fit_min_y + fit_max_y);
+    let center_px_x = 0.5 * (min_px_x + max_px_x);
+    let center_px_y = 0.5 * (min_px_y + max_px_y);
+    let center_vx = center_px_x / ppu;
+    let center_vy = center_px_y / ppu;
 
     OrthoFit {
         width,
         height,
         base_resolution,
-        center_offset_px: [center_vx * ppu, -center_vy * ppu],
+        center_offset_px: [center_px_x, -center_px_y],
         exact_world_width,
         exact_world_height,
         center_vx,
@@ -2476,7 +2489,7 @@ mod tests {
         let albedo = image::open(tmp_dir.join("tile-0,45-albedo.png"))
             .unwrap()
             .to_rgba8();
-        assert_eq!(albedo.dimensions(), (543, 516));
+        assert_eq!(albedo.dimensions(), (544, 516));
         let opaque_count = albedo.pixels().filter(|p| p[3] > 0).count();
         assert!(opaque_count > 100_000, "albedo too empty: {opaque_count}");
 
@@ -2506,5 +2519,53 @@ mod tests {
         assert!(lit > 10_000 && dark > 10_000, "shadow missing lit/dark contrast: {lit}/{dark}");
 
         let _ = fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn compute_ortho_fit_rounds_down_min_and_uses_integer_offset() {
+        let points = [
+            [-1.37f32, 0.13, -1.19],
+            [1.41, 2.83, 1.27],
+            [-0.42, 1.07, 0.93],
+            [0.88, 0.31, -0.77],
+        ];
+        let base_resolution = 512u32;
+        let ortho_scale = 1.0f32 / 12.0;
+        let rotation =
+            Quat::from_rotation_y(15.0f32.to_radians()).mul(Quat::from_rotation_x(-45.0f32.to_radians()));
+
+        let fit = compute_ortho_fit(&points, rotation, base_resolution, Some(ortho_scale));
+
+        assert_eq!(fit.width % 2, 0, "width must be even: {}", fit.width);
+        assert_eq!(fit.height % 2, 0, "height must be even: {}", fit.height);
+        assert_eq!(
+            fit.center_offset_px[0].fract(),
+            0.0,
+            "center_offset_px[0] must be integer: {}",
+            fit.center_offset_px[0]
+        );
+        assert_eq!(
+            fit.center_offset_px[1].fract(),
+            0.0,
+            "center_offset_px[1] must be integer: {}",
+            fit.center_offset_px[1]
+        );
+
+        let inv_rot = rotation.inverse();
+        let ppu = (base_resolution as f32) * ortho_scale;
+        let nom_half = 0.5 / ortho_scale;
+        let mut fit_min_x = -nom_half;
+        let mut fit_min_y = -nom_half;
+        for &p in &points {
+            let v = inv_rot.rotate_vec3(p);
+            fit_min_x = fit_min_x.min(v[0]);
+            fit_min_y = fit_min_y.min(v[1]);
+        }
+        let expected_min_px_x = (fit_min_x * ppu).floor();
+        let expected_min_px_y = (fit_min_y * ppu).floor();
+        let actual_min_px_x = fit.center_vx * ppu - 0.5 * fit.width as f32;
+        let actual_min_px_y = fit.center_vy * ppu - 0.5 * fit.height as f32;
+        assert!((actual_min_px_x - expected_min_px_x).abs() < 1e-4);
+        assert!((actual_min_px_y - expected_min_px_y).abs() < 1e-4);
     }
 }

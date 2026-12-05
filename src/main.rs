@@ -446,7 +446,10 @@ impl Widget for App {
             let sy_scale = scatter_h as f32 / height;
             let scatter_tile_px = tile_px * sx_scale;
             let scatter_y_scale = y_scale * sy_scale;
-            let scatter_cam_off = [cam_off_px[0] * sx_scale, cam_off_px[1] * sy_scale];
+            let scatter_cam_off = [
+                (cam_off_px[0] * sx_scale).round(),
+                (cam_off_px[1] * sy_scale).round(),
+            ];
 
             let mut tiles_a = Vec::with_capacity(self.cells.len());
             let mut tiles_b = Vec::with_capacity(self.cells.len());
@@ -481,51 +484,80 @@ impl Widget for App {
 
                 let meta_scale_a = scatter_tile_px / tex_a.base_resolution.max(1) as f32;
                 let meta_scale_b = scatter_tile_px / tex_b.base_resolution.max(1) as f32;
+                let sprite_size_a = [
+                    tex_a.width as f32 * meta_scale_a,
+                    tex_a.height as f32 * meta_scale_a,
+                ];
+                let center_offset_a = [
+                    tex_a.center_offset_px[0] * meta_scale_a,
+                    tex_a.center_offset_px[1] * meta_scale_a,
+                ];
+                if scatter_tile_visible(
+                    [sx, sy],
+                    sprite_size_a,
+                    center_offset_a,
+                    cell.caster_height,
+                    scatter_y_scale,
+                    sin,
+                    delta_a,
+                    scatter_cam_off,
+                    scatter_w as f32,
+                    scatter_h as f32,
+                ) {
+                    tiles_a.push(ScatterTile {
+                        screen_pos: [sx, sy],
+                        sprite_size: sprite_size_a,
+                        world_pos: view_world_pos,
+                        yaw_radians,
+                        center_offset: center_offset_a,
+                        tex_size: [tex_a.width, tex_a.height],
+                        tex_ids: [
+                            tex_a.albedo_id,
+                            tex_a.normal_id,
+                            tex_a.height_id,
+                            tex_a.shadow_ids[cell.yaw_index % 6],
+                        ],
+                    });
+                }
 
-                tiles_a.push(ScatterTile {
-                    screen_pos: [sx, sy],
-                    sprite_size: [
-                        tex_a.width as f32 * meta_scale_a,
-                        tex_a.height as f32 * meta_scale_a,
-                    ],
-                    world_pos: view_world_pos,
-                    yaw_radians,
-                    center_offset: [
-                        tex_a.center_offset_px[0] * meta_scale_a,
-                        tex_a.center_offset_px[1] * meta_scale_a,
-                    ],
-                    tex_size: [tex_a.width, tex_a.height],
-                    tex_ids: [
-                        tex_a.albedo_id,
-                        tex_a.normal_id,
-                        tex_a.height_id,
-                        tex_a.shadow_ids[cell.yaw_index % 6],
-                    ],
-                });
-
-                tiles_b.push(ScatterTile {
-                    screen_pos: [sx, sy],
-                    sprite_size: [
-                        tex_b.width as f32 * meta_scale_b,
-                        tex_b.height as f32 * meta_scale_b,
-                    ],
-                    world_pos: view_world_pos,
-                    yaw_radians,
-                    center_offset: [
-                        tex_b.center_offset_px[0] * meta_scale_b,
-                        tex_b.center_offset_px[1] * meta_scale_b,
-                    ],
-                    tex_size: [tex_b.width, tex_b.height],
-                    tex_ids: [
-                        tex_b.albedo_id,
-                        tex_b.normal_id,
-                        tex_b.height_id,
-                        tex_b.shadow_ids[cell.yaw_index % 6],
-                    ],
-                });
+                let sprite_size_b = [
+                    tex_b.width as f32 * meta_scale_b,
+                    tex_b.height as f32 * meta_scale_b,
+                ];
+                let center_offset_b = [
+                    tex_b.center_offset_px[0] * meta_scale_b,
+                    tex_b.center_offset_px[1] * meta_scale_b,
+                ];
+                if scatter_tile_visible(
+                    [sx, sy],
+                    sprite_size_b,
+                    center_offset_b,
+                    cell.caster_height,
+                    scatter_y_scale,
+                    sin,
+                    delta_b,
+                    scatter_cam_off,
+                    scatter_w as f32,
+                    scatter_h as f32,
+                ) {
+                    tiles_b.push(ScatterTile {
+                        screen_pos: [sx, sy],
+                        sprite_size: sprite_size_b,
+                        world_pos: view_world_pos,
+                        yaw_radians,
+                        center_offset: center_offset_b,
+                        tex_size: [tex_b.width, tex_b.height],
+                        tex_ids: [
+                            tex_b.albedo_id,
+                            tex_b.normal_id,
+                            tex_b.height_id,
+                            tex_b.shadow_ids[cell.yaw_index % 6],
+                        ],
+                    });
+                }
             }
 
-            let make_uniforms = |delta: f32, view_tie: u32| ScatterUniforms {
+            let make_uniforms = |delta: f32, view_tie: u32, tile_count: u32| ScatterUniforms {
                 viewport_size: [scatter_w, scatter_h],
                 camera_offset: scatter_cam_off,
                 world_to_shadow_uv,
@@ -538,14 +570,14 @@ impl Widget for App {
                 ground_ambient: [0.28, 0.24, 0.18],
                 sin_pitch: sin,
                 rot_sin_cos: [delta.sin(), delta.cos()],
-                tile_count: tiles_a.len() as u32,
+                tile_count,
                 view_tie,
             };
 
             let tie_a = if transition_blend < 0.5 { 0 } else { 1 };
             let tie_b = 1 - tie_a;
-            let uniforms_a = make_uniforms(delta_a, tie_a);
-            let uniforms_b = make_uniforms(delta_b, tie_b);
+            let uniforms_a = make_uniforms(delta_a, tie_a, tiles_a.len() as u32);
+            let uniforms_b = make_uniforms(delta_b, tie_b, tiles_b.len() as u32);
 
             self.renderer.render_scatter(
                 context,
@@ -1078,4 +1110,65 @@ mod tests {
         assert_eq!(RendererMode::Scatter.next(), RendererMode::Mesh3d);
         assert_eq!(RendererMode::Mesh3d.next(), RendererMode::Sprite);
     }
+
+    #[test]
+    fn scatter_culls_offscreen_tiles_and_keeps_overlapping() {
+        let vp_w = 800.0;
+        let vp_h = 600.0;
+        let size = [100.0, 100.0];
+        let off = [0.0, 0.0];
+        let sin_p = std::f32::consts::FRAC_1_SQRT_2;
+        assert!(scatter_tile_visible([0.0, 0.0], size, off, 2.0, 40.0, sin_p, 0.0, [0.0, 0.0], vp_w, vp_h));
+        assert!(scatter_tile_visible([440.0, 0.0], size, off, 2.0, 40.0, sin_p, 0.0, [0.0, 0.0], vp_w, vp_h));
+        assert!(!scatter_tile_visible([460.0, 0.0], size, off, 2.0, 40.0, sin_p, 0.0, [0.0, 0.0], vp_w, vp_h));
+        assert!(!scatter_tile_visible([0.0, 400.0], size, off, 2.0, 40.0, sin_p, 0.0, [0.0, 0.0], vp_w, vp_h));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scatter_tile_visible(
+    screen_pos: [f32; 2],
+    sprite_size: [f32; 2],
+    center_offset: [f32; 2],
+    max_local_y: f32,
+    y_scale: f32,
+    sin_pitch: f32,
+    delta: f32,
+    cam_off: [f32; 2],
+    vp_w: f32,
+    vp_h: f32,
+) -> bool {
+    let half_w = 0.5 * sprite_size[0];
+    let half_h = 0.5 * sprite_size[1];
+    let (sin_d, cos_d) = delta.sin_cos();
+    let vp_half_x = 0.5 * vp_w;
+    let vp_half_y = 0.5 * vp_h;
+    let inv_sin_p = 1.0 / sin_pitch.max(1e-4);
+
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+
+    for sx_sign in [-1.0f32, 1.0] {
+        let gx0 = center_offset[0] + sx_sign * half_w;
+        for sy_sign in [-1.0f32, 1.0] {
+            let local_y_base = center_offset[1] + sy_sign * half_h;
+            for local_y in [0.0f32, max_local_y.max(0.0)] {
+                let y_lift = local_y * y_scale;
+                let gy0 = local_y_base + y_lift;
+                let uy = gy0 * inv_sin_p;
+                let rx0 = gx0 * cos_d - uy * sin_d;
+                let ry0 = (gx0 * sin_d + uy * cos_d) * sin_pitch - y_lift;
+                let dst_x = screen_pos[0] + rx0 - cam_off[0] + vp_half_x;
+                let dst_y = screen_pos[1] + ry0 - cam_off[1] + vp_half_y;
+                min_x = min_x.min(dst_x);
+                max_x = max_x.max(dst_x);
+                min_y = min_y.min(dst_y);
+                max_y = max_y.max(dst_y);
+            }
+        }
+    }
+
+    max_x >= 0.0 && min_x < vp_w && max_y >= 0.0 && min_y < vp_h
 }
