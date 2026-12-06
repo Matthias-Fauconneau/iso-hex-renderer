@@ -420,7 +420,9 @@ impl App {
         let is_rotating = self.rotating || self.yaw_transition.is_some();
         let proj_angle_a = -(frame.yaw_a_idx as f32) * FRAC_PI_3;
         let proj_angle_b = -(frame.yaw_b_idx as f32) * FRAC_PI_3;
-        let use_proj = !is_rotating && use_intra && self.impostor_shading != ImpostorShadingMode::Mesh;
+        let use_proj = (!is_rotating || self.impostor_shading == ImpostorShadingMode::ProjCheckDebug)
+            && use_intra
+            && self.impostor_shading != ImpostorShadingMode::Mesh;
         let imp_uniforms = Mesh3dUniforms {
             view_proj,
             shadow_view_proj,
@@ -725,7 +727,7 @@ impl App {
             px_per_world: frame.px_per_world,
             sin_pitch: frame.sin,
             height_scale: self.renderer.height_scale,
-            _pad: 0.0,
+            cos_pitch: frame.cos,
         };
 
         let mut shadow_casters = Vec::with_capacity(self.cells.len());

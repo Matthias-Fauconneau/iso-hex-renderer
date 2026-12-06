@@ -15,7 +15,7 @@ struct Uniforms {
     px_per_world: f32,
     sin_pitch: f32,
     height_scale: f32,
-    _pad: f32,
+    cos_pitch: f32,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -88,21 +88,14 @@ fn shade_subpixel(
         return albedo;
     }
 
-    // 2. Unpack BC5 World Normal (X, Z) at nearest texel and reconstruct Y (Up)
-    // Nearest lookup avoids bilinearly shrinking high-frequency foliage n_xz and inflating n_y.
-    let n_dim = textureDimensions(textures[in.normal_tex_id]);
-    let n_px = clamp(
-        vec2<i32>(floor(uv * vec2<f32>(n_dim))),
-        vec2<i32>(0),
-        vec2<i32>(n_dim) - vec2<i32>(1),
-    );
-    let n_xz = textureLoad(textures[in.normal_tex_id], n_px, 0).rg * 2.0 - 1.0;
-    let n_y = sqrt(max(0.0, 1.0 - dot(n_xz, n_xz)));
-
-    // Rotate (n.x, n.z) by -tile_yaw around Y to match view-rotated world space
-    let rot_nx = n_xz.x * cos_yaw - n_xz.y * sin_yaw;
-    let rot_nz = n_xz.x * sin_yaw + n_xz.y * cos_yaw;
-    let world_normal = normalize(vec3<f32>(rot_nx, n_y, rot_nz));
+    // 2. Unpack BC5 View-Space Normal (X, Y), reconstruct Z >= 0 (toward camera), and un-pitch into view-rotated world space
+    let v_xy = textureSample(textures[in.normal_tex_id], linear_sampler, uv).rg * 2.0 - 1.0;
+    let v_z = sqrt(max(0.0, 1.0 - dot(v_xy, v_xy)));
+    let world_normal = normalize(vec3<f32>(
+        v_xy.x,
+        v_xy.y * u.cos_pitch + v_z * u.sin_pitch,
+        -v_xy.y * u.sin_pitch + v_z * u.cos_pitch,
+    ));
 
     // 3. Combine pre-baked per-yaw intra-tile shadow with offscreen inter-tile shadow buffer
     var cast_shadow = 0.0;
@@ -110,7 +103,7 @@ fn shade_subpixel(
         let intra_visibility = textureSample(textures[in.shadow_tex_id], linear_sampler, uv).r;
         let intra_shadow = 1.0 - intra_visibility;
 
-        let local_y = textureSample(textures[in.height_tex_id], linear_sampler, uv).r * u.height_scale;
+        let local_y = textureSampleLevel(textures[in.height_tex_id], linear_sampler, uv, 0.0).r * u.height_scale;
         let biased_y = in.world_base.y + local_y + world_normal.y * 0.025;
 
         // Offset shadow lookup along sun ray by pixel height so tall walls self-receive shadows accurately
@@ -155,7 +148,7 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
         discard;
     }
 
-    let local_y = textureSample(textures[in.height_tex_id], linear_sampler, in.uv).r;
+    let local_y = textureSampleLevel(textures[in.height_tex_id], linear_sampler, in.uv, 0.0).r * u.height_scale;
     let pixel_world_y = in.world_base.y + local_y;
     let depth = clamp(0.5 - pixel_world_y * 0.1, 0.0, 0.9999);
 

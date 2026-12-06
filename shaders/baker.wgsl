@@ -2,6 +2,9 @@ struct PassUniforms {
     view_proj: mat4x4<f32>,
     light_view_proj: mat4x4<f32>,
     light_dir: vec4<f32>,
+    view_right: vec4<f32>,
+    view_up: vec4<f32>,
+    view_fwd: vec4<f32>,
     world_y_scale: f32,
     _pad0: f32,
     _pad1: f32,
@@ -88,7 +91,12 @@ fn fs_normals(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locat
     if (!is_front) {
         n = -n;
     }
-    return vec4<f32>(n.xzy * 0.5 + 0.5, 1.0);
+    let vn = vec3<f32>(
+        dot(n, u.view_right.xyz),
+        dot(n, u.view_up.xyz),
+        dot(n, u.view_fwd.xyz),
+    );
+    return vec4<f32>(vn * 0.5 + 0.5, 1.0);
 }
 
 @fragment

@@ -180,7 +180,7 @@ pub struct HexTileUniforms {
     pub px_per_world: f32,
     pub sin_pitch: f32,
     pub height_scale: f32,
-    pub _pad: f32,
+    pub cos_pitch: f32,
 }
 
 #[repr(C)]

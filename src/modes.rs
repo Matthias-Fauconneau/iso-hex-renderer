@@ -103,6 +103,7 @@ pub enum ImpostorShadingMode {
     Mesh = 0,
     Proj = 1,
     ProjChecked = 2,
+    ProjCheckDebug = 4,
 }
 
 impl ImpostorShadingMode {
@@ -110,7 +111,8 @@ impl ImpostorShadingMode {
         match self {
             Self::Mesh => Self::ProjChecked,
             Self::ProjChecked => Self::Proj,
-            Self::Proj => Self::Mesh,
+            Self::Proj => Self::ProjCheckDebug,
+            Self::ProjCheckDebug => Self::Mesh,
         }
     }
 
@@ -119,6 +121,7 @@ impl ImpostorShadingMode {
             Self::Mesh => "mesh",
             Self::Proj => "proj",
             Self::ProjChecked => "proj-checked",
+            Self::ProjCheckDebug => "proj-check-debug",
         }
     }
 }

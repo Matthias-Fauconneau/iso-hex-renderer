@@ -639,6 +639,9 @@ struct PassUniforms {
     view_proj: [[f32; 4]; 4],
     light_view_proj: [[f32; 4]; 4],
     light_dir: [f32; 4],
+    view_right: [f32; 4],
+    view_up: [f32; 4],
+    view_fwd: [f32; 4],
     world_y_scale: f32,
     _pad0: f32,
     _pad1: f32,
@@ -2551,6 +2554,9 @@ fn run_baker(args: CliArgs) {
                 view_proj: light_vp,
                 light_view_proj: light_vp,
                 light_dir: [0.0, 1.0, 0.0, 0.0],
+                view_right: [1.0, 0.0, 0.0, 0.0],
+                view_up: [0.0, 1.0, 0.0, 0.0],
+                view_fwd: [0.0, 0.0, 1.0, 0.0],
                 world_y_scale: args.world_y_scale.or(args.scale).unwrap_or(1.0),
                 _pad0: 0.0,
                 _pad1: 0.0,
@@ -2686,6 +2692,9 @@ fn run_baker(args: CliArgs) {
             (dummy_shadow_view.clone(), mat4_identity())
         };
 
+        let view_right = view_rot.rotate_vec3([1.0, 0.0, 0.0]);
+        let view_up = view_rot.rotate_vec3([0.0, 1.0, 0.0]);
+        let view_fwd = view_rot.rotate_vec3([0.0, 0.0, 1.0]);
         let light_dir = norm3(pass.light.rotation().rotate_vec3([0.0, 0.0, 1.0]));
         let u_buf = Buffer::from_data(
             &mem,
@@ -2702,6 +2711,9 @@ fn run_baker(args: CliArgs) {
                 view_proj,
                 light_view_proj: light_vp,
                 light_dir: [light_dir[0], light_dir[1], light_dir[2], 0.0],
+                view_right: [view_right[0], view_right[1], view_right[2], 0.0],
+                view_up: [view_up[0], view_up[1], view_up[2], 0.0],
+                view_fwd: [view_fwd[0], view_fwd[1], view_fwd[2], 0.0],
                 world_y_scale: args.world_y_scale.or(args.scale).unwrap_or(1.0),
                 _pad0: 0.0,
                 _pad1: 0.0,

@@ -164,6 +164,7 @@ pub struct Mesh3dRenderer {
     dummy_caster_shadow: Arc<ImageView>,
     caster_shadow_sampler: Arc<Sampler>,
     proj_sampler: Arc<Sampler>,
+    proj_linear_sampler: Arc<Sampler>,
     white_view: Arc<ImageView>,
     depth_buffer: RefCell<Option<Arc<ImageView>>>,
     cached_shadow_key: RefCell<Option<([[f32; 4]; 4], [u32; 2], u64)>>,
@@ -516,6 +517,11 @@ fn create_set_layouts(device: &Arc<Device>) -> Result<[Arc<DescriptorSetLayout>;
                 },
                 DescriptorSetLayoutBinding {
                     binding: 5,
+                    stages: ShaderStages::FRAGMENT,
+                    ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler)
+                },
+                DescriptorSetLayoutBinding {
+                    binding: 6,
                     stages: ShaderStages::FRAGMENT,
                     ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler)
                 },
@@ -917,6 +923,16 @@ impl Mesh3dRenderer {
                 ..default()
             },
         )?;
+        let proj_linear_sampler = Sampler::new(
+            device,
+            &SamplerCreateInfo {
+                mag_filter: Filter::Linear,
+                min_filter: Filter::Linear,
+                mipmap_mode: SamplerMipmapMode::Linear,
+                address_mode: [SamplerAddressMode::ClampToEdge; 3],
+                ..default()
+            },
+        )?;
 
         let glb_root = asset_root.join(subdir);
         let mut variants = Vec::with_capacity(TILE_VARIANT_DIRS.len());
@@ -1013,6 +1029,7 @@ impl Mesh3dRenderer {
             dummy_caster_shadow,
             caster_shadow_sampler,
             proj_sampler,
+            proj_linear_sampler,
             white_view,
             depth_buffer: RefCell::new(None),
             cached_shadow_key: RefCell::new(None),
@@ -1315,6 +1332,13 @@ impl Mesh3dRenderer {
                             5,
                             &DescriptorImageInfo {
                                 sampler: Some(&self.proj_sampler),
+                                ..default()
+                            },
+                        ),
+                        WriteDescriptorSet::image(
+                            6,
+                            &DescriptorImageInfo {
+                                sampler: Some(&self.proj_linear_sampler),
                                 ..default()
                             },
                         ),

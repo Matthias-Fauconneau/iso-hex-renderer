@@ -178,13 +178,13 @@ fn scatter_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let mip_f = f32((u.shadow_flags >> 8u) & 0xFFu);
     var lit_rgb = p.albedo.rgb;
     if (u.lighting_mode != 0u) {
-        let n_xz = textureSampleLevel(textures[tile.tex_ids.y], linear_sampler, p.uv, mip_f).rg * 2.0 - 1.0;
-        let n_y = sqrt(max(0.0, 1.0 - dot(n_xz, n_xz)));
-        let cos_yaw = cos(tile.yaw_radians);
-        let sin_yaw = sin(tile.yaw_radians);
-        let rot_nx = n_xz.x * cos_yaw - n_xz.y * sin_yaw;
-        let rot_nz = n_xz.x * sin_yaw + n_xz.y * cos_yaw;
-        let world_normal = normalize(vec3<f32>(rot_nx, n_y, rot_nz));
+        let v_xy = textureSampleLevel(textures[tile.tex_ids.y], linear_sampler, p.uv, mip_f).rg * 2.0 - 1.0;
+        let v_z = sqrt(max(0.0, 1.0 - dot(v_xy, v_xy)));
+        let unpitched_y = v_xy.y * u.cos_pitch + v_z * u.sin_pitch;
+        let unpitched_z = -v_xy.y * u.sin_pitch + v_z * u.cos_pitch;
+        let rot_nx = v_xy.x * u.rot_sin_cos.y - unpitched_z * u.rot_sin_cos.x;
+        let rot_nz = v_xy.x * u.rot_sin_cos.x + unpitched_z * u.rot_sin_cos.y;
+        let world_normal = normalize(vec3<f32>(rot_nx, unpitched_y, rot_nz));
 
         var cast_shadow = 0.0;
         if (u.lighting_mode >= 2u) {
