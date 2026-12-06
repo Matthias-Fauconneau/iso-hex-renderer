@@ -792,6 +792,10 @@ impl Mesh3dRenderer {
         Self::new_from_subdir(context, commands, asset_root, "3d")
     }
 
+    pub fn new_source(context: &Context, commands: &mut Commands, asset_root: &Path) -> Result<Self> {
+        Self::new_from_subdir(context, commands, asset_root, "source")
+    }
+
     pub fn new_impostors(
         context: &Context,
         commands: &mut Commands,

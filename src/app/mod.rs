@@ -76,8 +76,11 @@ fn resolve_effective_renderer_mode(
 pub struct App {
     renderer: HexRenderer,
     mesh3d_renderer: Option<Mesh3dRenderer>,
+    source_3d_renderer: Option<Mesh3dRenderer>,
     impostor_renderer: Option<Mesh3dRenderer>,
     renderer_mode: RendererMode,
+    source_3d: bool,
+    source_3d_held: bool,
     shadow_3d_mode: Shadow3dMode,
     impostor_shading: ImpostorShadingMode,
     cells: Vec<HexCell>,
@@ -104,8 +107,17 @@ impl App {
         let props = context.device.physical_device().properties();
         println!("Using GPU: {} ({:?})", props.device_name, props.device_type);
         let renderer = HexRenderer::new(context, commands, Path::new("assets/baked"))?;
-        let mesh3d_renderer = if cfg.renderer_mode == RendererMode::Mesh3d {
+        let mesh3d_renderer = if cfg.renderer_mode == RendererMode::Mesh3d && !cfg.source_3d {
             Some(Mesh3dRenderer::new(context, commands, Path::new("assets"))?)
+        } else {
+            None
+        };
+        let source_3d_renderer = if cfg.renderer_mode == RendererMode::Mesh3d && cfg.source_3d {
+            Some(Mesh3dRenderer::new_source(
+                context,
+                commands,
+                Path::new("assets"),
+            )?)
         } else {
             None
         };
@@ -150,8 +162,11 @@ impl App {
         Ok(Self {
             renderer,
             mesh3d_renderer,
+            source_3d_renderer,
             impostor_renderer,
             renderer_mode: cfg.renderer_mode,
+            source_3d: cfg.source_3d,
+            source_3d_held: false,
             shadow_3d_mode: cfg.shadow_3d_mode,
             impostor_shading: cfg.impostor_shading,
             cells,
@@ -175,6 +190,10 @@ impl App {
 
     pub(super) fn effective_renderer_mode(&self, tile_px: f32) -> RendererMode {
         resolve_effective_renderer_mode(self.renderer_mode, tile_px, self.close_3d_tile_px)
+    }
+
+    pub(super) fn use_source_3d(&self) -> bool {
+        self.source_3d || self.source_3d_held
     }
 
     fn tile_px_for_height(&self, height: f32) -> f32 {
@@ -567,6 +586,13 @@ impl Widget for App {
                         self.sync_yaw_mode(has_free_yaw, new_free_yaw, view_angle, now);
                         println!("Renderer: {}", self.renderer_mode.as_str());
                     }
+                    'u' | 'U' => {
+                        if self.source_3d_held {
+                            return Ok(false);
+                        }
+                        self.source_3d_held = true;
+                        println!("3D assets: source");
+                    }
                     't' => {
                         self.debug_world = !self.debug_world;
                         self.cells = if self.debug_world {
@@ -589,6 +615,17 @@ impl Widget for App {
                     self.camera_offset[1] += base_delta[1];
                 }
                 Ok(true)
+            }
+            Event::KeyRelease('u' | 'U') => {
+                if self.source_3d_held {
+                    self.source_3d_held = false;
+                    if !self.source_3d {
+                        println!("3D assets: 3d");
+                    }
+                    Ok(true)
+                } else {
+                    Ok(false)
+                }
             }
             _ => Ok(false),
         }

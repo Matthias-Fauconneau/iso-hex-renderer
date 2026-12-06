@@ -13,6 +13,7 @@ Interactive controls:
   g                                 Cycle shadow mode (map / caster / proj / both)
   p                                 Cycle impostor shading (mesh / proj-checked / proj)
   r                                 Cycle renderer (sprite / scatter / 3d / impostor)
+  u (hold)                          Use assets/source for 3D renderer
   t                                 Toggle debug primitive world";
 
 #[derive(Args, Debug, Clone)]
@@ -60,6 +61,10 @@ pub struct AppConfig {
     /// Screen tile_px threshold at or above which non-3D renderers switch to 3D (0 disables)
     #[arg(long = "3d-tile-px", default_value_t = AppConfig::default().close_3d_tile_px, value_parser = parse_non_negative_f32)]
     pub close_3d_tile_px: f32,
+
+    /// Use unoptimized assets/source meshes for the 3D renderer
+    #[arg(long = "3d-source")]
+    pub source_3d: bool,
 }
 
 impl Default for AppConfig {
@@ -76,6 +81,7 @@ impl Default for AppConfig {
             rotate_half_res: false,
             scatter_accum_tile_px: 64.0,
             close_3d_tile_px: 1024.0,
+            source_3d: false,
         }
     }
 }

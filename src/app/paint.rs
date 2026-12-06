@@ -153,8 +153,16 @@ impl App {
         frame: &FrameParams,
         effective_mode: RendererMode,
     ) -> Result {
+        let use_source_3d = self.use_source_3d();
         match effective_mode {
-            RendererMode::Mesh3d if self.mesh3d_renderer.is_none() => {
+            RendererMode::Mesh3d if use_source_3d && self.source_3d_renderer.is_none() => {
+                self.source_3d_renderer = Some(Mesh3dRenderer::new_source(
+                    context,
+                    commands,
+                    Path::new("assets"),
+                )?);
+            }
+            RendererMode::Mesh3d if !use_source_3d && self.mesh3d_renderer.is_none() => {
                 self.mesh3d_renderer = Some(Mesh3dRenderer::new(
                     context,
                     commands,
@@ -309,6 +317,7 @@ impl App {
         )?;
         let proj_tex_descs = (use_proj_sprites != 0).then(|| self.renderer.textures());
         let mesh3d = match effective_mode {
+            RendererMode::Mesh3d if use_source_3d => self.source_3d_renderer.as_ref().unwrap(),
             RendererMode::Mesh3d => self.mesh3d_renderer.as_ref().unwrap(),
             RendererMode::Impostor3d => self.impostor_renderer.as_ref().unwrap(),
             _ => unreachable!(),
