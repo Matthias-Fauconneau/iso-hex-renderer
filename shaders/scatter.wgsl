@@ -197,12 +197,13 @@ fn shade_projected_texel(p: ProjectedTexel) -> vec3<f32> {
     let base_rgb = apply_biome_shading(p.albedo.rgb, unrot_xz, biome_weight);
     var lit_rgb = base_rgb;
     if (u.lighting_mode != 0u) {
-        let v_xy = textureSampleLevel(textures[tile.tex_ids.y], linear_sampler, p.uv, u.tex_lod).rg * 2.0 - 1.0;
-        let v_z = sqrt(max(0.0, 1.0 - dot(v_xy, v_xy)));
-        let unpitched_y = v_xy.y * u.cos_pitch + v_z * u.sin_pitch;
-        let unpitched_z = -v_xy.y * u.sin_pitch + v_z * u.cos_pitch;
-        let rot_nx = v_xy.x * u.rot_sin_cos.y - unpitched_z * u.rot_sin_cos.x;
-        let rot_nz = v_xy.x * u.rot_sin_cos.x + unpitched_z * u.rot_sin_cos.y;
+        let n_raw = textureSampleLevel(textures[tile.tex_ids.y], linear_sampler, p.uv, u.tex_lod).rgb * 2.0 - 1.0;
+        let n_len = clamp(length(n_raw), 0.0, 1.0);
+        let v_n = n_raw / max(n_len, 1e-4);
+        let unpitched_y = v_n.y * u.cos_pitch + v_n.z * u.sin_pitch;
+        let unpitched_z = -v_n.y * u.sin_pitch + v_n.z * u.cos_pitch;
+        let rot_nx = v_n.x * u.rot_sin_cos.y - unpitched_z * u.rot_sin_cos.x;
+        let rot_nz = v_n.x * u.rot_sin_cos.x + unpitched_z * u.rot_sin_cos.y;
         let world_normal = normalize(vec3<f32>(rot_nx, unpitched_y, rot_nz));
 
         var cast_shadow = 0.0;
@@ -236,7 +237,7 @@ fn shade_projected_texel(p: ProjectedTexel) -> vec3<f32> {
             lit_rgb = vec3<f32>(1.0 - cast_shadow);
         } else {
             let sun_dir_norm = normalize(u.sun_dir);
-            let n_dot_l = max(dot(world_normal, sun_dir_norm), 0.0);
+            let n_dot_l = max(dot(world_normal, sun_dir_norm), 0.0) * n_len;
             let direct = u.sun_color * n_dot_l * (1.0 - cast_shadow);
             let ambient = mix(u.ground_ambient, u.sky_ambient, world_normal.y * 0.5 + 0.5) * u.ambient_strength;
             lit_rgb = base_rgb * (direct + ambient);

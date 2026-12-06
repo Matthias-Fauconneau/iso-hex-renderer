@@ -167,13 +167,14 @@ fn shade_subpixel(
         return albedo;
     }
 
-    // 2. Unpack BC5 View-Space Normal (X, Y), reconstruct Z >= 0 (toward camera), and un-pitch into view-rotated world space
-    let v_xy = textureSample(textures[in.normal_tex_id], linear_sampler, uv).rg * 2.0 - 1.0;
-    let v_z = sqrt(max(0.0, 1.0 - dot(v_xy, v_xy)));
+    // 2. Unpack BC7 View-Space Normal (X, Y, Z) with Toksvig length, and un-pitch into view-rotated world space
+    let n_raw = textureSample(textures[in.normal_tex_id], linear_sampler, uv).rgb * 2.0 - 1.0;
+    let n_len = clamp(length(n_raw), 0.0, 1.0);
+    let v_n = n_raw / max(n_len, 1e-4);
     let world_normal = normalize(vec3<f32>(
-        v_xy.x,
-        v_xy.y * u.cos_pitch + v_z * u.sin_pitch,
-        -v_xy.y * u.sin_pitch + v_z * u.cos_pitch,
+        v_n.x,
+        v_n.y * u.cos_pitch + v_n.z * u.sin_pitch,
+        -v_n.y * u.sin_pitch + v_n.z * u.cos_pitch,
     ));
 
     // 3. Combine pre-baked per-yaw intra-tile shadow with offscreen inter-tile shadow buffer
@@ -199,8 +200,8 @@ fn shade_subpixel(
         return vec4<f32>(vec3<f32>(1.0 - cast_shadow), albedo.a);
     }
 
-    // 4. Hemisphere Ambient + Directional Sun Lighting
-    let n_dot_l = max(dot(world_normal, sun_dir_norm), 0.0);
+    // 4. Hemisphere Ambient + Directional Sun Lighting (Toksvig normal-length attenuation)
+    let n_dot_l = max(dot(world_normal, sun_dir_norm), 0.0) * n_len;
     let direct = u.sun_color * n_dot_l * (1.0 - cast_shadow);
     let ambient = mix(u.ground_ambient, u.sky_ambient, world_normal.y * 0.5 + 0.5) * u.ambient_strength;
 

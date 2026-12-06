@@ -1669,8 +1669,7 @@ fn save_ktx2(
     };
 
     let format_str = ktx2.format.as_deref().unwrap_or(match mode {
-        RenderMode::Albedo => "intel_bc7",
-        RenderMode::Normals => "bc5",
+        RenderMode::Albedo | RenderMode::Normals => "intel_bc7",
         RenderMode::WorldY | RenderMode::Shadow | RenderMode::Foliage | RenderMode::BiomeMask => "bc4",
     });
     let parsed_format = ctt::parse_format(format_str)?;
