@@ -66,6 +66,10 @@ pub struct CliConfig {
     #[arg(long = "profile", value_name = "FRAMES", value_parser = parse_profile_frames)]
     pub profile_frames: Option<usize>,
 
+    /// Sweep view yaw across a 60-degree transition during --profile
+    #[arg(long = "profile-rotate")]
+    pub profile_rotate: bool,
+
     /// Headless output PNG path
     #[arg(short = 'o', long = "output", default_value = "output.png")]
     pub out_path: PathBuf,

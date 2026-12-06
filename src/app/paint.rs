@@ -415,8 +415,10 @@ impl App {
             } else {
                 (frame.world_to_shadow_uv, frame.caster_shadow_size, None)
             };
+        let is_rotating = self.rotating || self.yaw_transition.is_some();
         let proj_angle_a = -(frame.yaw_a_idx as f32) * FRAC_PI_3;
         let proj_angle_b = -(frame.yaw_b_idx as f32) * FRAC_PI_3;
+        let use_proj = !is_rotating && use_intra && self.impostor_shading != ImpostorShadingMode::Mesh;
         let imp_uniforms = Mesh3dUniforms {
             view_proj,
             shadow_view_proj,
@@ -437,13 +439,12 @@ impl App {
             proj_sin_cos_b: [proj_angle_b.sin(), proj_angle_b.cos()],
             proj_pitch_sc: [frame.sin, frame.cos],
             proj_blend: frame.transition_blend,
-            use_proj_sprites: if use_intra {
+            use_proj_sprites: if use_proj {
                 self.impostor_shading as u32
             } else {
                 0
             },
         };
-        let use_proj = use_intra && self.impostor_shading != ImpostorShadingMode::Mesh;
         let mesh_cells = Self::build_proj_mesh_cells(
             &mut self.renderer,
             &self.cells,
@@ -469,7 +470,8 @@ impl App {
         let impostor_depth = impostor.depth_view();
 
         // Select scatter mip level from screen tile size (cap at 512px/tile when zoomed in).
-        let mip_level = if frame.tile_px >= 256.0 {
+        // Bump mip by +1 while rotating to cut foliage point count by ~4x during transitions.
+        let base_mip = if frame.tile_px >= 256.0 {
             0u32
         } else if frame.tile_px >= 128.0 {
             1
@@ -479,6 +481,11 @@ impl App {
             3
         } else {
             4
+        };
+        let mip_level = if is_rotating {
+            (base_mip + 1).min(4)
+        } else {
+            base_mip
         };
         let desired_scale = if frame.tile_px > 512.0 {
             512.0 / frame.tile_px

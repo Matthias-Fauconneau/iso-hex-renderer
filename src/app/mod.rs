@@ -305,6 +305,11 @@ impl App {
         Ok(casters)
     }
 
+    pub fn set_profile_angle(&mut self, angle: f32) {
+        self.rotating = true;
+        self.drag_angle = angle;
+    }
+
     fn current_view_angle(&self, now: Instant) -> f32 {
         if self.rotating {
             self.drag_angle

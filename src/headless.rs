@@ -100,18 +100,21 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
     app.zoom = cfg.zoom;
     app.camera_offset = cfg.pan;
 
-    let target_image = Image::new(
-        &context.memory_allocator,
-        &ImageCreateInfo {
-            image_type: ImageType::Dim2d,
-            format,
-            extent: [width, height, 1],
-            usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::TRANSFER_SRC,
-            ..default()
-        },
-        &default(),
-    )?;
-    let target_view = ImageView::new_default(&target_image)?;
+    let make_target_view = || -> Result<Arc<ImageView>> {
+        let target_image = Image::new(
+            &context.memory_allocator,
+            &ImageCreateInfo {
+                image_type: ImageType::Dim2d,
+                format,
+                extent: [width, height, 1],
+                usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::TRANSFER_SRC,
+                ..default()
+            },
+            &default(),
+        )?;
+        Ok(ImageView::new_default(&target_image)?)
+    };
+    let target_views = [make_target_view()?, make_target_view()?];
 
     if let Some(profile_frames) = cfg.profile_frames {
         let init_cmd = commands.build()?;
@@ -122,12 +125,35 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
 
         let total_iters = 5 + profile_frames;
         let mut cpu_ms = Vec::with_capacity(profile_frames);
-        let mut gpu_ms = Vec::with_capacity(profile_frames);
+        let mut gpu_wait_ms = Vec::with_capacity(profile_frames);
         let mut total_ms = Vec::with_capacity(profile_frames);
+        let mut in_flight: [Option<vulkano::sync::future::FenceSignalFuture<_>>; 2] = [None, None];
+        let mut last_tick = Instant::now();
 
+        let base_yaw = cfg.initial_yaw_deg.to_radians();
         for i in 0..total_iters {
-            let phase = (i as f32) * 0.25;
-            app.camera_offset = [phase.sin() * 40.0, phase.cos() * 40.0];
+            let slot = i % 2;
+            if let Some(fut) = in_flight[slot].take() {
+                let tw0 = Instant::now();
+                fut.wait(None)?;
+                if i >= 5 {
+                    gpu_wait_ms.push((Instant::now() - tw0).as_secs_f64() * 1000.0);
+                }
+            } else if i >= 5 {
+                gpu_wait_ms.push(0.0);
+            }
+
+            if cfg.profile_rotate {
+                let t = if i < 5 {
+                    0.0
+                } else {
+                    (i - 5) as f32 / profile_frames.max(1) as f32
+                };
+                app.set_profile_angle(base_yaw + t * std::f32::consts::FRAC_PI_3);
+            } else {
+                let phase = (i as f32) * 0.25;
+                app.camera_offset = [phase.sin() * 40.0, phase.cos() * 40.0];
+            }
 
             let t0 = Instant::now();
             let mut frame_cmds = AutoCommandBufferBuilder::primary(
@@ -138,25 +164,26 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
             app.paint(
                 &context,
                 &mut frame_cmds,
-                target_view.clone(),
+                target_views[slot].clone(),
                 size { x: width, y: height },
                 int2 { x: 0, y: 0 },
             )?;
             let cmd_buf = frame_cmds.build()?;
             let t1 = Instant::now();
-            sync::now(device.clone())
+            let future = sync::now(device.clone())
                 .then_execute(queue.clone(), cmd_buf)?
-                .then_signal_fence_and_flush()?
-                .wait(None)?;
+                .then_signal_fence_and_flush()?;
+            in_flight[slot] = Some(future);
             let t2 = Instant::now();
 
             if i >= 5 {
-                let c = (t1 - t0).as_secs_f64() * 1000.0;
-                let g = (t2 - t1).as_secs_f64() * 1000.0;
-                cpu_ms.push(c);
-                gpu_ms.push(g);
-                total_ms.push(c + g);
+                cpu_ms.push((t1 - t0).as_secs_f64() * 1000.0);
+                total_ms.push((t2 - last_tick).as_secs_f64() * 1000.0);
             }
+            last_tick = t2;
+        }
+        for fut in in_flight.into_iter().flatten() {
+            fut.wait(None)?;
         }
 
         let stats = |mut v: Vec<f64>| -> (f64, f64, f64, f64) {
@@ -168,7 +195,7 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
             (mean, p50, p95, min)
         };
         let (cm, cp50, cp95, cmin) = stats(cpu_ms);
-        let (gm, gp50, gp95, gmin) = stats(gpu_ms);
+        let (gm, gp50, gp95, gmin) = stats(gpu_wait_ms);
         let (tm, tp50, tp95, tmin) = stats(total_ms);
         println!(
             "PROFILE renderer={} {}x{} zoom={:.2} frames={}:",
@@ -179,13 +206,16 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
             profile_frames
         );
         println!("  CPU:   mean={cm:.2}ms  p50={cp50:.2}ms  p95={cp95:.2}ms  min={cmin:.2}ms");
-        println!("  GPU:   mean={gm:.2}ms  p50={gp50:.2}ms  p95={gp95:.2}ms  min={gmin:.2}ms");
+        println!("  Wait:  mean={gm:.2}ms  p50={gp50:.2}ms  p95={gp95:.2}ms  min={gmin:.2}ms");
         println!(
-            "  Total: mean={tm:.2}ms ({:.1} fps)  p50={tp50:.2}ms  p95={tp95:.2}ms  min={tmin:.2}ms",
+            "  Frame: mean={tm:.2}ms ({:.1} fps)  p50={tp50:.2}ms  p95={tp95:.2}ms  min={tmin:.2}ms",
             1000.0 / tm
         );
         return Ok(());
     }
+
+    let target_view = target_views[0].clone();
+    let target_image = target_view.image().clone();
 
     app.paint(
         &context,
