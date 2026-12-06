@@ -3,8 +3,10 @@ mod procedural;
 pub use procedural::ProceduralWorld;
 
 use crate::renderer::{
-    DEBUG_VARIANT_INDEX, MOUTH_VARIANT_OFFSET, TILE_VARIANT_DIRS, WATER_VARIANT_INDEX,
+    COAST_VARIANT_OFFSET, DEBUG_VARIANT_INDEX, DENSE_VARIANT_OFFSET, MOUTH_VARIANT_OFFSET,
+    TILE_VARIANT_DIRS, WATER_VARIANT_INDEX,
 };
+use std::collections::HashMap;
 
 pub const DEFAULT_WORLD_RADIUS: i32 = 7;
 
@@ -108,6 +110,180 @@ pub fn resolve_mouth_variant(river_mask: u8, water_mask: u8) -> Option<(usize, u
         }
     }
     None
+}
+
+/// Edge connectivity class for a single hex edge (`0..6`: E, SE, SW, W, NW, NE).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EdgeKind {
+    LandSparse,
+    LandDense,
+    River,
+    Water,
+}
+
+/// Per-tile edge connectivity contract at a resolved `(variant_index, yaw_index)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TileConnectivity {
+    pub edges: [EdgeKind; 6],
+    pub is_dense_interior: bool,
+    pub is_dense_transition: bool,
+}
+
+/// Resolve the 6-edge connectivity specification for any tile variant and yaw step (`0..6`).
+pub fn tile_connectivity(variant_index: usize, yaw_index: usize) -> TileConnectivity {
+    let mut edges = [EdgeKind::LandSparse; 6];
+    let mut is_dense_interior = false;
+    let mut is_dense_transition = false;
+
+    if variant_index < DENSE_VARIANT_OFFSET {
+        let mask = rot6_left(CANONICAL_MASKS[variant_index], yaw_index);
+        for (bit, edge) in edges.iter_mut().enumerate() {
+            if (mask >> bit) & 1 != 0 {
+                *edge = EdgeKind::River;
+            }
+        }
+    } else if variant_index == DENSE_VARIANT_OFFSET {
+        edges = [EdgeKind::LandDense; 6];
+        is_dense_interior = true;
+    } else if variant_index < WATER_VARIANT_INDEX {
+        let mask = rot6_left(
+            CANONICAL_MASKS[variant_index - DENSE_VARIANT_OFFSET],
+            yaw_index,
+        );
+        for (bit, edge) in edges.iter_mut().enumerate() {
+            if (mask >> bit) & 1 != 0 {
+                *edge = EdgeKind::LandDense;
+            }
+        }
+        is_dense_transition = true;
+    } else if variant_index == WATER_VARIANT_INDEX {
+        edges = [EdgeKind::Water; 6];
+    } else if variant_index < MOUTH_VARIANT_OFFSET {
+        let mask = rot6_left(
+            CANONICAL_MASKS[variant_index - COAST_VARIANT_OFFSET],
+            yaw_index,
+        );
+        for (bit, edge) in edges.iter_mut().enumerate() {
+            if (mask >> bit) & 1 != 0 {
+                *edge = EdgeKind::Water;
+            }
+        }
+    } else if variant_index < DEBUG_VARIANT_INDEX {
+        let (r_canon, w_canon) = CANONICAL_MOUTH_SPECS[variant_index - MOUTH_VARIANT_OFFSET];
+        let r_mask = rot6_left(r_canon, yaw_index);
+        let w_mask = rot6_left(w_canon, yaw_index);
+        for (bit, edge) in edges.iter_mut().enumerate() {
+            if (r_mask >> bit) & 1 != 0 {
+                *edge = EdgeKind::River;
+            } else if (w_mask >> bit) & 1 != 0 {
+                *edge = EdgeKind::Water;
+            }
+        }
+    }
+
+    TileConnectivity {
+        edges,
+        is_dense_interior,
+        is_dense_transition,
+    }
+}
+
+/// Validate that all adjacent hexes in `cells` satisfy edge-to-edge connectivity contracts.
+pub fn validate_connectivity(cells: &[HexCell]) -> Result<(), String> {
+    let mut by_coord = HashMap::with_capacity(cells.len());
+    for cell in cells {
+        if cell.variant_index >= TILE_VARIANT_DIRS.len() {
+            return Err(format!(
+                "cell ({}, {}) has out-of-range variant_index {}",
+                cell.q, cell.r, cell.variant_index
+            ));
+        }
+        if cell.yaw_index >= 6 {
+            return Err(format!(
+                "cell ({}, {}) has out-of-range yaw_index {}",
+                cell.q, cell.r, cell.yaw_index
+            ));
+        }
+        if by_coord.insert((cell.q, cell.r), cell).is_some() {
+            return Err(format!("duplicate hex coordinate ({}, {})", cell.q, cell.r));
+        }
+    }
+
+    for cell in cells {
+        let a = tile_connectivity(cell.variant_index, cell.yaw_index);
+        for (dir, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
+            let ncoord = (cell.q + dq, cell.r + dr);
+            let Some(&neighbor) = by_coord.get(&ncoord) else {
+                continue;
+            };
+            let opp = (dir + 3) % 6;
+            let b = tile_connectivity(neighbor.variant_index, neighbor.yaw_index);
+            let ea = a.edges[dir];
+            let eb = b.edges[opp];
+
+            if (ea == EdgeKind::Water) != (eb == EdgeKind::Water) {
+                return Err(format!(
+                    "water mismatch at ({}, {}) [{} yaw {}] dir {} ({:?}) vs ({}, {}) [{} yaw {}] dir {} ({:?})",
+                    cell.q,
+                    cell.r,
+                    TILE_VARIANT_DIRS[cell.variant_index],
+                    cell.yaw_index,
+                    dir,
+                    ea,
+                    neighbor.q,
+                    neighbor.r,
+                    TILE_VARIANT_DIRS[neighbor.variant_index],
+                    neighbor.yaw_index,
+                    opp,
+                    eb,
+                ));
+            }
+            if (ea == EdgeKind::River) != (eb == EdgeKind::River) {
+                return Err(format!(
+                    "river mismatch at ({}, {}) [{} yaw {}] dir {} ({:?}) vs ({}, {}) [{} yaw {}] dir {} ({:?})",
+                    cell.q,
+                    cell.r,
+                    TILE_VARIANT_DIRS[cell.variant_index],
+                    cell.yaw_index,
+                    dir,
+                    ea,
+                    neighbor.q,
+                    neighbor.r,
+                    TILE_VARIANT_DIRS[neighbor.variant_index],
+                    neighbor.yaw_index,
+                    opp,
+                    eb,
+                ));
+            }
+            if a.is_dense_transition && ea == EdgeKind::LandDense && !b.is_dense_interior {
+                return Err(format!(
+                    "dense_trans edge without dense_00_none neighbor at ({}, {}) dir {} -> ({}, {}) [{}]",
+                    cell.q, cell.r, dir, neighbor.q, neighbor.r, TILE_VARIANT_DIRS[neighbor.variant_index]
+                ));
+            }
+            if a.is_dense_transition && ea == EdgeKind::LandSparse && b.is_dense_interior {
+                return Err(format!(
+                    "dense_trans sparse edge borders dense_00_none at ({}, {}) dir {} -> ({}, {})",
+                    cell.q, cell.r, dir, neighbor.q, neighbor.r
+                ));
+            }
+            if a.is_dense_interior && neighbor.variant_index == 0 {
+                return Err(format!(
+                    "dense_00_none borders plain tile_00_none without transition at ({}, {}) dir {} -> ({}, {})",
+                    cell.q, cell.r, dir, neighbor.q, neighbor.r
+                ));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Assert that all adjacent hexes in `cells` satisfy edge-to-edge connectivity contracts.
+pub fn assert_valid_connectivity(cells: &[HexCell]) {
+    if let Err(err) = validate_connectivity(cells) {
+        panic!("invalid hex tile connectivity: {err}");
+    }
 }
 
 /// Build a pointy-top axial hex grid of `radius` using the procedural mangrove world.
@@ -278,6 +454,7 @@ mod tests {
         assert!(cells
             .iter()
             .any(|c| c.variant_index >= MOUTH_VARIANT_OFFSET && c.variant_index < DEBUG_VARIANT_INDEX));
+        assert_valid_connectivity(&cells);
 
         let summary = summarize_used_tiles(&cells);
         let total_counted: usize = summary.iter().map(|s| s.count).sum();
@@ -322,6 +499,40 @@ mod tests {
                 assert_eq!((c.variant_index, c.yaw_index), (v, y));
             }
         }
+        assert_valid_connectivity(world.cells());
+    }
+
+    #[test]
+    fn connectivity_validator_rejects_invalid_edges() {
+        let make_cell = |q: i32, r: i32, variant_index: usize, yaw_index: usize| HexCell {
+            q,
+            r,
+            world_pos: [0.0, 0.0, 0.0],
+            variant_index,
+            yaw_index,
+            caster_height: 1.0,
+        };
+
+        // River tile running alongside open water (water mismatch)
+        let river_along_coast = vec![
+            make_cell(0, 0, 4, 0),                    // tile_04_straight (E/W river)
+            make_cell(1, -1, WATER_VARIANT_INDEX, 0), // water_00_open at SE
+        ];
+        assert!(validate_connectivity(&river_along_coast).is_err());
+
+        // Unmatched river edge into sparse land
+        let dead_river_edge = vec![
+            make_cell(0, 0, 4, 0), // tile_04_straight (E/W river)
+            make_cell(1, 0, 0, 0), // tile_00_none at E
+        ];
+        assert!(validate_connectivity(&dead_river_edge).is_err());
+
+        // Dense interior bordering plain sparse without dense_trans_*
+        let missing_dense_trans = vec![
+            make_cell(0, 0, DENSE_VARIANT_OFFSET, 0), // dense_00_none
+            make_cell(1, 0, 0, 0),                    // tile_00_none at E
+        ];
+        assert!(validate_connectivity(&missing_dense_trans).is_err());
     }
 
     #[test]

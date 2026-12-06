@@ -138,8 +138,18 @@ impl ProceduralWorld {
         (f1, f2)
     }
 
-    fn is_raw_river(&self, q: i32, r: i32) -> bool {
-        if self.is_water(q, r) {
+    fn water_mask(&self, q: i32, r: i32) -> u8 {
+        let mut mask = 0u8;
+        for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
+            if self.is_water(q + dq, r + dr) {
+                mask |= 1 << bit;
+            }
+        }
+        mask
+    }
+
+    fn is_raw_inland_river(&self, q: i32, r: i32) -> bool {
+        if self.is_water(q, r) || self.water_mask(q, r) != 0 {
             return false;
         }
         let (f1, f2) = self.river_fields(q, r);
@@ -157,23 +167,34 @@ impl ProceduralWorld {
         cross1 || cross2
     }
 
-    fn is_river(&self, q: i32, r: i32) -> bool {
-        if !self.is_raw_river(q, r) {
+    fn is_inland_river(&self, q: i32, r: i32) -> bool {
+        if !self.is_raw_inland_river(q, r) {
             return false;
         }
         HEX_DIRS
             .iter()
-            .any(|&(dq, dr)| self.is_raw_river(q + dq, r + dr))
+            .any(|&(dq, dr)| self.is_raw_inland_river(q + dq, r + dr))
+    }
+
+    fn mouth_variant(&self, q: i32, r: i32) -> Option<(usize, usize)> {
+        if self.is_water(q, r) {
+            return None;
+        }
+        let w_mask = self.water_mask(q, r);
+        if w_mask == 0 {
+            return None;
+        }
+        let mut inland_river_mask = 0u8;
+        for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
+            if self.is_inland_river(q + dq, r + dr) {
+                inland_river_mask |= 1 << bit;
+            }
+        }
+        resolve_mouth_variant(inland_river_mask, w_mask)
     }
 
     fn is_dense(&self, q: i32, r: i32) -> bool {
-        if self.is_water(q, r) || self.is_river(q, r) {
-            return false;
-        }
-        if HEX_DIRS
-            .iter()
-            .any(|&(dq, dr)| self.is_water(q + dq, r + dr))
-        {
+        if self.is_water(q, r) || self.water_mask(q, r) != 0 || self.is_inland_river(q, r) {
             return false;
         }
         let (x, z) = hex_center_f64(q, r);
@@ -188,35 +209,23 @@ impl ProceduralWorld {
 
         let (variant_index, yaw_index) = if self.is_water(q, r) {
             (WATER_VARIANT_INDEX, deterministic_yaw(q, r, self.seed))
-        } else if self.is_river(q, r) {
-            let mut river_mask = 0u8;
-            let mut water_mask = 0u8;
-            for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
-                let nq = q + dq;
-                let nr = r + dr;
-                if self.is_river(nq, nr) {
-                    river_mask |= 1 << bit;
-                }
-                if self.is_water(nq, nr) {
-                    water_mask |= 1 << bit;
-                }
-            }
-            if water_mask != 0 {
-                resolve_mouth_variant(river_mask, water_mask)
-                    .unwrap_or_else(|| resolve_river_variant(river_mask))
-            } else {
-                resolve_river_variant(river_mask)
-            }
+        } else if let Some((v, y)) = self.mouth_variant(q, r) {
+            (v, y)
         } else {
-            let mut water_mask = 0u8;
-            for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
-                if self.is_water(q + dq, r + dr) {
-                    water_mask |= 1 << bit;
-                }
-            }
+            let water_mask = self.water_mask(q, r);
             if water_mask != 0 {
                 let (orbit_index, yaw_index) = resolve_river_variant(water_mask);
                 (COAST_VARIANT_OFFSET + orbit_index, yaw_index)
+            } else if self.is_inland_river(q, r) {
+                let mut river_mask = 0u8;
+                for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
+                    let nq = q + dq;
+                    let nr = r + dr;
+                    if self.is_inland_river(nq, nr) || self.mouth_variant(nq, nr).is_some() {
+                        river_mask |= 1 << bit;
+                    }
+                }
+                resolve_river_variant(river_mask)
             } else if self.is_dense(q, r) {
                 (DENSE_VARIANT_OFFSET, deterministic_yaw(q, r, self.seed))
             } else {
@@ -261,6 +270,7 @@ impl ProceduralWorld {
         }
         if added {
             self.cells.sort_by_key(|c| (-c.r, c.q));
+            debug_assert_eq!(super::validate_connectivity(&self.cells), Ok(()));
         }
         added
     }
@@ -333,6 +343,7 @@ impl ProceduralWorld {
 
         if added {
             self.cells.sort_by_key(|c| (-c.r, c.q));
+            debug_assert_eq!(super::validate_connectivity(&self.cells), Ok(()));
         }
         added
     }
