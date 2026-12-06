@@ -80,7 +80,10 @@ fn project_texel(gid: vec3<u32>) -> ProjectedTexel {
         }
     }
     let tile = tiles[lo];
-    let prev_end = select(0u, tiles[lo - 1u].prefix_end, lo > 0u);
+    var prev_end = 0u;
+    if (lo > 0u) {
+        prev_end = tiles[lo - 1u].prefix_end;
+    }
     let pt = foliage_points[tile.point_offset + (gid.x - prev_end)];
     let px_coord = vec2<u32>(pt & 0xFFFFu, pt >> 16u);
 
