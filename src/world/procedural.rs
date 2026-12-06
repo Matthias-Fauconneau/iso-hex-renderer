@@ -20,8 +20,6 @@ use crate::renderer::{
 pub const DEFAULT_WORLD_PARAMS_PATH: &str = "world.json";
 const DEFAULT_SEED: u64 = 0x4D41_4E47_524F_5645; // "MANGROVE"
 const ALIGN_Y_OFFSET: f32 = 0.52;
-// Dual-blob full-land surface height (GROUND_Y = 0.28 + align_y_offset) in world units.
-const LAND_SURFACE_WORLD_Y: f32 = (0.28 + ALIGN_Y_OFFSET) * GLB_TO_WORLD_SCALE;
 // World-space Poisson-disc grid angles for organic tree placement (decoupled from hex lattice).
 const TREE_GRID_ANGLE: f64 = 0.618_033_988_749_894_9;
 const MANGROVE_GRID_ANGLE: f64 = 1.139_720_764_000_000_1;
@@ -921,9 +919,23 @@ impl ProceduralWorld {
         out
     }
 
+    fn full_land_surface_world_y(&self, q: i32, r: i32, tile_yaw: usize, wx: f64, wz: f64) -> f32 {
+        let (cx, cz) = hex_center_f64(q, r);
+        let inv_scale = 1.0 / GLB_TO_WORLD_SCALE as f64;
+        let theta = (tile_yaw as f64) * std::f64::consts::FRAC_PI_3;
+        let (sin_t, cos_t) = theta.sin_cos();
+        let dx = (wx - cx) * inv_scale;
+        let dz = (wz - cz) * inv_scale;
+        let lx = dx * cos_t + dz * sin_t;
+        let lz = -dx * sin_t + dz * cos_t;
+        let py_glb = dual_blob_height(0, lx, lz, 0, 0, GLB_APOTHEM);
+        (py_glb as f32 + ALIGN_Y_OFFSET) * GLB_TO_WORLD_SCALE
+    }
+
     fn push_cell_and_overlays(&mut self, q: i32, r: i32) {
         let cell = self.resolve_cell(q, r);
         let variant_index = cell.variant_index;
+        let tile_yaw = cell.yaw_index;
         self.cells.push(cell);
 
         let (cx, cz) = hex_center_f64(q, r);
@@ -970,10 +982,11 @@ impl ProceduralWorld {
                     DEADWOOD_FEATURE_START + (idx % DEADWOOD_FEATURE_COUNT)
                 };
                 let yaw = ((hv >> 40) as usize) % 6;
+                let wy = self.full_land_surface_world_y(q, r, tile_yaw, wx, wz);
                 self.cells.push(HexCell {
                     q,
                     r,
-                    world_pos: [wx as f32, LAND_SURFACE_WORLD_Y, wz as f32],
+                    world_pos: [wx as f32, wy, wz as f32],
                     variant_index: variant,
                     yaw_index: yaw,
                     caster_height: 1.0,
@@ -1017,10 +1030,11 @@ impl ProceduralWorld {
                     };
                     if let Some(variant_index) = variant {
                         let yaw = ((hv >> 40) as usize) % 6;
+                        let wy = self.full_land_surface_world_y(q, r, tile_yaw, wx, wz);
                         self.cells.push(HexCell {
                             q,
                             r,
-                            world_pos: [wx as f32, LAND_SURFACE_WORLD_Y, wz as f32],
+                            world_pos: [wx as f32, wy, wz as f32],
                             variant_index,
                             yaw_index: yaw,
                             caster_height: 1.0,
@@ -1336,6 +1350,37 @@ mod tests {
         assert!(
             dense_mangroves > default_mangroves * 3 / 2,
             "expected dense mangroves ({dense_mangroves}) to be >1.5x default ({default_mangroves})"
+        );
+    }
+
+    #[test]
+    fn full_land_features_follow_terrain_undulation() {
+        let mut world = ProceduralWorld::default();
+        world.extend_radius(14);
+        let flat_y = (GLB_GROUND_Y as f32 + ALIGN_Y_OFFSET) * GLB_TO_WORLD_SCALE;
+        let min_expected = (GLB_GROUND_Y as f32 - 0.095 + ALIGN_Y_OFFSET) * GLB_TO_WORLD_SCALE;
+        let max_expected = (GLB_GROUND_Y as f32 + 0.095 + ALIGN_Y_OFFSET) * GLB_TO_WORLD_SCALE;
+
+        let mut ground_cover_ys = Vec::new();
+        for cell in world.cells() {
+            if cell.variant_index >= TUSSOCK_FEATURE_START {
+                let wy = cell.world_pos[1];
+                assert!(
+                    wy >= min_expected && wy <= max_expected,
+                    "ground-cover feature Y {wy} outside full-land undulation bounds [{min_expected}, {max_expected}]"
+                );
+                ground_cover_ys.push(wy);
+            }
+        }
+        assert!(
+            !ground_cover_ys.is_empty(),
+            "expected ground-cover features in procedural world"
+        );
+        let has_below_flat = ground_cover_ys.iter().any(|&y| y < flat_y - 0.002);
+        let has_above_flat = ground_cover_ys.iter().any(|&y| y > flat_y + 0.002);
+        assert!(
+            has_below_flat && has_above_flat,
+            "expected ground-cover Y values to follow terrain undulation around {flat_y}"
         );
     }
 }
