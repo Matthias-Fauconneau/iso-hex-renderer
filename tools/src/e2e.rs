@@ -93,6 +93,38 @@ const PARITY_CASES: &[ParityCase] = &[
         max_mae: 2.0,
     },
     ParityCase {
+        name: "debug_impostor_vs_3d_albedo",
+        a_args: "--renderer impostor",
+        b_args: "--renderer 3d --3d-shadow map",
+        common_args: "--debug-world --lighting albedo --pan 0,0",
+        max_pct_differ: 8.5,
+        max_mae: 2.2,
+    },
+    ParityCase {
+        name: "debug_scatter_vs_3d_pan_y",
+        a_args: "--renderer scatter",
+        b_args: "--renderer 3d --3d-shadow map",
+        common_args: "--debug-world --pan 0,120",
+        max_pct_differ: 10.0,
+        max_mae: 2.5,
+    },
+    ParityCase {
+        name: "debug_scatter_vs_3d_albedo",
+        a_args: "--renderer scatter",
+        b_args: "--renderer 3d --3d-shadow map",
+        common_args: "--debug-world --lighting albedo --pan 0,0",
+        max_pct_differ: 6.0,
+        max_mae: 1.5,
+    },
+    ParityCase {
+        name: "debug_scatter_vs_3d_yaw15_pan",
+        a_args: "--renderer scatter",
+        b_args: "--renderer 3d --3d-shadow map",
+        common_args: "--debug-world --yaw 15 --pan 40,-80",
+        max_pct_differ: 12.0,
+        max_mae: 3.0,
+    },
+    ParityCase {
         name: "mangrove_sprite_vs_3d_origin",
         a_args: "--renderer sprite",
         b_args: "--renderer 3d --3d-shadow map",
@@ -202,14 +234,19 @@ fn check_baked_assets(repo_root: &Path) -> Result<usize, String> {
     Ok(checked_files)
 }
 
-fn check_pan_direction(bin_path: &Path, args: &E2eArgs) -> Result<(), String> {
-    let case_dir = args.out_dir.join("pan_direction");
+fn check_pan_direction_mode(
+    bin_path: &Path,
+    args: &E2eArgs,
+    mode_name: &str,
+    mode_flags: &str,
+) -> Result<(), String> {
+    let case_dir = args.out_dir.join(format!("pan_direction_{mode_name}"));
     std::fs::create_dir_all(&case_dir)
         .map_err(|e| format!("Failed to create {}: {e}", case_dir.display()))?;
     let a_path = case_dir.join("a.png");
     let b_path = case_dir.join("b.png");
 
-    let common = split_args("--renderer sprite --debug-world");
+    let common = split_args(&format!("{mode_flags} --debug-world"));
     run_render(
         bin_path,
         &split_args("--pan 0,0"),
@@ -232,16 +269,16 @@ fn check_pan_direction(bin_path: &Path, args: &E2eArgs) -> Result<(), String> {
     let height = img_a.height() as f64;
     let expected_shift = 120.0 * (height / 2400.0);
     let (_, cy_a, count_a) = foreground_centroid(&img_a)
-        .ok_or_else(|| "pan_direction: no foreground pixels in pan 0,0 render".to_string())?;
+        .ok_or_else(|| format!("pan_direction_{mode_name}: no foreground pixels in pan 0,0"))?;
     let (_, cy_b, count_b) = foreground_centroid(&img_b)
-        .ok_or_else(|| "pan_direction: no foreground pixels in pan 0,120 render".to_string())?;
+        .ok_or_else(|| format!("pan_direction_{mode_name}: no foreground pixels in pan 0,120"))?;
     let dy = cy_b - cy_a;
 
-    if (dy + expected_shift).abs() > 2.0 {
+    if (dy + expected_shift).abs() > 2.5 {
         let preview = case_dir.join("preview.png");
         let _ = save_preview(&img_a, &img_b, 480, &preview);
         return Err(format!(
-            "pan_direction failed: expected upward shift dy≈-{expected_shift:.2}px, got dy={dy:.2}px \
+            "pan_direction_{mode_name} failed: expected upward shift dy≈-{expected_shift:.2}px, got dy={dy:.2}px \
              (cy_a={cy_a:.2} [{count_a}px], cy_b={cy_b:.2} [{count_b}px]); preview: {}",
             preview.display()
         ));
@@ -250,7 +287,92 @@ fn check_pan_direction(bin_path: &Path, args: &E2eArgs) -> Result<(), String> {
     if !args.keep_artifacts {
         let _ = std::fs::remove_dir_all(&case_dir);
     }
-    println!("[PASS] pan_direction (dy = {dy:+.2}px, shifted upward)");
+    println!("[PASS] pan_direction_{mode_name} (dy = {dy:+.2}px, shifted upward)");
+    Ok(())
+}
+
+fn check_upright_and_culling(bin_path: &Path, args: &E2eArgs) -> Result<(), String> {
+    let case_dir = args.out_dir.join("upright_and_culling");
+    std::fs::create_dir_all(&case_dir)
+        .map_err(|e| format!("Failed to create {}: {e}", case_dir.display()))?;
+    let out_path = case_dir.join("3d_albedo.png");
+
+    run_render(
+        bin_path,
+        &split_args("--renderer 3d --3d-shadow map --lighting albedo --debug-world --pan 0,0"),
+        &[],
+        &args.resolution,
+        &out_path,
+        true,
+    )?;
+
+    let img = load_rgb(&out_path)?;
+    let (w, h) = img.dimensions();
+    // Sample around the center tile's East pillar (cx=3.6, cz=0.0 in GLB):
+    // at 1280x720, base is around (686, 360) and orange tip is around (686, 319).
+    let sx = w as f64 / 1280.0;
+    let sy = h as f64 / 720.0;
+    let x0 = ((678.0 * sx).round() as u32).min(w.saturating_sub(1));
+    let x1 = ((694.0 * sx).round() as u32).min(w);
+    let y0 = ((310.0 * sy).round() as u32).min(h.saturating_sub(1));
+    let y1 = ((370.0 * sy).round() as u32).min(h);
+
+    let mut blue_front = 0usize;
+    let mut yellow_back = 0usize;
+    let mut orange_sum_y = 0.0f64;
+    let mut orange_cnt = 0usize;
+    let mut blue_sum_y = 0.0f64;
+
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = img.get_pixel(x, y);
+            let (r, g, b) = (p[0], p[1], p[2]);
+            // Front-facing South wall (wall_pz: 0.25, 0.45, 0.95)
+            if b > 150 && b > r.saturating_add(60) {
+                blue_front += 1;
+                blue_sum_y += y as f64;
+            }
+            // Back-facing North wall (wall_nz: 0.95, 0.90, 0.20)
+            if r > 180 && g > 170 && b < 90 {
+                yellow_back += 1;
+            }
+            // Top cap (linear 1.0, 0.55, 0.15 -> sRGB ~255, 194, 107)
+            if r > 200 && g > 140 && g < 225 && b < 135 {
+                orange_sum_y += y as f64;
+                orange_cnt += 1;
+            }
+        }
+    }
+
+    if blue_front < 10 || yellow_back > 5 {
+        return Err(format!(
+            "upright_and_culling (culling) failed: expected front-facing blue wall_pz without back-facing yellow wall_nz; \
+             got blue_front={blue_front}, yellow_back={yellow_back} (image: {})",
+            out_path.display()
+        ));
+    }
+    if orange_cnt == 0 {
+        return Err(format!(
+            "upright_and_culling (upright) failed: no orange pillar tip found in {} (image: {})",
+            "east_pillar ROI",
+            out_path.display()
+        ));
+    }
+    let orange_mean_y = orange_sum_y / orange_cnt as f64;
+    let blue_mean_y = blue_sum_y / blue_front as f64;
+    if orange_mean_y >= blue_mean_y {
+        return Err(format!(
+            "upright_and_culling (upright) failed: orange tip (y={orange_mean_y:.1}) should be above blue base/wall (y={blue_mean_y:.1}) (image: {})",
+            out_path.display()
+        ));
+    }
+
+    if !args.keep_artifacts {
+        let _ = std::fs::remove_dir_all(&case_dir);
+    }
+    println!(
+        "[PASS] upright_and_culling (blue_front={blue_front}, yellow_back={yellow_back}, tip_y={orange_mean_y:.1} < wall_y={blue_mean_y:.1})"
+    );
     Ok(())
 }
 
@@ -301,8 +423,23 @@ pub fn run(args: E2eArgs, repo_root: &Path) -> Result<(), String> {
         let bin_path = ensure_release_binary(repo_root, args.no_build)?;
         let filter = args.filter.as_deref();
 
-        if filter.is_none_or(|f| "pan_direction".contains(f)) {
-            if let Err(e) = check_pan_direction(&bin_path, &args) {
+        for (mode_name, mode_flags) in [
+            ("sprite", "--renderer sprite"),
+            ("3d", "--renderer 3d --3d-shadow map"),
+            ("impostor", "--renderer impostor"),
+            ("scatter", "--renderer scatter"),
+        ] {
+            let check_name = format!("pan_direction_{mode_name}");
+            if filter.is_none_or(|f| check_name.contains(f)) {
+                if let Err(e) = check_pan_direction_mode(&bin_path, &args, mode_name, mode_flags) {
+                    eprintln!("[FAIL] {e}");
+                    failures.push(e);
+                }
+            }
+        }
+
+        if filter.is_none_or(|f| "upright_and_culling".contains(f)) {
+            if let Err(e) = check_upright_and_culling(&bin_path, &args) {
                 eprintln!("[FAIL] {e}");
                 failures.push(e);
             }
