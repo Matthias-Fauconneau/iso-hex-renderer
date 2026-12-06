@@ -47,4 +47,13 @@ Architecture and invariants for low-poly impostors, scatter composition, project
 - `{yaw}_height.ktx2`: BC4 (`R8_UNORM`), scaled `local_y` (7 2×2 `max` mipmaps).
 - `{yaw}_foliage.bin`: `FOL1` binary, packed `u32` `(x | (y << 16))` foliage coordinates across 7 2×2 `max` mip levels (replaces `{yaw}_foliage.ktx2`).
 - `{yaw}_shadow_{sun_rel}.ktx2`: BC4 (`R8_UNORM`), 6 per camera yaw (one per relative sun direction), intra-tile visibility (`intra_vis`; 7 alpha-weighted box mipmaps).
+- `{yaw}_biome_mask.ktx2`: BC4 (`R8_UNORM`), linear `biome_weight` mask (`0` on ground features/foliage/water, `1` on unconstrained ground; 7 alpha-weighted box mipmaps).
 - `sun_caster_{0..5}.ktx2` / `sun_meta_{0..5}.json`: per-`sun_rel` (`cell.yaw_index % 6`) sun-view 2×2 supersampled fractional coverage (`R`) + dilated `world_y` (`G`), baked at `--sun-resolution 1024` with a full mipmap chain (2×2 box filter for `R` coverage, conservative 2×2 max for `G` `world_y`) for inter-tile shadows (`sun_caster.ktx2` / `sun_meta.json` kept as `sun_rel = 0` aliases).
+
+## 6. Runtime Biome Shading & `biome_weight` Mask
+
+- **Authoring & glTF transport**: `.ulam` scripts author `biome_weight` (`0.0` on ground features such as coastal grass, saltpans, meadow turf, sandbank ridges, water, and foliage; `1.0` on generic unconstrained ground). `ulam` exports `biome_weight` as `TEXCOORD_1.x` on vertex-colored primitives and as a linear `L8` PNG in `occlusionTexture` on `tex_res > 0` textured primitives (`receiver_ground`).
+- **Offline baking**: `baker --mode biome-mask` (`shaders/baker.wgsl` `fs_biome_mask`) reads `occlusionTexture.r` (or `TEXCOORD_1.x` fallback), dilates receiver edges by 6 passes, and writes `{yaw}_biome_mask.ktx2` (`BC4`, linear).
+- **Runtime shading (`hex_tile.wgsl`, `scatter.wgsl`, `mesh3d.wgsl`)**: All four renderers (`3d`, `impostor`, `scatter`, `sprite`) apply the same `apply_biome_shading(albedo_rgb, world_xz, biome_weight, coast_factor)` function before lighting:
+  - `world_xz` is unrotated world-space XZ (computed via `view_sin_cos` in `hex_tile.wgsl` and `scatter.wgsl` so biome noise stays world-locked across camera rotations).
+  - `coast_factor` (`HexCell.coast_factor`, `0.0` on water, `0.15` coastal ring 1, `0.55` ring 2, `0.90` inland) is blended with 3-octave world-space FBM (`biome_fbm(world_xz * 0.055)`) to shift `biome_weight > 0` ground between dark coastal mud and warm golden savanna loam while leaving `biome_weight == 0` features untouched.
