@@ -1191,7 +1191,8 @@ impl Mesh3dRenderer {
                 .set_viewport(
                     0,
                     [Viewport {
-                        extent: [shadow_extent[0] as f32, shadow_extent[1] as f32],
+                        offset: [0.0, shadow_extent[1] as f32],
+                        extent: [shadow_extent[0] as f32, -(shadow_extent[1] as f32)],
                         ..default()
                     }]
                     .into_iter()
@@ -1378,7 +1379,8 @@ impl Mesh3dRenderer {
             .set_viewport(
                 0,
                 [Viewport {
-                    extent: [w, h],
+                    offset: [0.0, h],
+                    extent: [w, -h],
                     ..default()
                 }]
                 .into_iter()

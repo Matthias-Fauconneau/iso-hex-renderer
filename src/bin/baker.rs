@@ -197,7 +197,7 @@ fn mat3_inv_transpose(m: [[f32; 4]; 4]) -> [[f32; 4]; 3] {
     ]
 }
 
-/// Vulkan orthographic view-projection matrix (camera looking along -Z in rotated space, Y-down clip, Z in [0, 1]).
+/// Orthographic view-projection matrix (camera looking along -Z in rotated space, Cartesian +Y-up clip, Z in [0, 1] for negative viewport height).
 fn ortho_view_proj(
     eye: [f32; 3],
     rot: Quat,
@@ -216,7 +216,7 @@ fn ortho_view_proj(
         [cx[2], cy[2], cz[2], 0.0],
         [-dot3(cx, eye), -dot3(cy, eye), -dot3(cz, eye), 1.0],
     ];
-    // Vulkan ortho: x in [-1, 1], y flipped (-1 top, +1 bottom), z in [0, 1] for camera looking down -Z.
+    // Ortho: x in [-1, 1], y in [-1, 1] (+Y up for negative viewport height), z in [0, 1] for camera looking down -Z.
     let sx = 2.0 / width;
     let sy = 2.0 / height;
     let sz = -1.0 / (far - near);
@@ -2651,8 +2651,8 @@ fn run_baker(args: CliArgs) {
             .set_viewport(
                 0,
                 [Viewport {
-                    offset: [0.0, 0.0],
-                    extent: [SHADOW_MAP_SIZE as f32, SHADOW_MAP_SIZE as f32],
+                    offset: [0.0, SHADOW_MAP_SIZE as f32],
+                    extent: [SHADOW_MAP_SIZE as f32, -(SHADOW_MAP_SIZE as f32)],
                     min_depth: 0.0,
                     max_depth: 1.0,
                 }]
@@ -2842,8 +2842,8 @@ fn run_baker(args: CliArgs) {
                     .set_viewport(
                         0,
                         [Viewport {
-                            offset: [0.0, 0.0],
-                            extent: [fit.width as f32, fit.height as f32],
+                            offset: [0.0, fit.height as f32],
+                            extent: [fit.width as f32, -(fit.height as f32)],
                             min_depth: 0.0,
                             max_depth: 1.0,
                         }]
@@ -2992,8 +2992,8 @@ fn run_baker(args: CliArgs) {
                     .set_viewport(
                         0,
                         [Viewport {
-                            offset: [0.0, 0.0],
-                            extent: [fit.width as f32, fit.height as f32],
+                            offset: [0.0, fit.height as f32],
+                            extent: [fit.width as f32, -(fit.height as f32)],
                             min_depth: 0.0,
                             max_depth: 1.0,
                         }]
@@ -3155,8 +3155,8 @@ fn run_baker(args: CliArgs) {
             .set_viewport(
                 0,
                 [Viewport {
-                    offset: [0.0, 0.0],
-                    extent: [render_w as f32, render_h as f32],
+                    offset: [0.0, render_h as f32],
+                    extent: [render_w as f32, -(render_h as f32)],
                     min_depth: 0.0,
                     max_depth: 1.0,
                 }]
@@ -3253,14 +3253,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ortho_view_proj_maps_up_to_positive_y_for_naga_flip() {
+    fn ortho_view_proj_maps_up_to_positive_y() {
         let rot = Angle {
             yaw_deg: 0.0,
             pitch_deg: 0.0,
         }
         .rotation();
         let vp = ortho_view_proj([0.0, 0.0, 10.0], rot, 10.0, 10.0, 0.1, 100.0);
-        // World +Y = +2.5 should map to positive clip.y (+0.5) before naga's Vulkan Y-flip.
+        // World +Y = +2.5 should map to positive clip.y (+0.5) for negative viewport height.
         let p = mat4_mul_point(vp, [0.0, 2.5, 0.0]);
         assert!((p[1] - 0.5).abs() < 1e-5, "expected +0.5, got {}", p[1]);
         assert!(p[2] > 0.0 && p[2] < 1.0, "depth out of [0,1]: {}", p[2]);
@@ -3365,6 +3365,28 @@ mod tests {
         assert!(
             max_y > 20_000 && max_y < 30_000,
             "world-y max should be ~24672 (4.53m / 12m), got {max_y}"
+        );
+        let (mut sum_low_y, mut cnt_low) = (0u64, 0u64);
+        let (mut sum_high_y, mut cnt_high) = (0u64, 0u64);
+        for (px, py, p) in wy.enumerate_pixels() {
+            let _ = px;
+            if p[0] > 0 && p[0] <= 2000 {
+                sum_low_y += py as u64;
+                cnt_low += 1;
+            } else if p[0] > 10_000 {
+                sum_high_y += py as u64;
+                cnt_high += 1;
+            }
+        }
+        assert!(
+            cnt_low > 1000 && cnt_high > 1000,
+            "expected both ground and canopy pixels: low={cnt_low}, high={cnt_high}"
+        );
+        let mean_low_y = sum_low_y as f64 / cnt_low as f64;
+        let mean_high_y = sum_high_y as f64 / cnt_high as f64;
+        assert!(
+            mean_high_y < mean_low_y - 20.0,
+            "baked tile is vertically flipped: canopy mean_y={mean_high_y:.1} should be above ground mean_y={mean_low_y:.1}"
         );
 
         let shadow = image::open(tmp_dir.join("tile-0,45-shadow.png"))
