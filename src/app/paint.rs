@@ -177,9 +177,14 @@ impl App {
         );
         let (shadow_view_proj, shadow_size) =
             build_sun_shadow_view_proj(sun_dir_3d, view_proj, [frame.width, frame.height]);
-        let use_proj_shadow = self.shadow_3d_mode == Shadow3dMode::Proj;
-        let use_caster = (self.shadow_3d_mode == Shadow3dMode::Caster || use_proj_shadow)
-            && self.lighting_mode.has_shadows();
+        let use_proj_shadow = matches!(
+            self.shadow_3d_mode,
+            Shadow3dMode::Proj | Shadow3dMode::Both
+        );
+        let use_caster = matches!(
+            self.shadow_3d_mode,
+            Shadow3dMode::Caster | Shadow3dMode::Both
+        ) && self.lighting_mode.has_shadows();
         let caster_shadow_buf = if use_caster {
             let casters = Self::build_shadow_casters(
                 &mut self.renderer,
@@ -231,7 +236,11 @@ impl App {
             _pad: 0.0,
             world_to_shadow_uv: frame.world_to_shadow_uv,
             sun_view: frame.sun_view,
-            use_caster_shadow: u32::from(use_caster),
+            use_caster_shadow: match self.shadow_3d_mode {
+                Shadow3dMode::Map => 0,
+                Shadow3dMode::Caster | Shadow3dMode::Both => 1,
+                Shadow3dMode::Proj => 2,
+            },
             caster_rot_sin_cos: [frame.sin_v, frame.cos_v],
             _pad2: [0.0, 0.0],
             proj_sin_cos_a: [proj_angle_a.sin(), proj_angle_a.cos()],
@@ -296,7 +305,9 @@ impl App {
         );
         let (shadow_view_proj, shadow_size) =
             build_sun_shadow_view_proj(sun_dir_3d, view_proj, [frame.width, frame.height]);
-        let caster_shadow_buf = if self.lighting_mode.has_shadows() {
+        let use_caster = !matches!(self.shadow_3d_mode, Shadow3dMode::Proj);
+        let use_intra = !matches!(self.shadow_3d_mode, Shadow3dMode::Caster);
+        let caster_shadow_buf = if use_caster && self.lighting_mode.has_shadows() {
             let impostor_casters = Self::build_shadow_casters(
                 &mut self.renderer,
                 &self.cells,
@@ -330,16 +341,20 @@ impl App {
             _pad: 0.0,
             world_to_shadow_uv: frame.world_to_shadow_uv,
             sun_view: frame.sun_view,
-            use_caster_shadow: u32::from(caster_shadow_buf.is_some()),
+            use_caster_shadow: if use_caster { 1 } else { 2 },
             caster_rot_sin_cos: [frame.sin_v, frame.cos_v],
             _pad2: [0.0, 0.0],
             proj_sin_cos_a: [proj_angle_a.sin(), proj_angle_a.cos()],
             proj_sin_cos_b: [proj_angle_b.sin(), proj_angle_b.cos()],
             proj_pitch_sc: [frame.sin, frame.cos],
             proj_blend: frame.transition_blend,
-            use_proj_sprites: self.impostor_shading as u32,
+            use_proj_sprites: if use_intra {
+                self.impostor_shading as u32
+            } else {
+                0
+            },
         };
-        let use_proj = self.impostor_shading != ImpostorShadingMode::Mesh;
+        let use_proj = use_intra && self.impostor_shading != ImpostorShadingMode::Mesh;
         let mesh_cells = Self::build_proj_mesh_cells(
             &mut self.renderer,
             &self.cells,
@@ -364,11 +379,19 @@ impl App {
         )?;
         let impostor_depth = impostor.depth_view();
 
-        // Supersample scatter at >= 256px/tile (up to 3840x2400) to avoid max-pooling dilation on thin foliage,
-        // and cap at 512px/tile (1:1 with baked sprites) when zoomed in.
-        let desired_scale = if frame.tile_px < 256.0 {
-            256.0 / frame.tile_px
-        } else if frame.tile_px > 512.0 {
+        // Select scatter mip level from screen tile size (cap at 512px/tile when zoomed in).
+        let mip_level = if frame.tile_px >= 256.0 {
+            0u32
+        } else if frame.tile_px >= 128.0 {
+            1
+        } else if frame.tile_px >= 64.0 {
+            2
+        } else if frame.tile_px >= 32.0 {
+            3
+        } else {
+            4
+        };
+        let desired_scale = if frame.tile_px > 512.0 {
             512.0 / frame.tile_px
         } else {
             1.0
@@ -392,7 +415,7 @@ impl App {
         let use_a = frame.transition_blend < 0.98;
         let use_b = frame.transition_blend > 0.02;
 
-        let need_scatter_casters = caster_shadow_buf.is_none();
+        let need_scatter_casters = false;
         let view_cells = sorted_view_cells(&self.cells, frame.sin_v, frame.cos_v);
         for &(wx, wz, cell) in &view_cells {
             let wy = cell.world_pos[1];
@@ -461,8 +484,10 @@ impl App {
                             tex_a.height_id,
                             tex_a.shadow_id,
                         ],
-                        foliage_tex_id: tex_a.foliage_id,
-                        _pad: [0; 3],
+                        point_offset: 0,
+                        point_count: 0,
+                        prefix_end: 0,
+                        variant_yaw: ((cell.variant_index as u32) << 8) | (yaw_a as u32),
                     });
                 }
             }
@@ -510,13 +535,18 @@ impl App {
                             tex_b.height_id,
                             tex_b.shadow_id,
                         ],
-                        foliage_tex_id: tex_b.foliage_id,
-                        _pad: [0; 3],
+                        point_offset: 0,
+                        point_count: 0,
+                        prefix_end: 0,
+                        variant_yaw: ((cell.variant_index as u32) << 8) | (yaw_b as u32),
                     });
                 }
             }
         }
 
+        let shadow_flags = (u32::from(use_caster) & 1)
+            | ((u32::from(use_intra) & 1) << 1)
+            | (mip_level << 8);
         let make_uniforms = |delta: f32, view_tie: u32, tile_count: u32| ScatterUniforms {
             viewport_size: [scatter_w, scatter_h],
             camera_offset: scatter_cam_off,
@@ -535,7 +565,7 @@ impl App {
             px_per_world: scatter_tile_px / sqrt3,
             cos_pitch: frame.cos,
             has_impostor_depth: u32::from(impostor_depth.is_some()),
-            _pad: 0,
+            shadow_flags,
         };
 
         let tie_a = if frame.transition_blend < 0.5 { 0 } else { 1 };
@@ -555,7 +585,7 @@ impl App {
             &uniforms_b,
             &tiles_b,
             impostor_depth.as_ref(),
-            caster_shadow_buf.is_some(),
+            !use_caster || caster_shadow_buf.is_some(),
         )
     }
 

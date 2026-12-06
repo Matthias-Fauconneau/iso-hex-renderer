@@ -202,12 +202,18 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location
             let h_b = textureSampleLevel(proj_textures[in.proj_height_ids.y], proj_sampler, uv_b, 0.0).r * sqrt(3.0);
             let match_a = 1.0 - u.proj_blend;
             let match_b = u.proj_blend;
-            let t_a = clamp((match_a - 0.5) * 2.0, 0.0, 1.0);
-            let t_b = clamp((match_b - 0.5) * 2.0, 0.0, 1.0);
+            var t_a = match_a;
+            var t_b = match_b;
+            var w_a = match_a;
+            var w_b = match_b;
+            if (u.use_caster_shadow != 2u) {
+                t_a = clamp((match_a - 0.5) * 2.0, 0.0, 1.0);
+                t_b = clamp((match_b - 0.5) * 2.0, 0.0, 1.0);
+                w_a = t_a * t_a;
+                w_b = t_b * t_b;
+            }
             valid_a = valid_a && samp_a.a >= 0.9 && t_a > 0.0 && abs(h_a - in.local_world_pos.y) <= 0.03;
             valid_b = valid_b && samp_b.a >= 0.9 && t_b > 0.0 && abs(h_b - in.local_world_pos.y) <= 0.03;
-            let w_a = t_a * t_a;
-            let w_b = t_b * t_b;
             var proj_sum = vec3<f32>(0.0);
             var proj_vis_sum = 0.0;
             var proj_w = 0.0;
@@ -276,9 +282,9 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location
 
     var visibility = 1.0;
     if (u.lighting_mode >= 2u) {
-        if (u.use_caster_shadow != 0u) {
+        if (u.use_caster_shadow == 1u) {
             visibility = sample_caster_shadow(in.world_pos, n);
-        } else {
+        } else if (u.use_caster_shadow == 0u) {
             visibility = sample_shadow(in.shadow_clip, n_dot_l);
         }
         if (proj_shadow_w > 0.0) {

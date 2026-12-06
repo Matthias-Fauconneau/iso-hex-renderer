@@ -10,7 +10,7 @@ Interactive controls:
   q / e / Right-drag                Rotate view yaw
   + / - / Scroll                    Zoom
   m                                 Cycle lighting mode
-  g                                 Cycle 3D shadow mode (map / caster / proj)
+  g                                 Cycle shadow mode (map / caster / proj / both)
   p                                 Cycle impostor shading (mesh / proj-checked / proj)
   r                                 Cycle renderer (sprite / scatter / 3d / impostor)
   t                                 Toggle debug primitive world";
@@ -34,7 +34,7 @@ pub struct CliConfig {
     #[arg(long = "renderer", value_enum, default_value_t = RendererMode::Sprite)]
     pub renderer_mode: RendererMode,
 
-    /// 3D renderer shadow mode
+    /// Shadow mode for 3D, impostor, and scatter renderers
     #[arg(long = "3d-shadow", value_enum, default_value_t = Shadow3dMode::Map)]
     pub shadow_3d_mode: Shadow3dMode,
 

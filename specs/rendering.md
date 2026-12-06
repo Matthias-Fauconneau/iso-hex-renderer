@@ -13,15 +13,17 @@ Architecture and invariants for low-poly impostors, scatter composition, project
 ## 2. Scatter + Impostor Composition
 
 - **1x impostor background + elevated scatter foreground**: In `RendererMode::Scatter` and yaw transitions, `impostor_renderer` (`assets/impostors/*.glb`) renders the base terrain/trunks at 1x target resolution first.
-- **Foliage mask + occlusion culling in `shaders/scatter.wgsl`**: `baker` (`--mode foliage --impostor <IMPOSTOR.GLB>`) bakes a per-yaw `{yaw}_foliage.ktx2` mask marking texels strictly in front of or absent from the impostor mesh. When `has_impostor_depth != 0`, `scatter.wgsl` culls non-foliage texels (`foliage < 0.5`) via this mask and uses `impostor_depth` only for occlusion behind impostor geometry (`texel_ndc_z > imp_z + 0.0002`), preserving low foliage resting on the terrain/impostor surface.
-- **Scatter resolve (`shaders/scatter_resolve.wgsl`)**: Resolves the scatter compute buffer (with 2×2 box downsample when supersampled) and alpha-blends over the impostor background (`AttachmentLoadOp::Load`). When aligned (`transition_blend` within `0.02` of `0` or `1`), the far bracketing yaw pass is skipped.
+- **Foliage point buffer + occlusion culling in `shaders/scatter.wgsl`**: `baker` (`--mode foliage --impostor <IMPOSTOR.GLB>`) bakes a per-yaw `{yaw}_foliage.bin` (`FOL1` packed `u32` `(x | (y << 16))` coordinates across 5 2×2 `max` mip levels) for texels strictly in front of or absent from the impostor mesh. `render_scatter` packs visible tiles' `(point_offset, point_count, prefix_end)` and dispatches 1D (`64` threads/group) over only foliage points (`binary search` on `prefix_end`), while `impostor_depth` culls points behind impostor geometry (`texel_ndc_z > imp_z + 0.0002`).
+- **Mip-level scatter dispatch (`shaders/scatter.wgsl`, `src/app/paint.rs`)**: `paint_scatter` selects `mip_level` (`0..=4`) from `frame.tile_px` (`>= 256 -> 0`, `>= 128 -> 1`, `>= 64 -> 2`, `>= 32 -> 3`, `< 32 -> 4`), clamped in `render_scatter` to `min_mip_levels - 1`, and dispatches 1D over the selected mip's packed foliage points at `1:1` viewport resolution when zoomed out (no `256px/tile` buffer upscale).
 - **Free yaw**: Explicit `scatter` mode does not snap yaw to 60° steps (`has_free_yaw`).
 
 ## 3. Projective Sprite Shading (`--impostor-shading`, key `p`)
 
 - **Modes**: `mesh` (impostor `.glb` shading only), `proj-checked` (default), `proj` (unconditional).
 - **Nearest-neighbor sampling**: `proj_textures` (both albedo and height) use `Filter::Nearest` (`proj_sampler`) to prevent silhouette and height bleeding across foreground/background edges.
-- **Height & yaw-match gating (`proj-checked`)**: A projected view sample is accepted only when `alpha >= 0.9`, `|sprite_height - local_y| <= 0.03`, and its yaw-match (`1 - blend` or `blend`) is `> 0.5`. Accepted views are weighted by `((match - 0.5) * 2)^2` and blended with the impostor's own shading (and `min`-combined with `proj_shadow_ids` intra-tile visibility when shadowed) so mid-rotation surfaces (`blend = 0.5`) fall back smoothly to 100% impostor shading and `caster_shadow_buf`.
+- **Height & yaw-match gating (`proj-checked`)**: A projected view sample is accepted only when `alpha >= 0.9`, `|sprite_height - local_y| <= 0.03` (occlusion check: ensures the 3D fragment matches the frontmost baked surface height rather than a hidden trunk/ground behind a canopy), and its yaw-match (`1 - blend` or `blend`) passes gating:
+  - With a fallback (`use_caster_shadow != 2u`, e.g. `both` / `impostor`): `t = clamp((match - 0.5) * 2, 0, 1)` and `w = t^2`, easing smoothly to `0` at `blend = 0.5` (`30°` mid-rotation) so `proj` hands off without popping to 100% `caster_shadow_buf` / impostor shading, and combining shadows via `mix(caster_vis, min(caster_vis, proj_intra_vis), proj_shadow_w)` so `proj` never erases `caster` inter-tile shadows.
+  - Without a fallback (`use_caster_shadow == 2u`, `--3d-shadow proj` proj-only): `w_a = 1 - blend` and `w_b = blend` (`w_a + w_b = 1`), cross-fading full-strength intra-tile shadows across `[0, 1]`.
 
 ## 4. Sun-Caster Shadow Baking & Runtime
 
@@ -29,14 +31,20 @@ Architecture and invariants for low-poly impostors, scatter composition, project
 - **Metadata validation**: `scripts/bake.fish` writes `sun_elev` (`77°`) alongside `pitch` (`45°`), and `HexRenderer` asserts that all baked variants match and agree with the runtime sun elevation.
 - **Shadow modes**:
   - `scatter` / yaw transitions render `shadow_buffer` once via `render_caster_shadows` and share it with the impostor background (skipping `Mesh3dRenderer`'s depth shadow pass).
-  - `3d` and `impostor` modes support `--3d-shadow <map|caster|proj>` (cycle interactively with `g`).
+  - `3d`, `impostor`, and `scatter` modes support `--3d-shadow <map|caster|proj|both>` (cycle interactively with `g`; in `scatter`, `map` behaves like `both`, `caster` skips `intra_vis`/`proj`, and `proj` skips `render_caster_shadows`).
   - `shadow_buffer` is camera-centered and sized to the visible viewport (`world_to_shadow_uv`), stored as `R16G16_UNORM` (`R = shadow_alpha`, `G = clamp(caster_top_y * 0.5, 0, 1)` with `BlendOp::Max`). `mesh3d.wgsl`'s `sample_caster_shadow` applies a normal-offset bias (`0.025`) and smooth `caster_top_y` height gate to prevent tall impostors from self-shadowing.
+- **Why `world_y` instead of sun-space `Z` depth**: `baker` fits each tile/angle with its own ortho bounds, so normalized `Z` would vary per tile. `world_y` shares a global `Y = 0` origin and `* sqrt(3)` scale across all tiles, allowing `BlendOp::Max` compositing in `shadow_buffer` and direct comparison against `biased_y` without a sun-space projection matrix.
+- **Height-gating vs `shadow_map` depth-compare**: `smoothstep(biased_y - 0.01, biased_y + 0.05, caster_top_y)` is geometrically equivalent to `shadow_map_z < ndc.z - bias`, except `caster_top_y` is 2px-disk-dilated and `max`-mipmapped so `coverage` edges have valid heights—making `caster` slightly prone to over-shadowing uneven canopy tops compared to exact per-pixel `D32_SFLOAT` PCF.
+- **`proj` vs `caster` tradeoffs**:
+  - `proj` (`{yaw}_shadow_{sun_rel}.ktx2`) resolves multi-layer intra-tile self-shadowing at 512px/tile, but has camera-occlusion blind spots (e.g. behind trunks near light yaw `0°`) and no inter-tile shadows.
+  - `caster` (`sun_caster` → `shadow_buffer`) has no camera-occlusion blind spots and handles inter-tile shadows with fractional coverage, but only stores one max `caster_top_y` per sun column.
+  - `both` combines them (`min(caster, proj)`). In `sprite`/`scatter`, `proj` (`intra_vis`) has no occlusion blind spots because only baked-visible pixels are drawn, so `caster` only adds inter-tile shadows there.
 
 ## 5. Baked Texture Layout (`assets/baked/<tile>/`)
 
-- `{yaw}_albedo.ktx2`: BC7 (`intel_bc7`), sRGB RGBA with mipmaps (`--mipmap-mode albedo`).
-- `{yaw}_normal.ktx2`: BC5 (`R8G8_UNORM`), 2-channel `xz` normal (`n_y` reconstructed in shader; no B/A channels).
-- `{yaw}_height.ktx2`: BC4 (`R8_UNORM`), scaled `local_y`.
-- `{yaw}_foliage.ktx2`: BC4 (`R8_UNORM`), binary foliage mask (`255` where full mesh is in front of or absent from the impostor, `0` otherwise).
-- `{yaw}_shadow_{sun_rel}.ktx2`: BC4 (`R8_UNORM`), 6 per camera yaw (one per relative sun direction), intra-tile visibility (`intra_vis`).
+- `{yaw}_albedo.ktx2`: BC7 (`intel_bc7`), sRGB RGBA with 5 mipmaps (`lanczos3`).
+- `{yaw}_normal.ktx2`: BC5 (`R8G8_UNORM`), 2-channel `xz` normal (`n_y` reconstructed in shader; 5 alpha-weighted box mipmaps).
+- `{yaw}_height.ktx2`: BC4 (`R8_UNORM`), scaled `local_y` (5 2×2 `max` mipmaps).
+- `{yaw}_foliage.bin`: `FOL1` binary, packed `u32` `(x | (y << 16))` foliage coordinates across 5 2×2 `max` mip levels (replaces `{yaw}_foliage.ktx2`).
+- `{yaw}_shadow_{sun_rel}.ktx2`: BC4 (`R8_UNORM`), 6 per camera yaw (one per relative sun direction), intra-tile visibility (`intra_vis`; 5 alpha-weighted box mipmaps).
 - `sun_caster_{0..5}.ktx2` / `sun_meta_{0..5}.json`: per-`sun_rel` (`cell.yaw_index % 6`) sun-view 2×2 supersampled fractional coverage (`R`) + dilated `world_y` (`G`), baked at `--sun-resolution 1024` with a full mipmap chain (2×2 box filter for `R` coverage, conservative 2×2 max for `G` `world_y`) for inter-tile shadows (`sun_caster.ktx2` / `sun_meta.json` kept as `sun_rel = 0` aliases).

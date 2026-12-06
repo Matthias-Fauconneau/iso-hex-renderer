@@ -75,6 +75,7 @@ pub enum Shadow3dMode {
     Map,
     Caster,
     Proj,
+    Both,
 }
 
 impl Shadow3dMode {
@@ -82,7 +83,8 @@ impl Shadow3dMode {
         match self {
             Self::Map => Self::Caster,
             Self::Caster => Self::Proj,
-            Self::Proj => Self::Map,
+            Self::Proj => Self::Both,
+            Self::Both => Self::Map,
         }
     }
 
@@ -91,6 +93,7 @@ impl Shadow3dMode {
             Self::Map => "map",
             Self::Caster => "caster",
             Self::Proj => "proj",
+            Self::Both => "both",
         }
     }
 }

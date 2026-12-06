@@ -18,7 +18,7 @@ struct ScatterUniforms {
     px_per_world: f32,
     cos_pitch: f32,
     has_impostor_depth: u32,
-    _pad: u32,
+    shadow_flags: u32,
 };
 
 struct ScatterTile {
@@ -29,16 +29,17 @@ struct ScatterTile {
     center_offset: vec2<f32>,
     tex_size: vec2<u32>,
     tex_ids: vec4<u32>,
-    foliage_tex_id: u32,
-    _pad0: u32,
-    _pad1: u32,
-    _pad2: u32,
+    point_offset: u32,
+    point_count: u32,
+    prefix_end: u32,
+    variant_yaw: u32,
 };
 
 @group(0) @binding(0) var<uniform> u: ScatterUniforms;
 @group(0) @binding(1) var<storage, read> tiles: array<ScatterTile>;
 @group(0) @binding(2) var<storage, read_write> depth_buf: array<atomic<u32>>;
 @group(0) @binding(3) var<storage, read_write> color_buf: array<u32>;
+@group(0) @binding(4) var<storage, read> foliage_points: array<u32>;
 
 @group(1) @binding(0) var textures: binding_array<texture_2d<f32>, 2048>;
 @group(1) @binding(1) var linear_sampler: sampler;
@@ -47,6 +48,7 @@ struct ScatterTile {
 
 struct ProjectedTexel {
     valid: bool,
+    tile_idx: u32,
     pixel: vec2<i32>,
     depth_u32: u32,
     uv: vec2<f32>,
@@ -59,27 +61,40 @@ fn project_texel(gid: vec3<u32>) -> ProjectedTexel {
     var res: ProjectedTexel;
     res.valid = false;
 
-    if (gid.z >= u.tile_count) {
+    if (u.tile_count == 0u) {
         return res;
     }
-    let tile = tiles[gid.z];
-    if (gid.x >= tile.tex_size.x || gid.y >= tile.tex_size.y) {
+    let total_points = tiles[u.tile_count - 1u].prefix_end;
+    if (gid.x >= total_points) {
         return res;
     }
 
-    let uv = (vec2<f32>(f32(gid.x), f32(gid.y)) + 0.5) / vec2<f32>(tile.tex_size);
-    let albedo = textureSampleLevel(textures[tile.tex_ids.x], linear_sampler, uv, 0.0);
-    if (albedo.a < 0.6) {
-        return res;
-    }
-    if (u.has_impostor_depth != 0u) {
-        let foliage = textureSampleLevel(textures[tile.foliage_tex_id], linear_sampler, uv, 0.0).r;
-        if (foliage < 0.5) {
-            return res;
+    var lo = 0u;
+    var hi = u.tile_count - 1u;
+    while (lo < hi) {
+        let mid = (lo + hi) >> 1u;
+        if (gid.x < tiles[mid].prefix_end) {
+            hi = mid;
+        } else {
+            lo = mid + 1u;
         }
     }
+    let tile = tiles[lo];
+    let prev_end = select(0u, tiles[lo - 1u].prefix_end, lo > 0u);
+    let pt = foliage_points[tile.point_offset + (gid.x - prev_end)];
+    let px_coord = vec2<u32>(pt & 0xFFFFu, pt >> 16u);
 
-    let h_raw = textureSampleLevel(textures[tile.tex_ids.z], linear_sampler, uv, 0.0).r;
+    let mip = (u.shadow_flags >> 8u) & 0xFFu;
+    let mip_f = f32(mip);
+    let mip_size = max(tile.tex_size >> vec2<u32>(mip), vec2<u32>(1u));
+    let uv = (vec2<f32>(f32(px_coord.x), f32(px_coord.y)) + 0.5) / vec2<f32>(mip_size);
+    let albedo = textureSampleLevel(textures[tile.tex_ids.x], linear_sampler, uv, mip_f);
+    let alpha_cutoff = select(0.5, 0.6, mip == 0u);
+    if (albedo.a < alpha_cutoff) {
+        return res;
+    }
+
+    let h_raw = textureSampleLevel(textures[tile.tex_ids.z], linear_sampler, uv, mip_f).r;
     let local_y = h_raw;
 
     // Local screen offset from tile center in the baked sprite
@@ -127,6 +142,7 @@ fn project_texel(gid: vec3<u32>) -> ProjectedTexel {
     let painter_10 = 1023u - min(gid.z, 1023u);
 
     res.valid = true;
+    res.tile_idx = lo;
     res.pixel = px;
     res.depth_u32 = (depth_21 << 11u) | (painter_10 << 1u) | (u.view_tie & 1u);
     res.uv = uv;
@@ -141,7 +157,7 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     return pow(clamped, vec3<f32>(1.0 / 2.2));
 }
 
-@compute @workgroup_size(8, 8, 1)
+@compute @workgroup_size(64, 1, 1)
 fn scatter_depth(@builtin(global_invocation_id) gid: vec3<u32>) {
     let p = project_texel(gid);
     if (!p.valid) {
@@ -151,7 +167,7 @@ fn scatter_depth(@builtin(global_invocation_id) gid: vec3<u32>) {
     atomicMin(&depth_buf[idx], p.depth_u32);
 }
 
-@compute @workgroup_size(8, 8, 1)
+@compute @workgroup_size(64, 1, 1)
 fn scatter_color(@builtin(global_invocation_id) gid: vec3<u32>) {
     let p = project_texel(gid);
     if (!p.valid) {
@@ -162,10 +178,11 @@ fn scatter_color(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
-    let tile = tiles[gid.z];
+    let tile = tiles[p.tile_idx];
+    let mip_f = f32((u.shadow_flags >> 8u) & 0xFFu);
     var lit_rgb = p.albedo.rgb;
     if (u.lighting_mode != 0u) {
-        let n_xz = textureSampleLevel(textures[tile.tex_ids.y], linear_sampler, p.uv, 0.0).rg * 2.0 - 1.0;
+        let n_xz = textureSampleLevel(textures[tile.tex_ids.y], linear_sampler, p.uv, mip_f).rg * 2.0 - 1.0;
         let n_y = sqrt(max(0.0, 1.0 - dot(n_xz, n_xz)));
         let cos_yaw = cos(tile.yaw_radians);
         let sin_yaw = sin(tile.yaw_radians);
@@ -175,18 +192,24 @@ fn scatter_color(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         var cast_shadow = 0.0;
         if (u.lighting_mode >= 2u) {
-            let intra_vis = textureSampleLevel(textures[tile.tex_ids.w], linear_sampler, p.uv, 0.0).r;
-            let intra_shadow = 1.0 - intra_vis;
+            var intra_shadow = 0.0;
+            if ((u.shadow_flags & 2u) != 0u) {
+                let intra_vis = textureSampleLevel(textures[tile.tex_ids.w], linear_sampler, p.uv, mip_f).r;
+                intra_shadow = 1.0 - intra_vis;
+            }
 
-            let biased_xz = p.world_xz + world_normal.xz * 0.025;
-            let biased_y = tile.world_pos.y + p.local_y * sqrt(3.0) + world_normal.y * 0.025;
-            let sun_horiz = u.sun_dir.xz / max(u.sun_dir.y, 0.15);
-            let sample_world_xz = biased_xz - sun_horiz * biased_y;
-            let shadow_uv = sample_world_xz * u.world_to_shadow_uv.xy + u.world_to_shadow_uv.zw;
-            let shadow_sample = textureSampleLevel(shadow_buffer, linear_sampler, shadow_uv, 0.0).rg;
-            let caster_top_y = shadow_sample.g * 2.0;
-            let height_gate = smoothstep(biased_y - 0.01, biased_y + 0.05, caster_top_y);
-            let inter_shadow = shadow_sample.r * height_gate;
+            var inter_shadow = 0.0;
+            if ((u.shadow_flags & 1u) != 0u) {
+                let biased_xz = p.world_xz + world_normal.xz * 0.025;
+                let biased_y = tile.world_pos.y + p.local_y * sqrt(3.0) + world_normal.y * 0.025;
+                let sun_horiz = u.sun_dir.xz / max(u.sun_dir.y, 0.15);
+                let sample_world_xz = biased_xz - sun_horiz * biased_y;
+                let shadow_uv = sample_world_xz * u.world_to_shadow_uv.xy + u.world_to_shadow_uv.zw;
+                let shadow_sample = textureSampleLevel(shadow_buffer, linear_sampler, shadow_uv, 0.0).rg;
+                let caster_top_y = shadow_sample.g * 2.0;
+                let height_gate = smoothstep(biased_y - 0.01, biased_y + 0.05, caster_top_y);
+                inter_shadow = shadow_sample.r * height_gate;
+            }
             cast_shadow = max(intra_shadow, inter_shadow);
         }
 

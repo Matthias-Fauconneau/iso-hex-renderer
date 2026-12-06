@@ -257,8 +257,8 @@ impl App {
             caster_pos,
             caster_height,
             quad_size: [
-                (sun_meta.width + 40) as f32 * sun_world_scale,
-                (sun_meta.height + 40) as f32 * sun_z_scale,
+                (sun_meta.width + 8) as f32 * sun_world_scale,
+                (sun_meta.height + 8) as f32 * sun_z_scale,
             ],
             center_offset: [
                 sun_meta.center_offset_px[0] * sun_world_scale,

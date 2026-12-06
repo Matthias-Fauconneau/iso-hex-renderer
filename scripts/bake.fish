@@ -74,7 +74,7 @@ run $baker_bin $glb --ortho $view_args $light_args \
     --mode albedo --mode normals --mode world-y --mode shadow $extra_modes \
     $extra_args \
     --output $base.ktx2 --scale "1/2/$scale" --resolution $res \
-    --zstd --mipmap-mode albedo --mipmap-count 5 --mipmap-filter lanczos3 \
+    --zstd --mipmap --mipmap-count 5 --mipmap-filter lanczos3 \
     --sun-view $sun --sun-resolution 1024 --sun-out $target
 
 for yaw in $yaws
@@ -85,7 +85,7 @@ for yaw in $yaws
     run mv {$view_prefix}-normals.ktx2 $target/{$yaw}_normal.ktx2
     run mv {$view_prefix}-world-y.ktx2 $target/{$yaw}_height.ktx2
     if test $has_impostor -eq 1
-        run mv {$view_prefix}-foliage.ktx2 $target/{$yaw}_foliage.ktx2
+        run mv {$view_prefix}-foliage.bin $target/{$yaw}_foliage.bin
     end
 
     # Per-yaw intra-tile shadow passes for all 6 world-relative sun directions

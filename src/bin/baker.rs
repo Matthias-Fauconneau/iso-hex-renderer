@@ -875,17 +875,18 @@ fn write_meta_json(
     Ok(())
 }
 
-/// Dilate a u16 image by an 8-pixel octagon (`|dx| <= 8, |dy| <= 8, |dx|+|dy| <= 11`).
-fn dilate_octagon_8(w: usize, h: usize, src: &[u16]) -> Vec<u16> {
+/// Dilate a u16 image by a Euclidean disk of `radius` pixels (`dx^2 + dy^2 <= radius^2`).
+fn dilate_disk_max(w: usize, h: usize, src: &[u16], radius: usize) -> Vec<u16> {
     let mut dst = vec![0u16; w * h];
+    let r2 = radius * radius;
     for y in 0..h {
-        let y0 = y.saturating_sub(8);
-        let y1 = (y + 8).min(h - 1);
+        let y0 = y.saturating_sub(radius);
+        let y1 = (y + radius).min(h - 1);
         for x in 0..w {
             let mut best = 0u16;
             for ny in y0..=y1 {
                 let dy = ny.abs_diff(y);
-                let max_dx = (11usize.saturating_sub(dy)).min(8);
+                let max_dx = ((r2 - dy * dy) as f64).sqrt().floor() as usize;
                 let x0 = x.saturating_sub(max_dx);
                 let x1 = (x + max_dx).min(w - 1);
                 let row = &src[ny * w..];
@@ -1134,6 +1135,227 @@ fn build_sun_caster_mips(
     mips
 }
 
+/// Build `max_levels` (or full chain if `None`) of 2x2 mipmaps for an `R16_UNORM` image using 2x2 `max`.
+fn build_r16_max_mips(
+    w: usize,
+    h: usize,
+    mut src: Vec<u16>,
+    max_levels: Option<usize>,
+) -> Vec<(Vec<u8>, u32, u32)> {
+    let pack = |buf: &[u16]| -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(buf.len() * 2);
+        for &v in buf {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        bytes
+    };
+    let limit = max_levels.unwrap_or(usize::MAX).max(1);
+    let mut mips = vec![(pack(&src), w as u32, h as u32)];
+    let (mut mw, mut mh) = (w, h);
+    while mips.len() < limit && (mw > 1 || mh > 1) {
+        let (nw, nh) = ((mw / 2).max(1), (mh / 2).max(1));
+        let mut next = Vec::with_capacity(nw * nh);
+        for y in 0..nh {
+            for x in 0..nw {
+                let mut best = 0u16;
+                for dy in 0..2 {
+                    let sy = y * 2 + dy;
+                    if sy >= mh {
+                        continue;
+                    }
+                    for dx in 0..2 {
+                        let sx = x * 2 + dx;
+                        if sx < mw {
+                            best = best.max(src[sy * mw + sx]);
+                        }
+                    }
+                }
+                next.push(best);
+            }
+        }
+        mips.push((pack(&next), nw as u32, nh as u32));
+        src = next;
+        mw = nw;
+        mh = nh;
+    }
+    mips
+}
+
+/// Build `max_levels` of 2x2 mipmaps for an `R8G8B8A8_UNORM` image:
+/// `take_max == true` takes 2x2 `max` (for binary foliage mask);
+/// `take_max == false` takes alpha-weighted 2x2 box average (for shadow visibility).
+fn build_rgba8_mips(
+    w: usize,
+    h: usize,
+    mut src: Vec<u8>,
+    take_max: bool,
+    max_levels: Option<usize>,
+) -> Vec<(Vec<u8>, u32, u32)> {
+    let limit = max_levels.unwrap_or(usize::MAX).max(1);
+    let (mut mw, mut mh) = (w, h);
+    let mut mips = vec![(src.clone(), mw as u32, mh as u32)];
+    while mips.len() < limit && (mw > 1 || mh > 1) {
+        let (nw, nh) = ((mw / 2).max(1), (mh / 2).max(1));
+        let mut next = Vec::with_capacity(nw * nh * 4);
+        for y in 0..nh {
+            for x in 0..nw {
+                if take_max {
+                    let mut best = [0u8; 4];
+                    for dy in 0..2 {
+                        let sy = y * 2 + dy;
+                        if sy >= mh {
+                            continue;
+                        }
+                        for dx in 0..2 {
+                            let sx = x * 2 + dx;
+                            if sx >= mw {
+                                continue;
+                            }
+                            let i = (sy * mw + sx) * 4;
+                            for c in 0..4 {
+                                best[c] = best[c].max(src[i + c]);
+                            }
+                        }
+                    }
+                    next.extend_from_slice(&best);
+                } else {
+                    let mut rgb_sum = [0.0f32; 3];
+                    let mut a_sum = 0.0f32;
+                    let mut count = 0.0f32;
+                    for dy in 0..2 {
+                        let sy = y * 2 + dy;
+                        if sy >= mh {
+                            continue;
+                        }
+                        for dx in 0..2 {
+                            let sx = x * 2 + dx;
+                            if sx >= mw {
+                                continue;
+                            }
+                            let i = (sy * mw + sx) * 4;
+                            let a = src[i + 3] as f32 / 255.0;
+                            if a > 0.0 {
+                                for c in 0..3 {
+                                    rgb_sum[c] += (src[i + c] as f32) * a;
+                                }
+                                a_sum += a;
+                            }
+                            count += 1.0;
+                        }
+                    }
+                    if a_sum > 0.0 {
+                        for c in 0..3 {
+                            next.push((rgb_sum[c] / a_sum).round().clamp(0.0, 255.0) as u8);
+                        }
+                        next.push(((a_sum / count) * 255.0).round().clamp(0.0, 255.0) as u8);
+                    } else {
+                        next.extend_from_slice(&[0, 0, 0, 0]);
+                    }
+                }
+            }
+        }
+        mips.push((next.clone(), nw as u32, nh as u32));
+        src = next;
+        mw = nw;
+        mh = nh;
+    }
+    mips
+}
+
+/// Build `max_levels` of 2x2 alpha-weighted box mipmaps for `R16G16B16A16_UNORM` (normals).
+fn build_rgba16_mips(
+    w: usize,
+    h: usize,
+    mut src: Vec<u16>,
+    max_levels: Option<usize>,
+) -> Vec<(Vec<u8>, u32, u32)> {
+    let pack = |buf: &[u16]| -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(buf.len() * 2);
+        for &v in buf {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        bytes
+    };
+    let limit = max_levels.unwrap_or(usize::MAX).max(1);
+    let (mut mw, mut mh) = (w, h);
+    let mut mips = vec![(pack(&src), mw as u32, mh as u32)];
+    while mips.len() < limit && (mw > 1 || mh > 1) {
+        let (nw, nh) = ((mw / 2).max(1), (mh / 2).max(1));
+        let mut next = Vec::with_capacity(nw * nh * 4);
+        for y in 0..nh {
+            for x in 0..nw {
+                let mut rgb_sum = [0.0f32; 3];
+                let mut a_sum = 0.0f32;
+                let mut count = 0.0f32;
+                for dy in 0..2 {
+                    let sy = y * 2 + dy;
+                    if sy >= mh {
+                        continue;
+                    }
+                    for dx in 0..2 {
+                        let sx = x * 2 + dx;
+                        if sx >= mw {
+                            continue;
+                        }
+                        let i = (sy * mw + sx) * 4;
+                        let a = src[i + 3] as f32 / 65535.0;
+                        if a > 0.0 {
+                            for c in 0..3 {
+                                rgb_sum[c] += (src[i + c] as f32) * a;
+                            }
+                            a_sum += a;
+                        }
+                        count += 1.0;
+                    }
+                }
+                if a_sum > 0.0 {
+                    for c in 0..3 {
+                        next.push((rgb_sum[c] / a_sum).round().clamp(0.0, 65535.0) as u16);
+                    }
+                    next.push(((a_sum / count) * 65535.0).round().clamp(0.0, 65535.0) as u16);
+                } else {
+                    next.extend_from_slice(&[0, 0, 0, 0]);
+                }
+            }
+        }
+        mips.push((pack(&next), nw as u32, nh as u32));
+        src = next;
+        mw = nw;
+        mh = nh;
+    }
+    mips
+}
+
+/// Encode packed `FOL1` binary foliage point list across mip levels.
+/// Layout: `b"FOL1"`, `mip_count: u32`, `(offset: u32, count: u32)` per mip, then `points: [u32]` (`x | (y << 16)`).
+fn encode_foliage_bin(mips: &[(Vec<u8>, u32, u32)]) -> Vec<u8> {
+    let mut header = Vec::with_capacity(8 + mips.len() * 8);
+    header.extend_from_slice(b"FOL1");
+    header.extend_from_slice(&(mips.len() as u32).to_le_bytes());
+    let mut points: Vec<u32> = Vec::new();
+    for (rgba, w, h) in mips {
+        let offset = points.len() as u32;
+        let w_us = *w as usize;
+        let h_us = *h as usize;
+        for y in 0..h_us {
+            for x in 0..w_us {
+                if rgba[(y * w_us + x) * 4] >= 128 {
+                    points.push((x as u32) | ((y as u32) << 16));
+                }
+            }
+        }
+        let count = points.len() as u32 - offset;
+        header.extend_from_slice(&offset.to_le_bytes());
+        header.extend_from_slice(&count.to_le_bytes());
+    }
+    let mut out = Vec::with_capacity(header.len() + points.len() * 4);
+    out.extend_from_slice(&header);
+    for p in points {
+        out.extend_from_slice(&p.to_le_bytes());
+    }
+    out
+}
+
 fn save_sun_caster(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let SaveKind::SunCaster {
         bytes,
@@ -1156,7 +1378,7 @@ fn save_sun_caster(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Sen
     let w = *width as usize;
     let h = *height as usize;
     let src_w = w * 2;
-    let pad = 20usize;
+    let pad = 4usize;
     let pw = w + pad * 2;
     let ph = h + pad * 2;
 
@@ -1183,7 +1405,7 @@ fn save_sun_caster(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Sen
         }
     }
 
-    let dilated_y = dilate_octagon_8(w, h, &world_y);
+    let dilated_y = dilate_disk_max(w, h, &world_y, 2);
 
     let mut base_cov = vec![0.0f32; pw * ph];
     let mut base_wy = vec![0u16; pw * ph];
@@ -1304,37 +1526,128 @@ fn save_ktx2(
     let generate_mips = ktx2.mipmap
         && (ktx2.mipmap_modes.is_empty() || ktx2.mipmap_modes.contains(&mode));
 
-    let surface = ctt::SurfaceRef {
-        data: &owned_bytes,
-        width,
-        height,
-        depth: 1,
-        stride,
-        slice_stride: 0,
-    };
-    let ctt_image = ctt::ImageRef {
-        surfaces: vec![vec![surface]],
-        kind: ctt::TextureKind::Texture2D,
-        desc: ctt::FormatDesc {
-            format,
-            color_space,
-            alpha,
-        },
-    };
-    let output = ctt::convert(
-        ctt_image,
-        ctt::ConvertSettings {
-            format: Some(target_format),
-            container,
-            allow_discarding_alpha: true,
-            mipmap: generate_mips,
-            mipmap_count: generate_mips.then_some(ktx2.mipmap_count).flatten(),
-            mipmap_filter,
-            ..Default::default()
-        },
-    )?;
-    let ctt::PipelineOutput::Encoded(bytes) = output else {
-        return Err("ctt did not produce encoded KTX2 bytes".into());
+    if mode == RenderMode::Foliage {
+        let mips = if generate_mips {
+            build_rgba8_mips(
+                width as usize,
+                height as usize,
+                owned_bytes,
+                true,
+                ktx2.mipmap_count,
+            )
+        } else {
+            vec![(owned_bytes, width, height)]
+        };
+        let bin_bytes = encode_foliage_bin(&mips);
+        let bin_path = output_path.with_extension("bin");
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(bin_path)?;
+        f.write_all(&bin_bytes)?;
+        return Ok(());
+    }
+
+    let bytes = if generate_mips && mode != RenderMode::Albedo {
+        let mips = match mode {
+            RenderMode::WorldY => {
+                let u16s: Vec<u16> = owned_bytes
+                    .chunks_exact(2)
+                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .collect();
+                build_r16_max_mips(width as usize, height as usize, u16s, ktx2.mipmap_count)
+            }
+            RenderMode::Normals => {
+                let u16s: Vec<u16> = owned_bytes
+                    .chunks_exact(2)
+                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .collect();
+                build_rgba16_mips(width as usize, height as usize, u16s, ktx2.mipmap_count)
+            }
+            RenderMode::Foliage => build_rgba8_mips(
+                width as usize,
+                height as usize,
+                owned_bytes,
+                true,
+                ktx2.mipmap_count,
+            ),
+            RenderMode::Shadow => build_rgba8_mips(
+                width as usize,
+                height as usize,
+                owned_bytes,
+                false,
+                ktx2.mipmap_count,
+            ),
+            RenderMode::Albedo => unreachable!(),
+        };
+        let surfaces: Vec<ctt::SurfaceRef<'_>> = mips
+            .iter()
+            .map(|(data, w, h)| ctt::SurfaceRef {
+                data,
+                width: *w,
+                height: *h,
+                depth: 1,
+                stride: (*w) * (stride / width),
+                slice_stride: 0,
+            })
+            .collect();
+        let ctt_image = ctt::ImageRef {
+            surfaces: vec![surfaces],
+            kind: ctt::TextureKind::Texture2D,
+            desc: ctt::FormatDesc {
+                format,
+                color_space,
+                alpha,
+            },
+        };
+        let output = ctt::convert(
+            ctt_image,
+            ctt::ConvertSettings {
+                format: Some(target_format),
+                container,
+                allow_discarding_alpha: true,
+                ..Default::default()
+            },
+        )?;
+        let ctt::PipelineOutput::Encoded(bytes) = output else {
+            return Err("ctt did not produce encoded KTX2 bytes".into());
+        };
+        bytes
+    } else {
+        let surface = ctt::SurfaceRef {
+            data: &owned_bytes,
+            width,
+            height,
+            depth: 1,
+            stride,
+            slice_stride: 0,
+        };
+        let ctt_image = ctt::ImageRef {
+            surfaces: vec![vec![surface]],
+            kind: ctt::TextureKind::Texture2D,
+            desc: ctt::FormatDesc {
+                format,
+                color_space,
+                alpha,
+            },
+        };
+        let output = ctt::convert(
+            ctt_image,
+            ctt::ConvertSettings {
+                format: Some(target_format),
+                container,
+                allow_discarding_alpha: true,
+                mipmap: generate_mips,
+                mipmap_count: generate_mips.then_some(ktx2.mipmap_count).flatten(),
+                mipmap_filter,
+                ..Default::default()
+            },
+        )?;
+        let ctt::PipelineOutput::Encoded(bytes) = output else {
+            return Err("ctt did not produce encoded KTX2 bytes".into());
+        };
+        bytes
     };
 
     let mut f = OpenOptions::new()
@@ -2898,13 +3211,14 @@ mod tests {
     }
 
     #[test]
-    fn dilate_octagon_matches_expected_geometry() {
-        let mut src = vec![0u16; 25 * 25];
-        src[12 * 25 + 12] = 50000;
-        let dil = dilate_octagon_8(25, 25, &src);
-        assert_eq!(dil[12 * 25 + 20], 50000); // dx = 8
-        assert_eq!(dil[12 * 25 + 21], 0);     // dx = 9
-        assert_eq!(dil[20 * 25 + 20], 0);     // |dx|+|dy| = 16 > 11
+    fn dilate_disk_max_matches_expected_geometry() {
+        let mut src = vec![0u16; 9 * 9];
+        src[4 * 9 + 4] = 50000;
+        let dil = dilate_disk_max(9, 9, &src, 2);
+        assert_eq!(dil[4 * 9 + 6], 50000); // dx = 2, dy = 0 (2^2 + 0^2 <= 4)
+        assert_eq!(dil[5 * 9 + 5], 50000); // dx = 1, dy = 1 (1 + 1 <= 4)
+        assert_eq!(dil[6 * 9 + 6], 0);     // dx = 2, dy = 2 (4 + 4 > 4)
+        assert_eq!(dil[4 * 9 + 7], 0);     // dx = 3, dy = 0 (9 > 4)
     }
 
     #[test]

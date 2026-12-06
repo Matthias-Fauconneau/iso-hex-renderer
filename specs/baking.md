@@ -51,7 +51,7 @@ Always use `./scripts/bake.fish <assets/3d/tile.glb>` (which uses `target/releas
 - **Lights (intra-tile shadows)**: 6 world-relative sun directions `0..300` at `sun_elev = 77°` (`90 - 13`, or `45°` for `debug_tile`).
 - **Sun-caster pass (`--sun-out`)**: `--sun-view 0,<sun_elev>` at `--sun-resolution 1024` across all 6 `sun_rel` tile rotations (`0..5`).
 - **Foliage pass (`--mode foliage`)**: Enabled automatically when `assets/impostors/<tile>.glb` exists, passing `--impostor <IMPOSTOR.GLB>`.
-- **Compression & mipmaps**: `--zstd` (Zstandard supercompression), `--mipmap-mode albedo --mipmap-count 5 --mipmap-filter lanczos3` for view passes (`sun_caster` always generates its own mip chain independently).
+- **Compression & mipmaps**: `--zstd` (Zstandard supercompression), `--mipmap --mipmap-count 5 --mipmap-filter lanczos3` for view passes (`Albedo` uses `lanczos3`; `Normals` & `Shadow` use alpha-weighted 2×2 box; `WorldY` & `Foliage` use 2×2 `max`; `sun_caster` generates a full mip chain independently).
 
 ## 6. Baked Output Layout (`assets/baked/<tile>/`)
 
@@ -69,16 +69,16 @@ Always use `./scripts/bake.fish <assets/3d/tile.glb>` (which uses `target/releas
 | File | Format | Color Space | Mipmaps | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | `{yaw}_albedo.ktx2` | `BC7` (`intel_bc7`) | sRGB | 5 levels (`lanczos3`) | Unlit diffuse RGBA; `dilate_rgba_rgb` (8px) + `dilate_receiver_edges` prevent clear-color bleeding |
-| `{yaw}_normal.ktx2` | `BC5` (`R8G8_UNORM`) | Linear | None | 2-channel world-space `(n.x, n.z)` normal (`n.y` reconstructed in shader) |
-| `{yaw}_height.ktx2` | `BC4` (`R8_UNORM`) | Linear | None | Scaled local `world_y` (`0` where `alpha == 0`) |
-| `{yaw}_foliage.ktx2` | `BC4` (`R8_UNORM`) | Linear | None | Binary mask (`255` where full mesh is strictly in front of or absent from impostor, `0` otherwise) |
-| `{yaw}_shadow_{0..5}.ktx2` | `BC4` (`R8_UNORM`) | Linear | None | Intra-tile visibility (`intra_vis`) per relative sun direction `sun_rel` |
-| `sun_caster_{0..5}.ktx2` | `BC5` (`R8G8_UNORM`) | Linear | Full chain (`1x1`) | 2×2 supersampled coverage (`R`) + 8px octagon-dilated `world_y` (`G`), 20px border pad; `sun_caster.ktx2` is `sun_rel = 0` alias |
+| `{yaw}_normal.ktx2` | `BC5` (`R8G8_UNORM`) | Linear | 5 levels (alpha-box) | 2-channel world-space `(n.x, n.z)` normal (`n.y` reconstructed in shader) |
+| `{yaw}_height.ktx2` | `BC4` (`R8_UNORM`) | Linear | 5 levels (2×2 `max`) | Scaled local `world_y` (`0` where `alpha == 0`) |
+| `{yaw}_foliage.bin` | `FOL1` binary | — | 5 levels (2×2 `max`) | Packed `u32` `(x \| (y << 16))` foliage coordinates per mip (`8` + `8*mips` byte header) |
+| `{yaw}_shadow_{0..5}.ktx2` | `BC4` (`R8_UNORM`) | Linear | 5 levels (alpha-box) | Intra-tile visibility (`intra_vis`) per relative sun direction `sun_rel` |
+| `sun_caster_{0..5}.ktx2` | `BC5` (`R8G8_UNORM`) | Linear | Full chain (`1x1`) | 2×2 supersampled coverage (`R`) + 2px disk-dilated `world_y` (`G`), 4px border pad; `sun_caster.ktx2` is `sun_rel = 0` alias |
 
 ## 7. Sun-Caster Coverage & Mipmap Generation
 
 - **Supersampling**: `save_sun_caster` renders at `2×` resolution (`2048×2048` nominal before ortho-fit) and averages 2×2 subsamples into `raw_cov` (`R`) while taking the max `world_y` of covered (`a > 32767`) subsamples (`G`).
-- **Dilation & padding**: `dilate_octagon_8` dilates `world_y` (`G`) over an 8-pixel octagon (`|dx| <= 8, |dy| <= 8, |dx| + |dy| <= 11`), then pads all 4 sides by `20` texels.
+- **Dilation & padding**: `dilate_disk_max` dilates `world_y` (`G`) by a `2px` Euclidean disk (`dx^2 + dy^2 <= 4`), then pads all 4 sides by `4` texels (one 4×4 `BC5` block). A `2px` margin is enough to prevent `0` heights in uncovered texels from pulling down `caster_top_y` across `Filter::Linear` (2×2), `BC5` (4×4 blocks), and `shadow_buffer` bilinear edges, while avoiding excessive canopy height bleed (lower mip levels already preserve `max` via `build_sun_caster_mips`).
 - **Mipmaps (`build_sun_caster_mips`)**: Generates every mip level down to `1×1`:
   - **`R` (coverage)**: 2×2 box filter (`cov_sum / count` in `f32`) to conserve shadow density across zoom levels without ringing.
   - **`G` (`world_y`)**: Conservative 2×2 `max` so uncovered child texels (`0`) never pull down `caster_top_y` in the runtime height gate.

@@ -200,7 +200,7 @@ pub struct ScatterUniforms {
     pub px_per_world: f32,
     pub cos_pitch: f32,
     pub has_impostor_depth: u32,
-    pub _pad: u32,
+    pub shadow_flags: u32,
 }
 
 #[repr(C)]
@@ -213,8 +213,10 @@ pub struct ScatterTile {
     pub center_offset: [f32; 2],
     pub tex_size: [u32; 2],
     pub tex_ids: [u32; 4],
-    pub foliage_tex_id: u32,
-    pub _pad: [u32; 3],
+    pub point_offset: u32,
+    pub point_count: u32,
+    pub prefix_end: u32,
+    pub variant_yaw: u32,
 }
 
 #[repr(C)]
@@ -230,7 +232,7 @@ struct LazyYawTextures {
     albedo_id: Option<u32>,
     normal_id: Option<u32>,
     height_id: Option<u32>,
-    foliage_id: Option<u32>,
+    foliage_mips: Option<Vec<(u32, u32)>>,
     shadow_ids: [Option<u32>; 6],
 }
 
@@ -252,7 +254,6 @@ pub struct ResolvedTileTextures {
     pub normal_id: u32,
     pub height_id: u32,
     pub shadow_id: u32,
-    pub foliage_id: u32,
     pub meta: TileMeta,
 }
 
@@ -310,6 +311,9 @@ pub struct HexRenderer {
     dummy_depth: Arc<ImageView>,
     depth_buffer: RefCell<Option<Arc<ImageView>>>,
     scatter_buffers: RefCell<Option<ScatterBuffers>>,
+    foliage_points_cpu: Vec<u32>,
+    foliage_points_buf: RefCell<Option<Subbuffer<[u32]>>>,
+    foliage_buf_dirty: std::cell::Cell<bool>,
     asset_root: PathBuf,
     textures: Vec<Arc<ImageView>>,
     variants: Vec<LazyTileVariant>,
@@ -335,6 +339,29 @@ impl Default for TileMeta {
             center_offset_px: [0.0, 0.0],
         }
     }
+}
+
+fn parse_foliage_bin(bytes: &[u8], dst: &mut Vec<u32>) -> Result<Vec<(u32, u32)>> {
+    if bytes.len() < 8 || &bytes[0..4] != b"FOL1" {
+        return Err("Invalid foliage bin header".into());
+    }
+    let mip_count = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+    let table_end = 8 + mip_count * 8;
+    if bytes.len() < table_end {
+        return Err("Truncated foliage bin mip table".into());
+    }
+    let base_offset = dst.len() as u32;
+    let mut mips = Vec::with_capacity(mip_count);
+    for m in 0..mip_count {
+        let off = 8 + m * 8;
+        let rel_offset = u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
+        let count = u32::from_le_bytes(bytes[off + 4..off + 8].try_into().unwrap());
+        mips.push((base_offset + rel_offset, count));
+    }
+    for chunk in bytes[table_end..].chunks_exact(4) {
+        dst.push(u32::from_le_bytes(chunk.try_into().unwrap()));
+    }
+    Ok(mips)
 }
 
 fn load_tile_meta_or_default(path: &Path) -> TileMeta {
@@ -627,6 +654,11 @@ impl HexRenderer {
                         stages: ShaderStages::COMPUTE,
                         ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
                     },
+                    DescriptorSetLayoutBinding {
+                        binding: 4,
+                        stages: ShaderStages::COMPUTE,
+                        ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
+                    },
                 ],
                 ..default()
             },
@@ -886,6 +918,9 @@ impl HexRenderer {
             dummy_depth,
             depth_buffer: RefCell::new(None),
             scatter_buffers: RefCell::new(None),
+            foliage_points_cpu: vec![0u32],
+            foliage_points_buf: RefCell::new(None),
+            foliage_buf_dirty: std::cell::Cell::new(true),
             asset_root: asset_root.to_path_buf(),
             textures,
             variants,
@@ -1048,21 +1083,21 @@ impl HexRenderer {
             Format::R8_UNORM,
             &[255],
         )?;
-        let foliage_id = Self::ensure_cached_texture(
-            &mut self.textures,
-            &mut yaw_state.foliage_id,
-            context,
-            commands,
-            &asset_dir.join(format!("{yaw}_foliage.ktx2")),
-            Format::R8_UNORM,
-            &[255],
-        )?;
+        if yaw_state.foliage_mips.is_none() {
+            let bin_path = asset_dir.join(format!("{yaw}_foliage.bin"));
+            let mips = if bin_path.exists() {
+                parse_foliage_bin(&std::fs::read(&bin_path)?, &mut self.foliage_points_cpu)?
+            } else {
+                Vec::new()
+            };
+            yaw_state.foliage_mips = Some(mips);
+            self.foliage_buf_dirty.set(true);
+        }
         Ok(ResolvedTileTextures {
             albedo_id: proj.albedo_id,
             normal_id,
             height_id: proj.height_id,
             shadow_id,
-            foliage_id,
             meta: proj.meta,
         })
     }
@@ -1437,18 +1472,71 @@ impl HexRenderer {
             .fill_buffer(depth_buf.clone(), u32::MAX)?
             .fill_buffer(color_buf.clone(), 0u32)?;
 
+        let foliage_buf = {
+            let mut slot = self.foliage_points_buf.borrow_mut();
+            if self.foliage_buf_dirty.get() || slot.is_none() {
+                let buf = from_iter(
+                    context,
+                    BufferUsage::STORAGE_BUFFER,
+                    self.foliage_points_cpu.iter().copied(),
+                )?;
+                *slot = Some(buf);
+                self.foliage_buf_dirty.set(false);
+            }
+            slot.as_ref().unwrap().clone()
+        };
+
         let prepare_pass = |uniforms: &ScatterUniforms, tiles: &[ScatterTile]| -> Result<Option<(Arc<DescriptorSet>, [u32; 3])>> {
             if tiles.is_empty() {
                 return Ok(None);
             }
-            let max_tex_w = tiles.iter().map(|t| t.tex_size[0]).max().unwrap_or(1);
-            let max_tex_h = tiles.iter().map(|t| t.tex_size[1]).max().unwrap_or(1);
-            let gx = max_tex_w.div_ceil(8);
-            let gy = max_tex_h.div_ceil(8);
-            let gz = tiles.len() as u32;
+            let req_mip = (uniforms.shadow_flags >> 8) & 0xFF;
+            let min_tex_mips = tiles
+                .iter()
+                .flat_map(|t| t.tex_ids)
+                .filter_map(|id| self.textures.get(id as usize))
+                .map(|v| v.image().mip_levels())
+                .min()
+                .unwrap_or(1);
+            let min_fol_mips = tiles
+                .iter()
+                .filter_map(|t| {
+                    let v = (t.variant_yaw >> 8) as usize;
+                    let y = (t.variant_yaw & 0xFF) as usize;
+                    self.variants.get(v)?.yaws.get(y)?.foliage_mips.as_ref()
+                })
+                .map(|m| m.len() as u32)
+                .filter(|&n| n > 0)
+                .min()
+                .unwrap_or(1);
+            let mip = req_mip.min(min_tex_mips.min(min_fol_mips).saturating_sub(1));
+            let mut adjusted = *uniforms;
+            adjusted.shadow_flags = (adjusted.shadow_flags & 0xFF) | (mip << 8);
 
-            let u_buf = from_iter(context, BufferUsage::UNIFORM_BUFFER, [*uniforms])?;
-            let t_buf = from_iter(context, BufferUsage::STORAGE_BUFFER, tiles.iter().copied())?;
+            let mut packed_tiles = tiles.to_vec();
+            let mut running = 0u32;
+            for t in &mut packed_tiles {
+                let v = (t.variant_yaw >> 8) as usize;
+                let y = (t.variant_yaw & 0xFF) as usize;
+                let (offset, count) = self
+                    .variants
+                    .get(v)
+                    .and_then(|var| var.yaws.get(y))
+                    .and_then(|ys| ys.foliage_mips.as_ref())
+                    .and_then(|m| m.get(mip as usize))
+                    .copied()
+                    .unwrap_or((0, 0));
+                t.point_offset = offset;
+                t.point_count = count;
+                running += count;
+                t.prefix_end = running;
+            }
+            if running == 0 {
+                return Ok(None);
+            }
+
+            let u_buf = from_iter(context, BufferUsage::UNIFORM_BUFFER, [adjusted])?;
+            let t_buf = from_iter(context, BufferUsage::STORAGE_BUFFER, packed_tiles)?;
             let set0 = DescriptorSet::new(
                 &context.descriptor_set_allocator,
                 &scatter_layouts[0],
@@ -1485,10 +1573,18 @@ impl HexRenderer {
                             range: None,
                         },
                     ),
+                    WriteDescriptorSet::buffer(
+                        4,
+                        &DescriptorBufferInfo {
+                            buffer: Some(foliage_buf.buffer()),
+                            offset: foliage_buf.offset(),
+                            range: None,
+                        },
+                    ),
                 ],
                 &[],
             )?;
-            Ok(Some((set0, [gx, gy, gz])))
+            Ok(Some((set0, [running.div_ceil(64), 1, 1])))
         };
 
         let pass_a = prepare_pass(uniforms_a, tiles_a)?;
