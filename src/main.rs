@@ -27,23 +27,9 @@ fn main() -> Result {
     if cfg.interactive {
         run_with_gpu(
             "iso-hex-renderer",
-            cfg.renderer_mode.preferred_gpu(),
+            cfg.app.renderer_mode.preferred_gpu(),
             Box::new(move |context, commands| {
-                let mut app = App::new(
-                    context,
-                    commands,
-                    cfg.lighting_mode,
-                    cfg.renderer_mode,
-                    cfg.shadow_3d_mode,
-                    cfg.impostor_shading,
-                    cfg.initial_yaw_deg,
-                    cfg.debug_world,
-                )?;
-                app.zoom = cfg.zoom;
-                app.camera_offset = cfg.pan;
-                app.rotate_half_res = cfg.rotate_half_res;
-                app.scatter_accum_tile_px = cfg.scatter_accum_tile_px;
-                app.close_3d_tile_px = cfg.close_3d_tile_px;
+                let app = App::new(context, commands, &cfg.app)?;
                 Ok(Box::new(app))
             }),
         )

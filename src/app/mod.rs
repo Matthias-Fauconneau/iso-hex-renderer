@@ -13,6 +13,7 @@ use ui::{
 };
 
 use crate::{
+    cli::AppConfig,
     modes::{ImpostorShadingMode, LightingMode, RendererMode, Shadow3dMode},
     renderer::{
         mesh3d::{Mesh3dCell, Mesh3dRenderer},
@@ -99,27 +100,17 @@ pub struct App {
 }
 
 impl App {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        context: &Context,
-        commands: &mut Commands,
-        lighting_mode: LightingMode,
-        renderer_mode: RendererMode,
-        shadow_3d_mode: Shadow3dMode,
-        impostor_shading: ImpostorShadingMode,
-        initial_yaw_deg: f32,
-        debug_world: bool,
-    ) -> Result<Self> {
+    pub fn new(context: &Context, commands: &mut Commands, cfg: &AppConfig) -> Result<Self> {
         let props = context.device.physical_device().properties();
         println!("Using GPU: {} ({:?})", props.device_name, props.device_type);
         let renderer = HexRenderer::new(context, commands, Path::new("assets/baked"))?;
-        let mesh3d_renderer = if renderer_mode == RendererMode::Mesh3d {
+        let mesh3d_renderer = if cfg.renderer_mode == RendererMode::Mesh3d {
             Some(Mesh3dRenderer::new(context, commands, Path::new("assets"))?)
         } else {
             None
         };
         let impostor_renderer = if matches!(
-            renderer_mode,
+            cfg.renderer_mode,
             RendererMode::Impostor3d | RendererMode::Scatter
         ) {
             Some(Mesh3dRenderer::new_impostors(
@@ -130,7 +121,7 @@ impl App {
         } else {
             None
         };
-        let cells = if debug_world {
+        let cells = if cfg.debug_world {
             build_debug_grid(1)
         } else {
             build_river_grid(DEFAULT_WORLD_RADIUS)
@@ -143,43 +134,42 @@ impl App {
             renderer.sun_elev.to_degrees(),
             expected_elev.to_degrees()
         );
-        let elev = if debug_world {
+        let elev = if cfg.debug_world {
             renderer.debug_sun_elev
         } else {
             renderer.sun_elev
         };
         let sun_dir = normalize3([0.0, elev.sin(), elev.cos()]);
 
-        let nearest_step = (initial_yaw_deg / 60.0).round() as isize;
+        let nearest_step = (cfg.initial_yaw_deg / 60.0).round() as isize;
         let snapped_deg = (nearest_step as f32) * 60.0;
-        let is_exact_step = (initial_yaw_deg - snapped_deg).abs() < 1e-3;
+        let is_exact_step = (cfg.initial_yaw_deg - snapped_deg).abs() < 1e-3;
         let view_yaw_index = nearest_step.rem_euclid(6) as usize;
-        let drag_angle = initial_yaw_deg.to_radians();
+        let drag_angle = cfg.initial_yaw_deg.to_radians();
 
         Ok(Self {
             renderer,
             mesh3d_renderer,
             impostor_renderer,
-            renderer_mode,
-            shadow_3d_mode,
-            impostor_shading,
+            renderer_mode: cfg.renderer_mode,
+            shadow_3d_mode: cfg.shadow_3d_mode,
+            impostor_shading: cfg.impostor_shading,
             cells,
-            debug_world,
-            camera_offset: [0.0, 0.0],
-            rotate_half_res: false,
-            scatter_accum_tile_px: 64.0,
-            close_3d_tile_px: 1024.0,
-            // Initial camera zoom must stay 1.0; frame the grid by adjusting BASE_TILE_PX instead.
-            zoom: 1.0,
+            debug_world: cfg.debug_world,
+            camera_offset: cfg.pan,
+            rotate_half_res: cfg.rotate_half_res,
+            scatter_accum_tile_px: cfg.scatter_accum_tile_px,
+            close_3d_tile_px: cfg.close_3d_tile_px,
+            zoom: cfg.zoom,
             view_yaw_index,
             free_yaw: drag_angle,
             yaw_transition: None,
             dragging: false,
-            rotating: !is_exact_step && !renderer_mode.has_free_yaw(),
+            rotating: !is_exact_step && !cfg.renderer_mode.has_free_yaw(),
             drag_angle,
             last_pointer: None,
             sun_dir,
-            lighting_mode,
+            lighting_mode: cfg.lighting_mode,
         })
     }
 

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use clap::Parser;
+use clap::{Args, Parser};
 
 use crate::modes::{ImpostorShadingMode, LightingMode, RendererMode, Shadow3dMode};
 
@@ -15,6 +15,71 @@ Interactive controls:
   r                                 Cycle renderer (sprite / scatter / 3d / impostor)
   t                                 Toggle debug primitive world";
 
+#[derive(Args, Debug, Clone)]
+pub struct AppConfig {
+    /// Lighting mode
+    #[arg(long = "mode", value_enum, default_value_t = AppConfig::default().lighting_mode)]
+    pub lighting_mode: LightingMode,
+
+    /// Renderer backend
+    #[arg(long = "renderer", value_enum, default_value_t = AppConfig::default().renderer_mode)]
+    pub renderer_mode: RendererMode,
+
+    /// Shadow mode for 3D, impostor, and scatter renderers
+    #[arg(long = "3d-shadow", value_enum, default_value_t = AppConfig::default().shadow_3d_mode)]
+    pub shadow_3d_mode: Shadow3dMode,
+
+    /// Impostor shading mode
+    #[arg(long = "impostor-shading", value_enum, default_value_t = AppConfig::default().impostor_shading)]
+    pub impostor_shading: ImpostorShadingMode,
+
+    /// Initial view yaw in degrees
+    #[arg(long = "yaw", default_value_t = AppConfig::default().initial_yaw_deg, allow_hyphen_values = true, value_parser = parse_yaw_degrees)]
+    pub initial_yaw_deg: f32,
+
+    /// Load the debug colored primitive world instead of mangroves
+    #[arg(long)]
+    pub debug_world: bool,
+
+    /// Initial camera zoom factor
+    #[arg(long, default_value_t = AppConfig::default().zoom, value_parser = parse_zoom)]
+    pub zoom: f32,
+
+    /// Initial camera pan offset (X,Y)
+    #[arg(long, default_value = "0,0", allow_hyphen_values = true, value_parser = parse_pan)]
+    pub pan: [f32; 2],
+
+    /// Use half-res (mip + 1) scatter during rotation transitions
+    #[arg(long = "rotate-half-res")]
+    pub rotate_half_res: bool,
+
+    /// Screen tile_px threshold below which scatter uses 2-pass depth-window averaging
+    #[arg(long = "scatter-accum-tile-px", default_value_t = AppConfig::default().scatter_accum_tile_px)]
+    pub scatter_accum_tile_px: f32,
+
+    /// Screen tile_px threshold at or above which non-3D renderers switch to 3D (0 disables)
+    #[arg(long = "3d-tile-px", default_value_t = AppConfig::default().close_3d_tile_px, value_parser = parse_non_negative_f32)]
+    pub close_3d_tile_px: f32,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            lighting_mode: LightingMode::Shadowed,
+            renderer_mode: RendererMode::Sprite,
+            shadow_3d_mode: Shadow3dMode::Map,
+            impostor_shading: ImpostorShadingMode::ProjChecked,
+            initial_yaw_deg: 0.0,
+            debug_world: false,
+            zoom: 1.0,
+            pan: [0.0, 0.0],
+            rotate_half_res: false,
+            scatter_accum_tile_px: 64.0,
+            close_3d_tile_px: 1024.0,
+        }
+    }
+}
+
 #[derive(Parser, Debug)]
 #[command(name = "iso-hex-renderer", after_help = INTERACTIVE_CONTROLS_HELP)]
 pub struct CliConfig {
@@ -26,41 +91,12 @@ pub struct CliConfig {
     #[arg(short = 'l', long)]
     pub list_tiles: bool,
 
-    /// Lighting mode
-    #[arg(long = "mode", value_enum, default_value_t = LightingMode::Shadowed)]
-    pub lighting_mode: LightingMode,
-
-    /// Renderer backend
-    #[arg(long = "renderer", value_enum, default_value_t = RendererMode::Sprite)]
-    pub renderer_mode: RendererMode,
-
-    /// Shadow mode for 3D, impostor, and scatter renderers
-    #[arg(long = "3d-shadow", value_enum, default_value_t = Shadow3dMode::Map)]
-    pub shadow_3d_mode: Shadow3dMode,
-
-    /// Impostor shading mode
-    #[arg(long = "impostor-shading", value_enum, default_value_t = ImpostorShadingMode::ProjChecked)]
-    pub impostor_shading: ImpostorShadingMode,
-
-    /// Initial view yaw in degrees
-    #[arg(long = "yaw", default_value_t = 0.0, allow_hyphen_values = true, value_parser = parse_yaw_degrees)]
-    pub initial_yaw_deg: f32,
-
-    /// Load the debug colored primitive world instead of mangroves
-    #[arg(long)]
-    pub debug_world: bool,
+    #[command(flatten)]
+    pub app: AppConfig,
 
     /// Headless output resolution (WxH)
     #[arg(short = 'r', long, default_value = "1280x720", value_parser = parse_resolution)]
     pub resolution: [u32; 2],
-
-    /// Initial camera zoom factor
-    #[arg(long, default_value_t = 1.0, value_parser = parse_zoom)]
-    pub zoom: f32,
-
-    /// Initial camera pan offset (X,Y)
-    #[arg(long, default_value = "0,0", allow_hyphen_values = true, value_parser = parse_pan)]
-    pub pan: [f32; 2],
 
     /// Profile N frames and print timing statistics
     #[arg(long = "profile", value_name = "FRAMES", value_parser = parse_profile_frames)]
@@ -69,18 +105,6 @@ pub struct CliConfig {
     /// Sweep view yaw across a 60-degree transition during --profile
     #[arg(long = "profile-rotate")]
     pub profile_rotate: bool,
-
-    /// Use half-res (mip + 1) scatter during rotation transitions
-    #[arg(long = "rotate-half-res")]
-    pub rotate_half_res: bool,
-
-    /// Screen tile_px threshold below which scatter uses 2-pass depth-window averaging
-    #[arg(long = "scatter-accum-tile-px", default_value_t = 64.0)]
-    pub scatter_accum_tile_px: f32,
-
-    /// Screen tile_px threshold at or above which non-3D renderers switch to 3D (0 disables)
-    #[arg(long = "3d-tile-px", default_value_t = 1024.0, value_parser = parse_non_negative_f32)]
-    pub close_3d_tile_px: f32,
 
     /// Headless output PNG path
     #[arg(short = 'o', long = "output", default_value = "output.png")]

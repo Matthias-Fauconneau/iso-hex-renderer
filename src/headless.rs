@@ -31,7 +31,7 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
         },
     )?;
 
-    let preferred_gpu = cfg.renderer_mode.preferred_gpu();
+    let preferred_gpu = cfg.app.renderer_mode.preferred_gpu();
     let mut candidates: Vec<_> = instance
         .enumerate_physical_devices()?
         .into_iter()
@@ -87,21 +87,7 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
         CommandBufferUsage::OneTimeSubmit,
     )?;
 
-    let mut app = App::new(
-        &context,
-        &mut commands,
-        cfg.lighting_mode,
-        cfg.renderer_mode,
-        cfg.shadow_3d_mode,
-        cfg.impostor_shading,
-        cfg.initial_yaw_deg,
-        cfg.debug_world,
-    )?;
-    app.zoom = cfg.zoom;
-    app.camera_offset = cfg.pan;
-    app.rotate_half_res = cfg.rotate_half_res;
-    app.scatter_accum_tile_px = cfg.scatter_accum_tile_px;
-    app.close_3d_tile_px = cfg.close_3d_tile_px;
+    let mut app = App::new(&context, &mut commands, &cfg.app)?;
 
     let make_target_view = || -> Result<Arc<ImageView>> {
         let target_image = Image::new(
@@ -133,7 +119,7 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
         let mut in_flight: [Option<vulkano::sync::future::FenceSignalFuture<_>>; 2] = [None, None];
         let mut last_tick = Instant::now();
 
-        let base_yaw = cfg.initial_yaw_deg.to_radians();
+        let base_yaw = cfg.app.initial_yaw_deg.to_radians();
         for i in 0..total_iters {
             let slot = i % 2;
             if let Some(fut) = in_flight[slot].take() {
@@ -202,10 +188,10 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
         let (tm, tp50, tp95, tmin) = stats(total_ms);
         println!(
             "PROFILE renderer={} {}x{} zoom={:.2} frames={}:",
-            cfg.renderer_mode.as_str(),
+            cfg.app.renderer_mode.as_str(),
             width,
             height,
-            cfg.zoom,
+            cfg.app.zoom,
             profile_frames
         );
         println!("  CPU:   mean={cm:.2}ms  p50={cp50:.2}ms  p95={cp95:.2}ms  min={cmin:.2}ms");
