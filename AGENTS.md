@@ -21,6 +21,8 @@
 
 - **Geometry Authority in `ulam`**: All 3D tile meshes originate from declarative `.ulam` scripts in `ulam/`—never edit `.glb` binaries directly. Trace geometric, seam, or bounding errors back to the originating `.ulam` sources.
 - **Geometry Clarification**: Confirm edge heights, skirts, water bank profiles, and placement semantics before generating or altering `.ulam` procedural geometry.
+- **Hero-Tile Iteration**: When refining a tile family (e.g. `coast_*`, `mouth_*`, `tile_*`), iterate on a single representative hero tile first—compiling and **visually inspecting** it directly with `glbviewer` (without baking) to ensure it meets the visual goals before generalizing to family constraints and batch-compiling/baking the full family.
+- **Incremental Gallery Monitoring**: When batch-compiling a tile family, run `./scripts/gallery.py --watch` alongside the build so the contact-sheet gallery updates incrementally as tiles finish.
 - **Standard Asset Progression** (see `specs/baking.md`):
   1. Compile procedural `.glb` assets from `ulam/`.
   2. Normalize bounds via `asset-tools -- align` so global ground minimum height is standardized at zero.
@@ -42,6 +44,7 @@ All detailed formulas, axis orientations, and matrix layouts live in `specs/`. A
 
 - **Invariance & Parity Suite**: Validate visual modifications using `asset-tools -- compare` and `asset-tools -- e2e` across all render modes (`3d`, `impostor`, `scatter`, `sprite`). Check mean brightness and pixel diff metrics first, do not rely solely on shadowed vs. diffuse-only diffs, and inspect downscaled preview images sparingly.
 - **Failure Artifacts**: When `asset-tools -- e2e` or headless comparison passes fail, inspect the emitted failure image (`path.png`) or diff metrics directly to diagnose visual regressions before modifying shader logic or matrix code.
+- **Preserve Inspection Renders**: Do not delete temporary visual inspection images (such as `glbviewer` hero renders or comparison outputs) so the user can inspect them directly.
 - **Edge-Case Diagnostics**: When troubleshooting rotations, panning, or sign flips, test with off-center geometry under non-trivial, non-symmetric camera angles and non-zero offsets rather than symmetrical test cases.
 - **Interactive Escalation**: When unsure about a coordinate sign or stuck in a visual debugging cycle, stop and ask the user to verify interactively rather than looping repeatedly on agent image-read tools.
 
