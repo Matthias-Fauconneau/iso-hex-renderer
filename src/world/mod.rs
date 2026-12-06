@@ -1,6 +1,6 @@
 use crate::renderer::{
-    COAST_VARIANT_OFFSET, DEBUG_VARIANT_INDEX, DENSE_VARIANT_OFFSET, TILE_VARIANT_DIRS,
-    WATER_VARIANT_INDEX,
+    COAST_VARIANT_OFFSET, DEBUG_VARIANT_INDEX, DENSE_VARIANT_OFFSET, MOUTH_VARIANT_OFFSET,
+    TILE_VARIANT_DIRS, WATER_VARIANT_INDEX,
 };
 use std::collections::HashSet;
 
@@ -38,6 +38,14 @@ pub const CANONICAL_MASKS: [u8; 14] = [
     0b01_1011, // 11: tile_11_quad_opp {E, SE, W, NW}
     0b01_1111, // 12: tile_12_five    {E, SE, SW, W, NW}
     0b11_1111, // 13: tile_13_six     {E, SE, SW, W, NW, NE}
+];
+
+/// Canonical `(river_mask, water_mask)` pairs at yaw = 0 for `mouth_*` tiles.
+pub const CANONICAL_MOUTH_SPECS: [(u8, u8); 4] = [
+    (0b00_1000, 0b00_0001), // 0: mouth_01_straight   (river W, water E)
+    (0b00_1000, 0b10_0011), // 1: mouth_02_bay        (river W, water E/SE/NE)
+    (0b00_1000, 0b00_0011), // 2: mouth_03_corner_cw  (river W, water E/SE)
+    (0b00_1000, 0b10_0001), // 3: mouth_04_corner_ccw (river W, water E/NE)
 ];
 
 pub struct HexCell {
@@ -83,11 +91,28 @@ pub fn resolve_river_variant(mask: u8) -> (usize, usize) {
     unreachable!("all 6-bit masks belong to one of the 14 canonical orbits")
 }
 
+/// Resolve a `(river_mask, water_mask)` pair to `(variant_index, yaw_index)` for `mouth_*` tiles.
+pub fn resolve_mouth_variant(river_mask: u8, water_mask: u8) -> Option<(usize, usize)> {
+    let r_target = river_mask & 0b11_1111;
+    let w_target = water_mask & 0b11_1111;
+    for (orbit_index, &(r_canon, w_canon)) in CANONICAL_MOUTH_SPECS.iter().enumerate() {
+        for yaw_index in 0..6 {
+            if rot6_left(r_canon, yaw_index) == r_target
+                && rot6_left(w_canon, yaw_index) == w_target
+            {
+                return Some((MOUTH_VARIANT_OFFSET + orbit_index, yaw_index));
+            }
+        }
+    }
+    None
+}
+
 /// Build a pointy-top axial hex grid of `radius` containing a meandering river with bends and a junction.
 pub fn build_river_grid(radius: i32) -> Vec<HexCell> {
     // Winding main channel (NW -> E -> SE) + tributary junction at (0, 0) from SW
     let river_coords: HashSet<(i32, i32)> = [
-        // Main channel (NW -> center -> SE)
+        // Main channel (NW -> center -> NE coastal bay)
+        (-8, 4), // Off-grid continuation at W map boundary
         (-7, 4),
         (-6, 4),
         (-5, 3),
@@ -103,7 +128,7 @@ pub fn build_river_grid(radius: i32) -> Vec<HexCell> {
         (4, -1),
         (5, -2),
         (6, -2),
-        (7, -3),
+        (6, -1), // River mouth emptying into the NE coastal bay
         // Tributary from SW
         (0, -1),
         (0, -2),
@@ -112,6 +137,7 @@ pub fn build_river_grid(radius: i32) -> Vec<HexCell> {
         (-2, -3),
         (-3, -3),
         (-3, -4),
+        (-3, -5), // Off-grid continuation at SW map boundary
     ]
     .into_iter()
     .collect();
@@ -187,12 +213,22 @@ pub fn build_river_grid(radius: i32) -> Vec<HexCell> {
                 (WATER_VARIANT_INDEX, 0)
             } else if river_coords.contains(&(q, r)) {
                 let mut mask = 0u8;
+                let mut water_mask = 0u8;
                 for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
-                    if river_coords.contains(&(q + dq, r + dr)) {
+                    let ncoord = (q + dq, r + dr);
+                    if river_coords.contains(&ncoord) {
                         mask |= 1 << bit;
                     }
+                    if water_coords.contains(&ncoord) {
+                        water_mask |= 1 << bit;
+                    }
                 }
-                resolve_river_variant(mask)
+                if water_mask != 0 {
+                    resolve_mouth_variant(mask, water_mask)
+                        .unwrap_or_else(|| resolve_river_variant(mask))
+                } else {
+                    resolve_river_variant(mask)
+                }
             } else {
                 let mut water_mask = 0u8;
                 for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
@@ -396,11 +432,27 @@ mod tests {
         assert!(full_cells.iter().any(|c| c.variant_index == WATER_VARIANT_INDEX));
         assert!(full_cells
             .iter()
-            .any(|c| c.variant_index > COAST_VARIANT_OFFSET && c.variant_index < DEBUG_VARIANT_INDEX));
+            .any(|c| c.variant_index > COAST_VARIANT_OFFSET && c.variant_index < MOUTH_VARIANT_OFFSET));
+        assert!(full_cells
+            .iter()
+            .any(|c| c.variant_index >= MOUTH_VARIANT_OFFSET && c.variant_index < DEBUG_VARIANT_INDEX));
+        assert!(full_cells.iter().all(|c| c.variant_index != 1));
 
         let summary = summarize_used_tiles(&cells);
         let total_counted: usize = summary.iter().map(|s| s.count).sum();
         assert_eq!(total_counted, cells.len());
+    }
+
+    #[test]
+    fn mouth_specs_resolve_and_roundtrip() {
+        for (orbit, &(r_canon, w_canon)) in CANONICAL_MOUTH_SPECS.iter().enumerate() {
+            for yaw in 0..6 {
+                let r_rot = rot6_left(r_canon, yaw);
+                let w_rot = rot6_left(w_canon, yaw);
+                let resolved = resolve_mouth_variant(r_rot, w_rot);
+                assert_eq!(resolved, Some((MOUTH_VARIANT_OFFSET + orbit, yaw)));
+            }
+        }
     }
 
     #[test]

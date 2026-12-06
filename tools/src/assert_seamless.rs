@@ -65,6 +65,7 @@ enum Family {
     Tile,
     Dense,
     Coast,
+    Mouth,
     Water,
 }
 
@@ -72,6 +73,7 @@ struct TileSpec {
     path: PathBuf,
     family: Family,
     mask: u8,
+    water_mask: u8,
 }
 
 pub struct SeamReport {
@@ -108,6 +110,7 @@ fn discover_tiles(directory: &Path) -> Vec<TileSpec> {
                 path: tile_path,
                 family: Family::Tile,
                 mask,
+                water_mask: 0,
             });
         }
         let dense_path = if i == 0 {
@@ -120,6 +123,7 @@ fn discover_tiles(directory: &Path) -> Vec<TileSpec> {
                 path: dense_path,
                 family: Family::Dense,
                 mask: 0,
+                water_mask: 0,
             });
         }
         if i > 0 {
@@ -129,8 +133,25 @@ fn discover_tiles(directory: &Path) -> Vec<TileSpec> {
                     path: coast_path,
                     family: Family::Coast,
                     mask,
+                    water_mask: mask,
                 });
             }
+        }
+    }
+    for (mname, water_mask) in [
+        ("mouth_01_straight", 0b00_0001u8),
+        ("mouth_02_bay", 0b10_0011u8),
+        ("mouth_03_corner_cw", 0b00_0011u8),
+        ("mouth_04_corner_ccw", 0b10_0001u8),
+    ] {
+        let mouth_path = directory.join(format!("{mname}.glb"));
+        if mouth_path.is_file() {
+            specs.push(TileSpec {
+                path: mouth_path,
+                family: Family::Mouth,
+                mask: 0b00_1000,
+                water_mask,
+            });
         }
     }
     let water_path = directory.join("water_00_open.glb");
@@ -139,6 +160,7 @@ fn discover_tiles(directory: &Path) -> Vec<TileSpec> {
             path: water_path,
             family: Family::Water,
             mask: 0b111111,
+            water_mask: 0b111111,
         });
     }
     specs
@@ -439,16 +461,19 @@ pub fn assert_directory_seamless(
                 continue;
             };
             let w_segs = extract_edge_segments(&w_tris, e, boundary_eps);
-            let is_active = ((spec.mask >> e) & 1) != 0;
+            let is_river = ((spec.mask >> e) & 1) != 0
+                && matches!(spec.family, Family::Tile | Family::Mouth);
+            let is_coast_water = ((spec.water_mask >> e) & 1) != 0
+                && matches!(spec.family, Family::Coast | Family::Mouth);
 
-            if !is_active {
+            if !is_river && !is_coast_water {
                 land_profiles.push((name.clone(), e, g_vals));
                 if !w_segs.is_empty() {
                     errors.push(format!(
                         "{name} edge {e}: unexpected receiver_water on land edge"
                     ));
                 }
-            } else if matches!(spec.family, Family::Tile) {
+            } else if is_river {
                 river_profiles.push((name.clone(), e, g_vals));
                 if w_segs.is_empty() {
                     errors.push(format!(
@@ -463,8 +488,8 @@ pub fn assert_directory_seamless(
                         water_ys.push(yb);
                     }
                 }
-            } else if matches!(spec.family, Family::Coast) {
-                coast_checks.push((name.clone(), e, spec.mask, g_vals));
+            } else if is_coast_water {
+                coast_checks.push((name.clone(), e, spec.water_mask, g_vals));
                 if w_segs.is_empty() {
                     errors.push(format!(
                         "{name} edge {e}: missing receiver_water on coast_water edge"
