@@ -118,7 +118,7 @@ fn splitmix64(mut x: u64) -> u64 {
 }
 
 #[inline]
-fn hash_2d(ix: i32, iz: i32, seed: u64) -> u64 {
+pub(super) fn hash_2d(ix: i32, iz: i32, seed: u64) -> u64 {
     let x = (ix as i64 as u64).wrapping_mul(0x517C_C1B7_2722_0A95);
     let z = (iz as i64 as u64).wrapping_mul(0x94D0_49BB_1331_11EB);
     splitmix64(seed ^ x ^ z.rotate_left(17))
@@ -158,7 +158,7 @@ fn noise2(x: f64, z: f64, seed: u64) -> f64 {
     lerp(lerp(n00, n10, u), lerp(n01, n11, u), v) * std::f64::consts::SQRT_2
 }
 
-fn fbm2(x: f64, z: f64, seed: u64, octaves: u32) -> f64 {
+pub(super) fn fbm2(x: f64, z: f64, seed: u64, octaves: u32) -> f64 {
     let mut sum = 0.0;
     let mut amp = 0.5;
     let mut freq = 1.0;
@@ -669,6 +669,7 @@ impl ProceduralWorld {
             variant_index,
             yaw_index,
             caster_height: 1.0,
+            decal_slice: 0,
         }
     }
 
@@ -942,6 +943,7 @@ impl ProceduralWorld {
                     variant_index: variant,
                     yaw_index: yaw,
                     caster_height: 1.0,
+                    decal_slice: 0,
                 });
             }
         } else if (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) {
@@ -985,6 +987,7 @@ impl ProceduralWorld {
                     variant_index: variant,
                     yaw_index: yaw,
                     caster_height: 1.0,
+                    decal_slice: 0,
                 });
             }
         }

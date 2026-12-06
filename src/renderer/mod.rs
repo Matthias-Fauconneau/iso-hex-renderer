@@ -1,6 +1,7 @@
 pub mod ktx2_loader;
 pub mod mesh3d;
 
+use crate::world::{generate_saltpan_decal_rgba, GroundDecal};
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
@@ -153,6 +154,8 @@ pub struct HexTileInstance {
     pub shadow_tex_id: u32,
     #[format(R32_UINT)]
     pub biome_mask_tex_id: u32,
+    #[format(R32_UINT)]
+    pub decal_slice: u32,
 }
 
 #[repr(C)]
@@ -401,6 +404,9 @@ pub struct HexRenderer {
     textures: Vec<Arc<ImageView>>,
     biome_map_tex_id: u32,
     world_to_biome_uv: [f32; 4],
+    saltpan_decal_tex_ids: Vec<u32>,
+    decal_buf: Subbuffer<[GroundDecal]>,
+    decal_index_buf: Subbuffer<[u32]>,
     variants: Vec<LazyTileVariant>,
     pub pitch: f32,
     pub sun_elev: f32,
@@ -576,6 +582,16 @@ fn create_set_layouts(
             binding: 2,
             stages: ShaderStages::FRAGMENT,
             ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
+        });
+        set1_bindings.push(DescriptorSetLayoutBinding {
+            binding: 3,
+            stages: ShaderStages::FRAGMENT,
+            ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
+        });
+        set1_bindings.push(DescriptorSetLayoutBinding {
+            binding: 4,
+            stages: ShaderStages::FRAGMENT,
+            ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
         });
     }
 
@@ -944,7 +960,25 @@ impl HexRenderer {
         let biome_map_tex =
             create_solid_texture(context, commands, Format::R8_UNORM, &[128])?;
         let biome_map_tex_id = 1u32;
-        let textures = vec![fallback_tex, biome_map_tex];
+        let mut textures = vec![fallback_tex, biome_map_tex];
+        let mut saltpan_decal_tex_ids = Vec::with_capacity(2);
+        for (i, seed) in [0x5A17_A001u64, 0x5A17_B002u64].iter().enumerate() {
+            let rgba = generate_saltpan_decal_rgba(256, 256, *seed);
+            let view = upload_2d_texture(context, commands, Format::R8G8B8A8_SRGB, 256, 256, &rgba)?;
+            let id = textures.len() as u32;
+            textures.push(view);
+            saltpan_decal_tex_ids.push(id);
+            let _ = i;
+        }
+        let dummy_decal = GroundDecal {
+            center_xz: [0.0, 0.0],
+            inv_half_extents: [1.0, 1.0],
+            rot_sin_cos: [0.0, 1.0],
+            tex_id: 0,
+            opacity: 0.0,
+        };
+        let decal_buf = from_iter(context, BufferUsage::STORAGE_BUFFER, [dummy_decal])?;
+        let decal_index_buf = from_iter(context, BufferUsage::STORAGE_BUFFER, [0u32])?;
         let mut variants = Vec::with_capacity(TILE_VARIANT_DIRS.len());
         let mut pitch = None;
         let mut sun_elev: Option<f32> = None;
@@ -1064,6 +1098,9 @@ impl HexRenderer {
             textures,
             biome_map_tex_id,
             world_to_biome_uv: [0.0, 0.0, 0.5, 0.5],
+            saltpan_decal_tex_ids,
+            decal_buf,
+            decal_index_buf,
             variants,
             pitch,
             sun_elev,
@@ -1354,6 +1391,41 @@ impl HexRenderer {
         Ok(())
     }
 
+    pub fn saltpan_decal_tex_ids(&self) -> &[u32] {
+        &self.saltpan_decal_tex_ids
+    }
+
+    pub fn decal_buffers(&self) -> (&Subbuffer<[GroundDecal]>, &Subbuffer<[u32]>) {
+        (&self.decal_buf, &self.decal_index_buf)
+    }
+
+    pub fn set_decals(
+        &mut self,
+        context: &Context,
+        decals: &[GroundDecal],
+        indices: &[u32],
+    ) -> Result {
+        let dummy_decal = GroundDecal {
+            center_xz: [0.0, 0.0],
+            inv_half_extents: [1.0, 1.0],
+            rot_sin_cos: [0.0, 1.0],
+            tex_id: 0,
+            opacity: 0.0,
+        };
+        self.decal_buf = if decals.is_empty() {
+            from_iter(context, BufferUsage::STORAGE_BUFFER, [dummy_decal])?
+        } else {
+            from_iter(context, BufferUsage::STORAGE_BUFFER, decals.iter().copied())?
+        };
+        self.decal_index_buf = if indices.is_empty() {
+            from_iter(context, BufferUsage::STORAGE_BUFFER, [0u32])?
+        } else {
+            from_iter(context, BufferUsage::STORAGE_BUFFER, indices.iter().copied())?
+        };
+        *self.cached_hex_set1.borrow_mut() = None;
+        Ok(())
+    }
+
     pub fn texture_descriptors(&self) -> Vec<DescriptorImageInfo<'_>> {
         let fallback = &self.textures[0];
         (0..MAX_BINDLESS_TEXTURES as usize)
@@ -1563,6 +1635,16 @@ impl HexRenderer {
                     sampler: Some(&self.shadow_sampler),
                     ..default()
                 };
+                let decal_buf_info = DescriptorBufferInfo {
+                    buffer: Some(self.decal_buf.buffer()),
+                    offset: self.decal_buf.offset(),
+                    range: None,
+                };
+                let decal_idx_info = DescriptorBufferInfo {
+                    buffer: Some(self.decal_index_buf.buffer()),
+                    offset: self.decal_index_buf.offset(),
+                    range: None,
+                };
                 let ds = DescriptorSet::new(
                     &context.descriptor_set_allocator,
                     &hex_layouts[1],
@@ -1570,6 +1652,8 @@ impl HexRenderer {
                         WriteDescriptorSet::image_array(0, 0, &tex_infos),
                         WriteDescriptorSet::image(1, &sampler_info),
                         WriteDescriptorSet::image(2, &shadow_view_info),
+                        WriteDescriptorSet::buffer(3, &decal_buf_info),
+                        WriteDescriptorSet::buffer(4, &decal_idx_info),
                     ],
                     &[],
                 )?;

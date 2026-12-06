@@ -319,7 +319,8 @@ impl App {
             use_proj_sprites != 0,
         )?;
         let biome_view = self.renderer.biome_map_view().clone();
-        let proj_tex_descs = (use_proj_sprites != 0).then(|| self.renderer.textures());
+        let proj_tex_descs = Some(self.renderer.textures());
+        let (decal_buf, decal_idx_buf) = self.renderer.decal_buffers();
         let scene_key = self.scene_key();
         let mesh3d = match effective_mode {
             RendererMode::Mesh3d if use_source_3d => self.source_3d_renderer.as_mut().unwrap(),
@@ -338,6 +339,8 @@ impl App {
             caster_shadow_buf.as_ref(),
             proj_tex_descs,
             Some(&biome_view),
+            decal_buf,
+            decal_idx_buf,
         )
     }
 
@@ -478,7 +481,8 @@ impl App {
         )?;
         let scene_key = self.scene_key();
         let biome_view = self.renderer.biome_map_view().clone();
-        let proj_tex_descs = use_proj.then(|| self.renderer.textures());
+        let proj_tex_descs = Some(self.renderer.textures());
+        let (decal_buf, decal_idx_buf) = self.renderer.decal_buffers();
         let impostor = self.impostor_renderer.as_mut().unwrap();
         impostor.render(
             context,
@@ -491,6 +495,8 @@ impl App {
             caster_shadow_buf.as_ref(),
             proj_tex_descs,
             Some(&biome_view),
+            decal_buf,
+            decal_idx_buf,
         )?;
         let impostor_depth = impostor.depth_view();
 
@@ -815,6 +821,7 @@ impl App {
                 height_tex_id: tex.height_id,
                 shadow_tex_id: tex.shadow_id,
                 biome_mask_tex_id: tex.biome_mask_id,
+                decal_slice: cell.decal_slice,
             });
         }
 

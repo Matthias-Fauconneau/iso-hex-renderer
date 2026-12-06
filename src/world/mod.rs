@@ -1,5 +1,7 @@
+mod decal;
 mod procedural;
 
+pub use decal::{build_saltpan_decals, generate_saltpan_decal_rgba, GroundDecal};
 pub use procedural::{ProceduralParams, ProceduralWorld, DEFAULT_WORLD_PARAMS_PATH};
 
 use crate::renderer::{
@@ -60,6 +62,7 @@ pub struct HexCell {
     pub variant_index: usize,
     pub yaw_index: usize,
     pub caster_height: f32,
+    pub decal_slice: u32,
 }
 
 /// Rotate a 6-bit mask left (clockwise in screen-space yaw) by `steps` (mod 6).
@@ -277,6 +280,7 @@ pub fn build_water_grid(radius: i32) -> Vec<HexCell> {
                 variant_index: WATER_VARIANT_INDEX,
                 yaw_index,
                 caster_height: 1.0,
+                decal_slice: 0,
             });
         }
     }
@@ -304,6 +308,7 @@ pub fn build_shrub_grid(radius: i32) -> Vec<HexCell> {
                 variant_index,
                 yaw_index,
                 caster_height: 1.0,
+                decal_slice: 0,
             });
         }
     }
@@ -338,6 +343,7 @@ pub fn build_debug_grid(radius: i32) -> Vec<HexCell> {
                 variant_index: DEBUG_VARIANT_INDEX,
                 yaw_index,
                 caster_height: 1.0,
+                decal_slice: 0,
             });
         }
     }
@@ -500,6 +506,7 @@ mod tests {
             variant_index,
             yaw_index,
             caster_height: 1.0,
+            decal_slice: 0,
         };
 
         // Full land bordering full water (water/land mismatch)

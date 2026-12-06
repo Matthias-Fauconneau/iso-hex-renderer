@@ -1,3 +1,4 @@
+use crate::world::GroundDecal;
 use std::{
     cell::RefCell,
     f32::consts::FRAC_PI_3,
@@ -92,6 +93,8 @@ pub struct Mesh3dInstance {
     pub proj_height_ids: [u32; 2],
     #[format(R32G32_UINT)]
     pub proj_shadow_ids: [u32; 2],
+    #[format(R32_UINT)]
+    pub decal_slice: u32,
 }
 
 #[repr(C)]
@@ -152,6 +155,7 @@ pub struct Mesh3dCell {
     pub proj_rect_b: [f32; 4],
     pub proj_height_ids: [u32; 2],
     pub proj_shadow_ids: [u32; 2],
+    pub decal_slice: u32,
 }
 
 struct CachedSet1 {
@@ -159,6 +163,8 @@ struct CachedSet1 {
     caster_view_ptr: usize,
     biome_view_ptr: usize,
     proj_tex_count: Option<usize>,
+    decal_buf_ptr: usize,
+    decal_idx_ptr: usize,
     ds: Arc<DescriptorSet>,
 }
 
@@ -555,6 +561,16 @@ fn create_set_layouts(device: &Arc<Device>) -> Result<[Arc<DescriptorSetLayout>;
                     binding: 7,
                     stages: ShaderStages::FRAGMENT,
                     ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
+                },
+                DescriptorSetLayoutBinding {
+                    binding: 8,
+                    stages: ShaderStages::FRAGMENT,
+                    ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
+                },
+                DescriptorSetLayoutBinding {
+                    binding: 9,
+                    stages: ShaderStages::FRAGMENT,
+                    ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
                 },
             ],
             ..default()
@@ -1180,6 +1196,7 @@ impl Mesh3dRenderer {
                     proj_rect_b: cell.proj_rect_b,
                     proj_height_ids: cell.proj_height_ids,
                     proj_shadow_ids: cell.proj_shadow_ids,
+                    decal_slice: cell.decal_slice,
                 },
             ));
             total += 1;
@@ -1227,6 +1244,8 @@ impl Mesh3dRenderer {
         caster_shadow_buf: Option<&Arc<ImageView>>,
         proj_textures: Option<&[Arc<ImageView>]>,
         biome_map_view: Option<&Arc<ImageView>>,
+        decal_buf: &Subbuffer<[GroundDecal]>,
+        decal_index_buf: &Subbuffer<[u32]>,
     ) -> Result {
         let shadow_extent = [
             shadow_size[0].clamp(MIN_SHADOW_MAP_SIZE, MAX_SHADOW_MAP_SIZE),
@@ -1389,6 +1408,8 @@ impl Mesh3dRenderer {
         let caster_view_ptr = Arc::as_ptr(caster_buf_view) as usize;
         let biome_view_ptr = Arc::as_ptr(biome_buf_view) as usize;
         let proj_tex_count = proj_textures.map(|t| t.len());
+        let decal_buf_ptr = Arc::as_ptr(decal_buf.buffer()) as usize;
+        let decal_idx_ptr = Arc::as_ptr(decal_index_buf.buffer()) as usize;
 
         let shadow_set1 = {
             let mut slot = self.cached_set1.borrow_mut();
@@ -1397,6 +1418,8 @@ impl Mesh3dRenderer {
                     && c.caster_view_ptr == caster_view_ptr
                     && c.biome_view_ptr == biome_view_ptr
                     && c.proj_tex_count == proj_tex_count
+                    && c.decal_buf_ptr == decal_buf_ptr
+                    && c.decal_idx_ptr == decal_idx_ptr
             });
             if cache_hit {
                 slot.as_ref().unwrap().ds.clone()
@@ -1473,6 +1496,22 @@ impl Mesh3dRenderer {
                                 ..default()
                             },
                         ),
+                        WriteDescriptorSet::buffer(
+                            8,
+                            &DescriptorBufferInfo {
+                                buffer: Some(decal_buf.buffer()),
+                                offset: decal_buf.offset(),
+                                range: None,
+                            },
+                        ),
+                        WriteDescriptorSet::buffer(
+                            9,
+                            &DescriptorBufferInfo {
+                                buffer: Some(decal_index_buf.buffer()),
+                                offset: decal_index_buf.offset(),
+                                range: None,
+                            },
+                        ),
                     ],
                     &[],
                 )?;
@@ -1481,6 +1520,8 @@ impl Mesh3dRenderer {
                     caster_view_ptr,
                     biome_view_ptr,
                     proj_tex_count,
+                    decal_buf_ptr,
+                    decal_idx_ptr,
                     ds: ds.clone(),
                 });
                 ds
@@ -1708,6 +1749,7 @@ mod tests {
             proj_rect_b: [0.0; 4],
             proj_height_ids: [0, 0],
             proj_shadow_ids: [0, 0],
+            decal_slice: 0,
         };
         let loaded = [false, true, false, false];
         let cells = [

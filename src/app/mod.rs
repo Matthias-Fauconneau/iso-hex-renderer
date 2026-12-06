@@ -29,8 +29,8 @@ use crate::{
         HexRenderer, ShadowCasterInstance, TileMeta,
     },
     world::{
-        build_debug_grid, build_shrub_grid, build_water_grid, HexCell, ProceduralParams,
-        ProceduralWorld, DEFAULT_WORLD_PARAMS_PATH, DEFAULT_WORLD_RADIUS,
+        build_debug_grid, build_saltpan_decals, build_shrub_grid, build_water_grid, HexCell,
+        ProceduralParams, ProceduralWorld, DEFAULT_WORLD_PARAMS_PATH, DEFAULT_WORLD_RADIUS,
     },
 };
 
@@ -432,6 +432,7 @@ impl App {
                 proj_rect_b: rect_b,
                 proj_height_ids: [tex_a_height, tex_b_height],
                 proj_shadow_ids: [tex_a_shadow, tex_b_shadow],
+                decal_slice: c.decal_slice,
             });
         }
         Ok(mesh_cells)
@@ -640,6 +641,20 @@ impl Widget for App {
             );
             self.renderer
                 .set_biome_map(context, commands, 256, 256, &data, uv)?;
+            let (decals, decal_indices, slices) =
+                if !self.debug_world && !self.water_world && !self.shrub_world {
+                    build_saltpan_decals(
+                        &self.cells,
+                        self.renderer.saltpan_decal_tex_ids(),
+                        self.mangrove_world.params().seed,
+                    )
+                } else {
+                    (Vec::new(), Vec::new(), vec![0u32; self.cells.len()])
+                };
+            for (cell, slice) in self.cells.iter_mut().zip(slices) {
+                cell.decal_slice = slice;
+            }
+            self.renderer.set_decals(context, &decals, &decal_indices)?;
             self.biome_map_epoch = Some(self.world_epoch);
         }
         self.paint_frame(context, commands, target, size)

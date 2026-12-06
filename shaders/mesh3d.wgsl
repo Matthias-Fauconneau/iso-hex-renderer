@@ -41,6 +41,17 @@ struct Mesh3dMaterial {
 @group(1) @binding(5) var proj_sampler: sampler;
 @group(1) @binding(6) var proj_linear_sampler: sampler;
 @group(1) @binding(7) var biome_map_tex: texture_2d<f32>;
+
+struct GroundDecal {
+    center_xz: vec2<f32>,
+    inv_half_extents: vec2<f32>,
+    rot_sin_cos: vec2<f32>,
+    tex_id: u32,
+    opacity: f32,
+};
+
+@group(1) @binding(8) var<storage, read> decals: array<GroundDecal>;
+@group(1) @binding(9) var<storage, read> decal_indices: array<u32>;
 @group(2) @binding(0) var base_color_textures: binding_array<texture_2d<f32>, 256>;
 @group(2) @binding(1) var base_color_sampler: sampler;
 @group(2) @binding(2) var<storage, read> materials: array<Mesh3dMaterial>;
@@ -59,6 +70,7 @@ struct VertexInput {
     @location(10) proj_shadow_ids: vec2<u32>,
     @location(11) mat_id: u32,
     @location(12) biome_weight: f32,
+    @location(13) decal_slice: u32,
 };
 
 struct VertexOutput {
@@ -76,6 +88,7 @@ struct VertexOutput {
     @location(10) @interpolate(flat) proj_shadow_ids: vec2<u32>,
     @location(11) @interpolate(flat) mat_id: u32,
     @location(12) biome_weight: f32,
+    @location(13) @interpolate(flat) decal_slice: u32,
 };
 
 fn rotate_y(v: vec3<f32>, cos_yaw: f32, sin_yaw: f32) -> vec3<f32> {
@@ -114,6 +127,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.proj_shadow_ids = in.proj_shadow_ids;
     out.mat_id = in.mat_id;
     out.biome_weight = in.biome_weight;
+    out.decal_slice = in.decal_slice;
     return out;
 }
 
@@ -127,6 +141,38 @@ fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight:
     let savanna_rgb = albedo_rgb * vec3<f32>(1.32, 1.20, 0.84);
     let biome_rgb = mix(mud_rgb, savanna_rgb, smoothstep(0.15, 0.85, savanna_t));
     return mix(albedo_rgb, biome_rgb, clamp(biome_weight, 0.0, 1.0));
+}
+
+fn apply_ground_decals(
+    albedo_rgb: vec3<f32>,
+    world_xz: vec2<f32>,
+    biome_weight: f32,
+    decal_slice: u32,
+    ddx: vec2<f32>,
+    ddy: vec2<f32>,
+) -> vec3<f32> {
+    let count = decal_slice >> 24u;
+    if (count == 0u || biome_weight <= 0.001) {
+        return albedo_rgb;
+    }
+    let offset = decal_slice & 0x00FFFFFFu;
+    let mask = clamp(biome_weight, 0.0, 1.0);
+    var rgb = albedo_rgb;
+    for (var i = 0u; i < count; i = i + 1u) {
+        let d = decals[decal_indices[offset + i]];
+        let delta = world_xz - d.center_xz;
+        let c = d.rot_sin_cos.y;
+        let s = d.rot_sin_cos.x;
+        let local = vec2<f32>(delta.x * c + delta.y * s, -delta.x * s + delta.y * c) * d.inv_half_extents;
+        if (abs(local.x) <= 1.0 && abs(local.y) <= 1.0) {
+            let uv = local * 0.5 + 0.5;
+            let gx = vec2<f32>(ddx.x * c + ddx.y * s, -ddx.x * s + ddx.y * c) * (d.inv_half_extents * 0.5);
+            let gy = vec2<f32>(ddy.x * c + ddy.y * s, -ddy.x * s + ddy.y * c) * (d.inv_half_extents * 0.5);
+            let sample = textureSampleGrad(proj_textures[d.tex_id], proj_linear_sampler, uv, gx, gy);
+            rgb = mix(rgb, sample.rgb, sample.a * d.opacity * mask);
+        }
+    }
+    return rgb;
 }
 
 @vertex
@@ -147,6 +193,7 @@ fn vs_shadow(in: VertexInput) -> VertexOutput {
     out.proj_shadow_ids = in.proj_shadow_ids;
     out.mat_id = in.mat_id;
     out.biome_weight = in.biome_weight;
+    out.decal_slice = in.decal_slice;
     return out;
 }
 
@@ -209,6 +256,8 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location
     if (mat.is_masked != 0u && albedo.a < mat.alpha_cutoff) {
         discard;
     }
+    let ddx_w = dpdx(in.world_pos.xz);
+    let ddy_w = dpdy(in.world_pos.xz);
 
     var proj_intra_vis = 1.0;
     var proj_shadow_w = 0.0;
@@ -324,7 +373,9 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location
     if (mat.biome_mask_tex_id != 0xFFFFFFFFu) {
         bw = textureSample(base_color_textures[mat.biome_mask_tex_id], base_color_sampler, in.uv).r;
     }
-    albedo = vec4<f32>(apply_biome_shading(albedo.rgb, in.world_pos.xz, bw), albedo.a);
+    var shaded_rgb = apply_biome_shading(albedo.rgb, in.world_pos.xz, bw);
+    shaded_rgb = apply_ground_decals(shaded_rgb, in.world_pos.xz, bw, in.decal_slice, ddx_w, ddy_w);
+    albedo = vec4<f32>(shaded_rgb, albedo.a);
 
     if (u.lighting_mode == 0u) {
         return vec4<f32>(albedo.rgb, 1.0);
