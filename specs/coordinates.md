@@ -6,7 +6,7 @@ Quick reference for axis signs, Y-flips, rotations, and shadow/projection transf
 
 | Space | Axes | Origin / Scale | Where |
 | :--- | :--- | :--- | :--- |
-| **Axial hex** | `(q, r)` pointy-top | `x = sqrt(3) * (q + r * 0.5)`, `z = -1.5 * r` | `src/world/mod.rs` |
+| **Axial hex** | `(q, r)` (`±X` flat edges) | `x = sqrt(3) * (q + r * 0.5)`, `z = -1.5 * r` | `src/world/mod.rs` |
 | **Unified 2.5D / 3D world** | `+X` East (right), `+Y` Up, `+Z` South (down on screen at `yaw=0`) | Hex width = `sqrt(3)`, `GLB_TO_WORLD_SCALE = sqrt(3) / 12.0` (GLB apothem = `6.0`) | `HexCell::world_pos`, `Mesh3dCell::world_pos` |
 
 ## 2. View Yaw & Tile Rotation
