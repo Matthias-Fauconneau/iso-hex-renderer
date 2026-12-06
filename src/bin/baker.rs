@@ -830,6 +830,7 @@ fn save_pass_kind(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Send
         } else {
             (4, 3, &[255u8])
         };
+        let passes = if *mode == RenderMode::WorldY { 2 } else { 6 };
         dilate_receiver_edges(
             *width as usize,
             *height as usize,
@@ -838,7 +839,7 @@ fn save_pass_kind(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Send
             alpha_off,
             mask,
             opaque_alpha,
-            2,
+            passes,
         );
         &dilated
     } else {
@@ -1187,14 +1188,34 @@ fn build_r16_max_mips(
     mips
 }
 
-/// Build `max_levels` of 2x2 mipmaps for an `R8G8B8A8_UNORM` image:
+fn srgb_u8_to_linear(v: u8) -> f32 {
+    let s = v as f32 / 255.0;
+    if s <= 0.04045 {
+        s / 12.92
+    } else {
+        ((s + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn linear_to_srgb_u8(l: f32) -> u8 {
+    let c = l.clamp(0.0, 1.0);
+    let s = if c <= 0.0031308 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    };
+    (s * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+/// Build `max_levels` of 2x2 mipmaps for an `R8G8B8A8` image:
 /// `take_max == true` takes 2x2 `max` (for binary foliage mask);
-/// `take_max == false` takes alpha-weighted 2x2 box average (for shadow visibility).
+/// `take_max == false` takes alpha-weighted 2x2 box average (in linear space when `is_srgb == true`).
 fn build_rgba8_mips(
     w: usize,
     h: usize,
     mut src: Vec<u8>,
     take_max: bool,
+    is_srgb: bool,
     max_levels: Option<usize>,
 ) -> Vec<(Vec<u8>, u32, u32)> {
     let limit = max_levels.unwrap_or(usize::MAX).max(1);
@@ -1242,7 +1263,12 @@ fn build_rgba8_mips(
                             let a = src[i + 3] as f32 / 255.0;
                             if a > 0.0 {
                                 for c in 0..3 {
-                                    rgb_sum[c] += (src[i + c] as f32) * a;
+                                    let val = if is_srgb {
+                                        srgb_u8_to_linear(src[i + c])
+                                    } else {
+                                        src[i + c] as f32
+                                    };
+                                    rgb_sum[c] += val * a;
                                 }
                                 a_sum += a;
                             }
@@ -1251,7 +1277,12 @@ fn build_rgba8_mips(
                     }
                     if a_sum > 0.0 {
                         for c in 0..3 {
-                            next.push((rgb_sum[c] / a_sum).round().clamp(0.0, 255.0) as u8);
+                            let avg = rgb_sum[c] / a_sum;
+                            next.push(if is_srgb {
+                                linear_to_srgb_u8(avg)
+                            } else {
+                                avg.round().clamp(0.0, 255.0) as u8
+                            });
                         }
                         next.push(((a_sum / count) * 255.0).round().clamp(0.0, 255.0) as u8);
                     } else {
@@ -1539,6 +1570,7 @@ fn save_ktx2(
                 height as usize,
                 owned_bytes,
                 true,
+                false,
                 ktx2.mipmap_count,
             )
         } else {
@@ -1555,8 +1587,16 @@ fn save_ktx2(
         return Ok(());
     }
 
-    let bytes = if generate_mips && mode != RenderMode::Albedo {
+    let bytes = if generate_mips {
         let mips = match mode {
+            RenderMode::Albedo => build_rgba8_mips(
+                width as usize,
+                height as usize,
+                owned_bytes,
+                false,
+                true,
+                ktx2.mipmap_count,
+            ),
             RenderMode::WorldY => {
                 let u16s: Vec<u16> = owned_bytes
                     .chunks_exact(2)
@@ -1576,6 +1616,7 @@ fn save_ktx2(
                 height as usize,
                 owned_bytes,
                 true,
+                false,
                 ktx2.mipmap_count,
             ),
             RenderMode::Shadow => build_rgba8_mips(
@@ -1583,9 +1624,9 @@ fn save_ktx2(
                 height as usize,
                 owned_bytes,
                 false,
+                false,
                 ktx2.mipmap_count,
             ),
-            RenderMode::Albedo => unreachable!(),
         };
         let surfaces: Vec<ctt::SurfaceRef<'_>> = mips
             .iter()

@@ -29,7 +29,9 @@ assets/source/<tile>.glb          # Original unoptimized full-detail meshes (6m 
 - **Receiver-only materials**: Ground, mud, and water primitives are tagged `material(..., name: "receiver_*")`:
   - `baker` marks them `!prim.casts_shadow` and excludes them from `--sun-out` sun-caster passes.
   - `dilate_receiver_edges` expands color/data and full alpha from `receiver_*` pixels into adjacent transparent pixels so ground/water tile seams stay watertight without fattening foliage/trunk silhouettes.
-- **Y = 0 floor**: Always run `./scripts/align_glb_y.py` after generating `.glb` files so the lowest vertex starts at `Y = 0` and world-Y baking does not clamp negative values.
+- **`Y = 0` floor (`./scripts/align_glb_y.py`)**: Always run `./scripts/align_glb_y.py` immediately after generating `.glb` files so the global minimum vertex across all tiles is translated uniformly to `Y = 0` (offset recorded in `asset.extras.align_y_offset`).
+  - Why it matters: `shaders/baker.wgsl` (`fs_world_y`) clamps `world_pos.y * world_y_scale` to `[0, 1]`. If `BOT_Y < 0` or `WATER_Y < 0`, water surfaces clamp to `0.0` (`depth = 0.5`), breaking depth rejection of dilated sprite fringes and causing seams between adjacent river tiles.
+  - Quick check: Run `./scripts/align_glb_y.py --dry-run assets/3d assets/impostors` to verify all runtime/bake `.glb`s share `min_y = 0` before baking or debugging depth/seam issues. If `assets/3d` and `assets/impostors` already exist out of sync, pass both directories together (`./scripts/align_glb_y.py assets/3d assets/impostors`) so they receive the exact same offset, then re-bake.
 
 ## 3. Light 3D Optimization (`scripts/optimize_3d.py`)
 
@@ -51,7 +53,7 @@ Always use `./scripts/bake.fish <assets/3d/tile.glb>` (which uses `target/releas
 - **Lights (intra-tile shadows)**: 6 world-relative sun directions `0..300` at `sun_elev = 77°` (`90 - 13`, or `45°` for `debug_tile`).
 - **Sun-caster pass (`--sun-out`)**: `--sun-view 0,<sun_elev>` at `--sun-resolution 1024` across all 6 `sun_rel` tile rotations (`0..5`).
 - **Foliage pass (`--mode foliage`)**: Enabled automatically when `assets/impostors/<tile>.glb` exists, passing `--impostor <IMPOSTOR.GLB>`.
-- **Compression & mipmaps**: `--zstd` (Zstandard supercompression), `--mipmap --mipmap-count 5 --mipmap-filter lanczos3` for view passes (`Albedo` uses `lanczos3`; `Normals` & `Shadow` use alpha-weighted 2×2 box; `WorldY` & `Foliage` use 2×2 `max`; `sun_caster` generates a full mip chain independently).
+- **Compression & mipmaps**: `--zstd` (Zstandard supercompression), `--mipmap --mipmap-count 7` for view passes (`Albedo` uses alpha-weighted 2×2 box in linear space; `Normals` & `Shadow` use alpha-weighted 2×2 box; `WorldY` & `Foliage` use 2×2 `max`; `sun_caster` generates a full mip chain independently). `dilate_receiver_edges` dilates `WorldY` by `2` passes and `Albedo`/`Normals`/`Shadow` by `6` passes so `WorldY` drops to `0` strictly inside the opaque/valid border.
 
 ## 6. Baked Output Layout (`assets/baked/<tile>/`)
 
@@ -68,7 +70,7 @@ Always use `./scripts/bake.fish <assets/3d/tile.glb>` (which uses `target/releas
 
 | File | Format | Color Space | Mipmaps | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `{yaw}_albedo.ktx2` | `BC7` (`intel_bc7`) | sRGB | 5 levels (`lanczos3`) | Unlit diffuse RGBA; `dilate_rgba_rgb` (8px) + `dilate_receiver_edges` prevent clear-color bleeding |
+| `{yaw}_albedo.ktx2` | `BC7` (`intel_bc7`) | sRGB | 7 levels (alpha-box, linear) | Unlit diffuse RGBA; `dilate_rgba_rgb` (8px) + `dilate_receiver_edges` (6px) prevent clear-color and alpha bleeding |
 | `{yaw}_normal.ktx2` | `BC5` (`R8G8_UNORM`) | Linear | 5 levels (alpha-box) | 2-channel world-space `(n.x, n.z)` normal (`n.y` reconstructed in shader) |
 | `{yaw}_height.ktx2` | `BC4` (`R8_UNORM`) | Linear | 5 levels (2×2 `max`) | Scaled local `world_y` (`0` where `alpha == 0`) |
 | `{yaw}_foliage.bin` | `FOL1` binary | — | 5 levels (2×2 `max`) | Packed `u32` `(x \| (y << 16))` foliage coordinates per mip (`8` + `8*mips` byte header) |
@@ -87,8 +89,9 @@ Always use `./scripts/bake.fish <assets/3d/tile.glb>` (which uses `target/releas
 ## 8. Common Commands
 
 ```fish
-# 1. Align Y=0 on newly generated source .glb files
+# 1. Align Y=0 on newly generated source .glb files (or verify with --dry-run)
 ./scripts/align_glb_y.py
+./scripts/align_glb_y.py --dry-run assets/3d assets/impostors
 
 # 2. Light low-error glb-opt pass (assets/source -> assets/3d)
 ./scripts/optimize_3d.py

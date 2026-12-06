@@ -44,7 +44,7 @@ Architecture and invariants for low-poly impostors, scatter composition, project
 
 ## 5. Baked Texture Layout (`assets/baked/<tile>/`)
 
-- `{yaw}_albedo.ktx2`: BC7 (`intel_bc7`), sRGB RGBA with 5 mipmaps (`lanczos3`).
+- `{yaw}_albedo.ktx2`: BC7 (`intel_bc7`), sRGB RGBA with 5 alpha-weighted box mipmaps.
 - `{yaw}_normal.ktx2`: BC5 (`R8G8_UNORM`), 2-channel view-space `(vx, vy)` normal (`vz >= 0` reconstructed in shader and un-pitched by `pitch` into view-rotated world space, preserving downward `world_n.y < 0` normals; 5 alpha-weighted box mipmaps).
 - `{yaw}_height.ktx2`: BC4 (`R8_UNORM`), scaled `local_y` (5 2×2 `max` mipmaps).
 - `{yaw}_foliage.bin`: `FOL1` binary, packed `u32` `(x | (y << 16))` foliage coordinates across 5 2×2 `max` mip levels (replaces `{yaw}_foliage.ktx2`).

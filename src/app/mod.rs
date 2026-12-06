@@ -190,7 +190,7 @@ impl App {
         cur_angle: f32,
         now: Instant,
     ) {
-        self.zoom = (self.zoom * factor);//.clamp(0.25, 4.0);
+        self.zoom = self.zoom * factor;
         let new_free_yaw = self
             .effective_renderer_mode(self.tile_px_for_height(viewport_height))
             .has_free_yaw();

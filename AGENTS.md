@@ -5,10 +5,13 @@
 - **Write self-contained commit descriptions**: Include a clear body in every commit explaining *why* the change was made, what invariants/edge cases were addressed, and how it was verified—do not rely on chat history for context.
 - **Follow `specs/` invariants**: Read [specs/rendering.md](specs/rendering.md) and [specs/coordinates.md](specs/coordinates.md) before modifying rendering, shadows, baking, or coordinate transforms, and preserve their performance/pre-baked-pass constraints.
 - **All 3D geometry is generated using `ulam`**: Tile `.glb` assets are generated from `.ulam` scripts in `ulam/` (for example, `ulam/debug_tile.ulam` and `ulam/mangrove/common.ulam` + `tile_*.ulam` / `dense_*.ulam`)—modify and re-run the `.ulam` source rather than hand-patching `.glb` binaries. `ulam/` is the generic Rust compiler repo (see [ulam/AGENTS.md](ulam/AGENTS.md); keep `ulam` generic without `iso-hex-renderer`-specific jargon—non-shadow-casting ground/water is tagged via `material(..., name: "receiver_*")`).
-- **Always use `./scripts/bake.fish`** directly when baking or re-baking assets (never write one-off bash bake loops), so the project's bake script is exercised and verified for non-agent workflows.
-- **Assert baked-vs-runtime invariants at load time**: Record baking parameters (such as camera pitch and sun elevation) in asset metadata and validate them against runtime expectations so asset/shader drift fails fast.
-- **Check lowest world Y after generating tiles**: After generating tile `.glb` files, run `./scripts/align_glb_y.py` so that the lowest point starts at `Y = 0`, preventing negative Y values from clamping in world-Y baking.
-- **Use `./scripts/optimize_impostors.py`** when generating low-poly impostors rather than raw `glb-opt`.
+- **Follow the explicit asset & baking pipeline** (see [specs/baking.md](specs/baking.md)):
+  1. Generate source `.glb` meshes from `.ulam` scripts in `ulam/` (never hand-patch `.glb` binaries).
+  2. Run `./scripts/align_glb_y.py` on the generated `.glb` files (and on `assets/3d` / `assets/impostors` if already present) so global `min_y == 0`—preventing negative Y values (such as submerged water/skirts) from clamping to `0.0` during world-Y baking.
+  3. Run `./scripts/optimize_3d.py` (`assets/source` → `assets/3d`).
+  4. Run `./scripts/optimize_impostors.py` (`assets/3d` → `assets/impostors`) rather than raw `glb-opt`.
+  5. Build `baker` (`cargo build --release --bin baker`) and run `./scripts/bake.fish <assets/3d/tile.glb>` directly (never write one-off bash bake loops).
+- **Assert baked-vs-runtime invariants at load time**: Record baking parameters (such as camera pitch, sun elevation, and `height_scale`) in asset metadata and validate them against runtime expectations so asset/shader drift fails fast.
 - **Verify visual changes cheaply first, then spot-check**: Use `./scripts/compare_modes.py` to render two modes, check mean brightness and pixel diffs first, and inspect the reduced-resolution `preview.png` sparingly (don't rely solely on `shadowed` vs `diffuse-only` pixel diffs).
 - **Propose missing tools or scripts early**: If a task would be noticeably faster or more reliable with a dedicated tool, MCP server (e.g., semantic code navigation), or helper script that is unavailable or misconfigured, proactively ask the user or propose adding it rather than falling back to repetitive manual searches.
 - **Ask if you need to inspect `.ktx2` files**: `ctt` CLI does not export PNGs directly; if you need to inspect or decode a baked `.ktx2` texture (e.g., to isolate baking vs runtime issues), let the user know rather than writing ad-hoc decoders.
@@ -24,6 +27,7 @@
   - Test with `--debug-world` (single off-center pillar) using a non-30°-multiple `--yaw` and non-zero `--pan`, comparing against `--renderer 3d --3d-shadow map`.
   - When a bug is ambiguous or hard to isolate with existing flags/assets, proactively propose or ask for better diagnostic inputs or tooling (e.g., simpler debug geometry or missing CLI overrides) before looping.
   - When unsure about a sign or stuck in a visual debug loop, stop and ask the user to verify interactively rather than looping on image reads.
+  - **Run quick asset sanity checks early in any debug loop**: If a visual, seam, or depth debugging loop starts taking multiple iterations, immediately verify asset invariants (`./scripts/align_glb_y.py --dry-run assets/3d assets/impostors`, baked metadata files, and `min`/`max` Y bounds) before continuing to iterate on shaders or runtime code.
 
 ## File Map
 
