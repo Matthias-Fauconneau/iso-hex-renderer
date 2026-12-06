@@ -195,13 +195,17 @@ impl App {
                     (c.yaw_index + yaw_a_idx) % 6,
                     sun_rel,
                 )?;
-                let b = renderer.ensure_sprite_textures(
-                    context,
-                    commands,
-                    c.variant_index,
-                    (c.yaw_index + yaw_b_idx) % 6,
-                    sun_rel,
-                )?;
+                let b = if yaw_b_idx == yaw_a_idx {
+                    a
+                } else {
+                    renderer.ensure_sprite_textures(
+                        context,
+                        commands,
+                        c.variant_index,
+                        (c.yaw_index + yaw_b_idx) % 6,
+                        sun_rel,
+                    )?
+                };
                 let ppw_a = a.meta.base_resolution.max(1) as f32 / sqrt3;
                 let ppw_b = b.meta.base_resolution.max(1) as f32 / sqrt3;
                 (

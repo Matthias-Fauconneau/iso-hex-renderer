@@ -150,8 +150,7 @@ pub struct Mesh3dCell {
 struct CachedSet1 {
     shadow_view_ptr: usize,
     caster_view_ptr: usize,
-    use_proj: bool,
-    proj_ptrs: Vec<usize>,
+    proj_tex_count: Option<usize>,
     ds: Arc<DescriptorSet>,
 }
 
@@ -1052,7 +1051,7 @@ impl Mesh3dRenderer {
         cells: &[Mesh3dCell],
         scene_key: u64,
         caster_shadow_buf: Option<&Arc<ImageView>>,
-        proj_textures: Option<&[DescriptorImageInfo<'_>]>,
+        proj_textures: Option<&[Arc<ImageView>]>,
     ) -> Result {
         let shadow_extent = [
             shadow_size[0].clamp(MIN_SHADOW_MAP_SIZE, MAX_SHADOW_MAP_SIZE),
@@ -1184,41 +1183,36 @@ impl Mesh3dRenderer {
         let caster_buf_view = caster_shadow_buf.unwrap_or(&self.dummy_caster_shadow);
         let shadow_view_ptr = Arc::as_ptr(&shadow_view) as usize;
         let caster_view_ptr = Arc::as_ptr(caster_buf_view) as usize;
-        let use_proj = proj_textures.is_some();
+        let proj_tex_count = proj_textures.map(|t| t.len());
 
         let shadow_set1 = {
             let mut slot = self.cached_set1.borrow_mut();
             let cache_hit = slot.as_ref().is_some_and(|c| {
                 c.shadow_view_ptr == shadow_view_ptr
                     && c.caster_view_ptr == caster_view_ptr
-                    && c.use_proj == use_proj
-                    && match proj_textures {
-                        None => true,
-                        Some(infos) => {
-                            infos.len() == c.proj_ptrs.len()
-                                && infos.iter().zip(&c.proj_ptrs).all(|(info, &p)| {
-                                    info.image_view
-                                        .map_or(0, |v| std::ptr::from_ref(v) as usize)
-                                        == p
-                                })
-                        }
-                    }
+                    && c.proj_tex_count == proj_tex_count
             });
             if cache_hit {
                 slot.as_ref().unwrap().ds.clone()
             } else {
-                let fallback_proj: Vec<DescriptorImageInfo<'_>> = if !use_proj {
-                    vec![
+                let proj_infos: Vec<DescriptorImageInfo<'_>> = match proj_textures {
+                    Some(textures) => {
+                        let fallback = &textures[0];
+                        (0..2048usize)
+                            .map(|i| DescriptorImageInfo {
+                                image_view: Some(textures.get(i).unwrap_or(fallback)),
+                                ..default()
+                            })
+                            .collect()
+                    }
+                    None => vec![
                         DescriptorImageInfo {
                             image_view: Some(&self.white_view),
                             ..default()
                         };
                         2048
-                    ]
-                } else {
-                    Vec::new()
+                    ],
                 };
-                let proj_infos = proj_textures.unwrap_or(&fallback_proj);
                 let ds = DescriptorSet::new(
                     &context.descriptor_set_allocator,
                     &self.pipeline_layout.set_layouts()[1],
@@ -1251,7 +1245,7 @@ impl Mesh3dRenderer {
                                 ..default()
                             },
                         ),
-                        WriteDescriptorSet::image_array(4, 0, proj_infos),
+                        WriteDescriptorSet::image_array(4, 0, &proj_infos),
                         WriteDescriptorSet::image(
                             5,
                             &DescriptorImageInfo {
@@ -1262,21 +1256,10 @@ impl Mesh3dRenderer {
                     ],
                     &[],
                 )?;
-                let proj_ptrs = match proj_textures {
-                    Some(infos) => infos
-                        .iter()
-                        .map(|info| {
-                            info.image_view
-                                .map_or(0, |v| std::ptr::from_ref(v) as usize)
-                        })
-                        .collect(),
-                    None => Vec::new(),
-                };
                 *slot = Some(CachedSet1 {
                     shadow_view_ptr,
                     caster_view_ptr,
-                    use_proj,
-                    proj_ptrs,
+                    proj_tex_count,
                     ds: ds.clone(),
                 });
                 ds

@@ -258,8 +258,7 @@ impl App {
             proj_b,
             use_proj_sprites != 0,
         )?;
-        let proj_tex_descs =
-            (use_proj_sprites != 0).then(|| self.renderer.texture_descriptors());
+        let proj_tex_descs = (use_proj_sprites != 0).then(|| self.renderer.textures());
         let mesh3d = match self.renderer_mode {
             RendererMode::Mesh3d => self.mesh3d_renderer.as_ref().unwrap(),
             RendererMode::Impostor3d => self.impostor_renderer.as_ref().unwrap(),
@@ -274,7 +273,7 @@ impl App {
             &mesh_cells,
             u64::from(self.debug_world),
             caster_shadow_buf.as_ref(),
-            proj_tex_descs.as_deref(),
+            proj_tex_descs,
         )
     }
 
@@ -365,7 +364,7 @@ impl App {
             use_proj,
         )?;
         let impostor = self.impostor_renderer.as_ref().unwrap();
-        let proj_tex_descs = use_proj.then(|| self.renderer.texture_descriptors());
+        let proj_tex_descs = use_proj.then(|| self.renderer.textures());
         impostor.render(
             context,
             commands,
@@ -375,7 +374,7 @@ impl App {
             &mesh_cells,
             u64::from(self.debug_world),
             caster_shadow_buf.as_ref(),
-            proj_tex_descs.as_deref(),
+            proj_tex_descs,
         )?;
         let impostor_depth = impostor.depth_view();
 

@@ -249,6 +249,7 @@ pub struct ResolvedProjTextures {
     pub meta: TileMeta,
 }
 
+#[derive(Clone, Copy)]
 pub struct ResolvedTileTextures {
     pub albedo_id: u32,
     pub normal_id: u32,
@@ -311,6 +312,9 @@ pub struct HexRenderer {
     dummy_depth: Arc<ImageView>,
     depth_buffer: RefCell<Option<Arc<ImageView>>>,
     scatter_buffers: RefCell<Option<ScatterBuffers>>,
+    cached_shadow_set1: RefCell<Option<(usize, Arc<DescriptorSet>)>>,
+    cached_hex_set1: RefCell<Option<((usize, usize), Arc<DescriptorSet>)>>,
+    cached_scatter_set1: RefCell<Option<((usize, usize, usize), Arc<DescriptorSet>)>>,
     foliage_points_cpu: Vec<u32>,
     foliage_points_buf: RefCell<Option<Subbuffer<[u32]>>>,
     foliage_buf_dirty: std::cell::Cell<bool>,
@@ -918,6 +922,9 @@ impl HexRenderer {
             dummy_depth,
             depth_buffer: RefCell::new(None),
             scatter_buffers: RefCell::new(None),
+            cached_shadow_set1: RefCell::new(None),
+            cached_hex_set1: RefCell::new(None),
+            cached_scatter_set1: RefCell::new(None),
             foliage_points_cpu: vec![0u32],
             foliage_points_buf: RefCell::new(None),
             foliage_buf_dirty: std::cell::Cell::new(true),
@@ -1102,6 +1109,10 @@ impl HexRenderer {
         })
     }
 
+    pub fn textures(&self) -> &[Arc<ImageView>] {
+        &self.textures
+    }
+
     pub fn texture_descriptors(&self) -> Vec<DescriptorImageInfo<'_>> {
         let fallback = &self.textures[0];
         (0..MAX_BINDLESS_TEXTURES as usize)
@@ -1147,8 +1158,6 @@ impl HexRenderer {
         &self,
         context: &Context,
         commands: &mut Commands,
-        tex_infos: &[DescriptorImageInfo<'_>],
-        sampler_info: &DescriptorImageInfo<'_>,
         shadow_uniforms: &ShadowUniforms,
         shadow_casters: &[ShadowCasterInstance],
         shadow_size: [u32; 2],
@@ -1167,15 +1176,31 @@ impl HexRenderer {
             &[WriteDescriptorSet::buffer(0, &shadow_u_info)],
             &[],
         )?;
-        let shadow_set1 = DescriptorSet::new(
-            &context.descriptor_set_allocator,
-            &shadow_layouts[1],
-            &[
-                WriteDescriptorSet::image_array(0, 0, tex_infos),
-                WriteDescriptorSet::image(1, sampler_info),
-            ],
-            &[],
-        )?;
+        let tex_count = self.textures.len();
+        let shadow_set1 = {
+            let mut slot = self.cached_shadow_set1.borrow_mut();
+            if let Some((cached_count, ds)) = slot.as_ref().filter(|(c, _)| *c == tex_count) {
+                let _ = cached_count;
+                ds.clone()
+            } else {
+                let tex_infos = self.texture_descriptors();
+                let sampler_info = DescriptorImageInfo {
+                    sampler: Some(&self.shadow_sampler),
+                    ..default()
+                };
+                let ds = DescriptorSet::new(
+                    &context.descriptor_set_allocator,
+                    &shadow_layouts[1],
+                    &[
+                        WriteDescriptorSet::image_array(0, 0, &tex_infos),
+                        WriteDescriptorSet::image(1, &sampler_info),
+                    ],
+                    &[],
+                )?;
+                *slot = Some((tex_count, ds.clone()));
+                ds
+            }
+        };
 
         commands
             .begin_rendering(RenderingInfo {
@@ -1234,18 +1259,10 @@ impl HexRenderer {
         tile_uniforms: &HexTileUniforms,
         tiles: &[HexTileInstance],
     ) -> Result {
-        let tex_infos = self.texture_descriptors();
-        let sampler_info = DescriptorImageInfo {
-            sampler: Some(&self.shadow_sampler),
-            ..default()
-        };
-
         // Pass 1: Shadow Pass -> offscreen shadow buffer
         let shadow_view = self.render_shadow_pass(
             context,
             commands,
-            &tex_infos,
-            &sampler_info,
             shadow_uniforms,
             shadow_casters,
             shadow_size,
@@ -1292,16 +1309,31 @@ impl HexRenderer {
             &[WriteDescriptorSet::buffer(0, &hex_u_info)],
             &[],
         )?;
-        let hex_set1 = DescriptorSet::new(
-            &context.descriptor_set_allocator,
-            &hex_layouts[1],
-            &[
-                WriteDescriptorSet::image_array(0, 0, &tex_infos),
-                WriteDescriptorSet::image(1, &sampler_info),
-                WriteDescriptorSet::image(2, &shadow_view_info),
-            ],
-            &[],
-        )?;
+        let hex_key = (self.textures.len(), Arc::as_ptr(&shadow_view) as usize);
+        let hex_set1 = {
+            let mut slot = self.cached_hex_set1.borrow_mut();
+            if let Some((_, ds)) = slot.as_ref().filter(|(k, _)| *k == hex_key) {
+                ds.clone()
+            } else {
+                let tex_infos = self.texture_descriptors();
+                let sampler_info = DescriptorImageInfo {
+                    sampler: Some(&self.shadow_sampler),
+                    ..default()
+                };
+                let ds = DescriptorSet::new(
+                    &context.descriptor_set_allocator,
+                    &hex_layouts[1],
+                    &[
+                        WriteDescriptorSet::image_array(0, 0, &tex_infos),
+                        WriteDescriptorSet::image(1, &sampler_info),
+                        WriteDescriptorSet::image(2, &shadow_view_info),
+                    ],
+                    &[],
+                )?;
+                *slot = Some((hex_key, ds.clone()));
+                ds
+            }
+        };
 
         commands
             .begin_rendering(RenderingInfo {
@@ -1358,16 +1390,9 @@ impl HexRenderer {
         shadow_casters: &[ShadowCasterInstance],
         shadow_size: [u32; 2],
     ) -> Result<Arc<ImageView>> {
-        let tex_infos = self.texture_descriptors();
-        let sampler_info = DescriptorImageInfo {
-            sampler: Some(&self.shadow_sampler),
-            ..default()
-        };
         self.render_shadow_pass(
             context,
             commands,
-            &tex_infos,
-            &sampler_info,
             shadow_uniforms,
             shadow_casters,
             shadow_size,
@@ -1390,19 +1415,11 @@ impl HexRenderer {
         impostor_depth: Option<&Arc<ImageView>>,
         skip_shadow_pass: bool,
     ) -> Result {
-        let tex_infos = self.texture_descriptors();
-        let sampler_info = DescriptorImageInfo {
-            sampler: Some(&self.shadow_sampler),
-            ..default()
-        };
-
         // Pass 1: Shadow Pass -> offscreen shadow buffer
         let shadow_view = if !skip_shadow_pass {
             self.render_shadow_pass(
                 context,
                 commands,
-                &tex_infos,
-                &sampler_info,
                 shadow_uniforms,
                 shadow_casters,
                 shadow_size,
@@ -1446,27 +1463,46 @@ impl HexRenderer {
             (b.depth.clone(), b.color.clone())
         };
 
-        let shadow_view_info = DescriptorImageInfo {
-            image_view: Some(&shadow_view),
-            ..default()
-        };
         let depth_view_ref = impostor_depth.unwrap_or(&self.dummy_depth);
-        let impostor_depth_info = DescriptorImageInfo {
-            image_view: Some(depth_view_ref),
-            ..default()
-        };
         let scatter_layouts = self.scatter_depth_pipeline.layout().set_layouts();
-        let scatter_set1 = DescriptorSet::new(
-            &context.descriptor_set_allocator,
-            &scatter_layouts[1],
-            &[
-                WriteDescriptorSet::image_array(0, 0, &tex_infos),
-                WriteDescriptorSet::image(1, &sampler_info),
-                WriteDescriptorSet::image(2, &shadow_view_info),
-                WriteDescriptorSet::image(3, &impostor_depth_info),
-            ],
-            &[],
-        )?;
+        let scatter_key = (
+            self.textures.len(),
+            Arc::as_ptr(&shadow_view) as usize,
+            Arc::as_ptr(depth_view_ref) as usize,
+        );
+        let scatter_set1 = {
+            let mut slot = self.cached_scatter_set1.borrow_mut();
+            if let Some((_, ds)) = slot.as_ref().filter(|(k, _)| *k == scatter_key) {
+                ds.clone()
+            } else {
+                let tex_infos = self.texture_descriptors();
+                let sampler_info = DescriptorImageInfo {
+                    sampler: Some(&self.shadow_sampler),
+                    ..default()
+                };
+                let shadow_view_info = DescriptorImageInfo {
+                    image_view: Some(&shadow_view),
+                    ..default()
+                };
+                let impostor_depth_info = DescriptorImageInfo {
+                    image_view: Some(depth_view_ref),
+                    ..default()
+                };
+                let ds = DescriptorSet::new(
+                    &context.descriptor_set_allocator,
+                    &scatter_layouts[1],
+                    &[
+                        WriteDescriptorSet::image_array(0, 0, &tex_infos),
+                        WriteDescriptorSet::image(1, &sampler_info),
+                        WriteDescriptorSet::image(2, &shadow_view_info),
+                        WriteDescriptorSet::image(3, &impostor_depth_info),
+                    ],
+                    &[],
+                )?;
+                *slot = Some((scatter_key, ds.clone()));
+                ds
+            }
+        };
 
         commands
             .fill_buffer(depth_buf.clone(), u32::MAX)?
