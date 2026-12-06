@@ -1,10 +1,6 @@
 use std::collections::HashSet;
 
-use crate::renderer::{
-    COAST_VARIANT_OFFSET, DENSE_VARIANT_OFFSET, WATER_VARIANT_INDEX,
-};
-
-use super::{resolve_mouth_variant, resolve_river_variant, HexCell, HEX_DIRS};
+use super::{resolve_dual_blob_variant, ww_vertex_mask, HexCell, HEX_DIRS};
 
 const DEFAULT_SEED: u64 = 0x4D41_4E47_524F_5645; // "MANGROVE"
 
@@ -84,11 +80,6 @@ fn hex_center_f64(q: i32, r: i32) -> (f64, f64) {
     (x, z)
 }
 
-#[inline]
-fn deterministic_yaw(q: i32, r: i32, seed: u64) -> usize {
-    (hash_2d(q, r, seed) % 6) as usize
-}
-
 /// Infinite, deterministic procedural mangrove world that generates hexes just-in-time
 /// as the camera pans or zooms out.
 pub struct ProceduralWorld {
@@ -116,26 +107,21 @@ impl ProceduralWorld {
         &self.cells
     }
 
-    fn warped_pos(&self, q: i32, r: i32) -> (f64, f64) {
-        let (x, z) = hex_center_f64(q, r);
+    fn is_water_at(&self, x: f64, z: f64) -> bool {
         let warp_scale = 0.065;
         let warp_amp = 4.5;
-        let wx = fbm2(x * warp_scale + 11.3, z * warp_scale - 7.1, self.seed ^ 0xA1, 2);
-        let wz = fbm2(x * warp_scale - 5.7, z * warp_scale + 19.4, self.seed ^ 0xB2, 2);
-        (x + wx * warp_amp, z + wz * warp_amp)
+        let wx = x + fbm2(x * warp_scale + 11.3, z * warp_scale - 7.1, self.seed ^ 0xA1, 2) * warp_amp;
+        let wz = z + fbm2(x * warp_scale - 5.7, z * warp_scale + 19.4, self.seed ^ 0xB2, 2) * warp_amp;
+        let elev = fbm2(wx * 0.045 + 3.1, wz * 0.045 - 2.4, self.seed ^ 0xC3, 3);
+        // Channel network carving estuaries through the land
+        let c1 = fbm2(wx * 0.042 + 0.4, wz * 0.042 - 0.8, self.seed ^ 0xD4, 2).abs();
+        let c2 = fbm2(wx * 0.038 - 17.2, wz * 0.038 + 9.6, self.seed ^ 0xE5, 2).abs();
+        elev < -0.18 || c1 < 0.085 || c2 < 0.075
     }
 
     fn is_water(&self, q: i32, r: i32) -> bool {
-        let (wx, wz) = self.warped_pos(q, r);
-        let elev = fbm2(wx * 0.045 + 3.1, wz * 0.045 - 2.4, self.seed ^ 0xC3, 3);
-        elev < -0.22
-    }
-
-    fn river_fields(&self, q: i32, r: i32) -> (f64, f64) {
-        let (wx, wz) = self.warped_pos(q, r);
-        let f1 = fbm2(wx * 0.042 + 0.4, wz * 0.042 - 0.8, self.seed ^ 0xD4, 2);
-        let f2 = fbm2(wx * 0.038 - 17.2, wz * 0.038 + 9.6, self.seed ^ 0xE5, 2);
-        (f1, f2)
+        let (x, z) = hex_center_f64(q, r);
+        self.is_water_at(x, z)
     }
 
     fn water_mask(&self, q: i32, r: i32) -> u8 {
@@ -148,100 +134,37 @@ impl ProceduralWorld {
         mask
     }
 
-    fn is_raw_inland_river(&self, q: i32, r: i32) -> bool {
-        if self.is_water(q, r) || self.water_mask(q, r) != 0 {
-            return false;
-        }
-        let (f1, f2) = self.river_fields(q, r);
-        let mut cross1 = false;
-        let mut cross2 = false;
-        for &(dq, dr) in &HEX_DIRS {
-            let (nf1, nf2) = self.river_fields(q + dq, r + dr);
-            if f1 >= 0.0 && nf1 < 0.0 {
-                cross1 = true;
-            }
-            if f2 >= 0.0 && nf2 < 0.0 {
-                cross2 = true;
-            }
-        }
-        cross1 || cross2
-    }
-
-    fn is_inland_river(&self, q: i32, r: i32) -> bool {
-        if !self.is_raw_inland_river(q, r) {
-            return false;
-        }
-        HEX_DIRS
-            .iter()
-            .any(|&(dq, dr)| self.is_raw_inland_river(q + dq, r + dr))
-    }
-
-    fn mouth_variant(&self, q: i32, r: i32) -> Option<(usize, usize)> {
-        if self.is_water(q, r) {
-            return None;
-        }
-        let w_mask = self.water_mask(q, r);
-        if w_mask == 0 {
-            return None;
-        }
-        let mut inland_river_mask = 0u8;
-        for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
-            if self.is_inland_river(q + dq, r + dr) {
-                inland_river_mask |= 1 << bit;
+    fn corner_nick_mask(&self, q: i32, r: i32, edge_mask: u8) -> u8 {
+        let (cx, cz) = hex_center_f64(q, r);
+        let rv = 2.0 / 3.0f64.sqrt();
+        let mut vm = 0u8;
+        for v in 0..6 {
+            let e0 = (edge_mask >> v) & 1 != 0;
+            let e1 = (edge_mask >> ((v + 1) % 6)) & 1 != 0;
+            if !e0 && !e1 {
+                let ang = (v as f64 + 0.5) * std::f64::consts::FRAC_PI_3;
+                let vx = cx + ang.cos() * rv;
+                let vz = cz + ang.sin() * rv;
+                if self.is_water_at(vx, vz) {
+                    vm |= 1 << v;
+                }
             }
         }
-        resolve_mouth_variant(inland_river_mask, w_mask)
-    }
-
-    fn is_dense(&self, q: i32, r: i32) -> bool {
-        if self.is_water(q, r) || self.water_mask(q, r) != 0 || self.is_inland_river(q, r) {
-            return false;
-        }
-        let (x, z) = hex_center_f64(q, r);
-        let grove = fbm2(x * 0.11 + 4.7, z * 0.11 - 3.3, self.seed ^ 0xF6, 2);
-        grove > 0.12
+        vm
     }
 
     fn resolve_cell(&self, q: i32, r: i32) -> HexCell {
         let sqrt3 = 3.0f32.sqrt();
         let x = sqrt3 * (q as f32 + r as f32 * 0.5);
         let z = -1.5 * r as f32;
+        let pick = hash_2d(q, r, self.seed) as usize;
 
         let (variant_index, yaw_index) = if self.is_water(q, r) {
-            (WATER_VARIANT_INDEX, deterministic_yaw(q, r, self.seed))
-        } else if let Some((v, y)) = self.mouth_variant(q, r) {
-            (v, y)
+            resolve_dual_blob_variant(63, 63, pick)
         } else {
-            let water_mask = self.water_mask(q, r);
-            if water_mask != 0 {
-                let (orbit_index, yaw_index) = resolve_river_variant(water_mask);
-                (COAST_VARIANT_OFFSET + orbit_index, yaw_index)
-            } else if self.is_inland_river(q, r) {
-                let mut river_mask = 0u8;
-                for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
-                    let nq = q + dq;
-                    let nr = r + dr;
-                    if self.is_inland_river(nq, nr) || self.mouth_variant(nq, nr).is_some() {
-                        river_mask |= 1 << bit;
-                    }
-                }
-                resolve_river_variant(river_mask)
-            } else if self.is_dense(q, r) {
-                (DENSE_VARIANT_OFFSET, deterministic_yaw(q, r, self.seed))
-            } else {
-                let mut dense_mask = 0u8;
-                for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
-                    if self.is_dense(q + dq, r + dr) {
-                        dense_mask |= 1 << bit;
-                    }
-                }
-                if dense_mask == 0 {
-                    (0, deterministic_yaw(q, r, self.seed))
-                } else {
-                    let (orbit_index, yaw_index) = resolve_river_variant(dense_mask);
-                    (DENSE_VARIANT_OFFSET + orbit_index, yaw_index)
-                }
-            }
+            let edge_mask = self.water_mask(q, r);
+            let vert_mask = ww_vertex_mask(edge_mask) | self.corner_nick_mask(q, r, edge_mask);
+            resolve_dual_blob_variant(edge_mask, vert_mask, pick)
         };
 
         HexCell {

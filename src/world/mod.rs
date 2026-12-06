@@ -3,8 +3,7 @@ mod procedural;
 pub use procedural::ProceduralWorld;
 
 use crate::renderer::{
-    COAST_VARIANT_OFFSET, DEBUG_VARIANT_INDEX, DENSE_VARIANT_OFFSET, MOUTH_VARIANT_OFFSET,
-    TILE_VARIANT_DIRS, WATER_VARIANT_INDEX,
+    DEBUG_VARIANT_INDEX, FULL_LAND_VARIANTS, TILE_VARIANT_DIRS, WATER_VARIANT_INDEX,
 };
 use std::collections::HashMap;
 
@@ -26,30 +25,32 @@ pub const HEX_DIRS: [(i32, i32); 6] = [
     (0, 1),
 ];
 
-/// Canonical 6-bit river neighbor masks at yaw = 0, indexed to match `TILE_VARIANT_DIRS`.
-pub const CANONICAL_MASKS: [u8; 14] = [
-    0b00_0000, // 0: tile_00_none
-    0b00_0001, // 1: tile_01_single   {E}
-    0b00_0011, // 2: tile_02_bend60   {E, SE}
-    0b00_0101, // 3: tile_03_bend120  {E, SW}
-    0b00_1001, // 4: tile_04_straight {E, W}
-    0b00_0111, // 5: tile_05_tri_adj  {E, SE, SW}
-    0b00_1011, // 6: tile_06_tri_asym_a {E, SE, W}
-    0b00_1101, // 7: tile_07_tri_asym_b {E, SW, W}
-    0b01_0101, // 8: tile_08_tri_sym  {E, SW, NW}
-    0b00_1111, // 9: tile_09_quad_adj {E, SE, SW, W}
-    0b01_0111, // 10: tile_10_quad_skew {E, SE, SW, NW}
-    0b01_1011, // 11: tile_11_quad_opp {E, SE, W, NW}
-    0b01_1111, // 12: tile_12_five    {E, SE, SW, W, NW}
-    0b11_1111, // 13: tile_13_six     {E, SE, SW, W, NW, NE}
-];
-
-/// Canonical `(river_mask, water_mask)` pairs at yaw = 0 for `mouth_*` tiles.
-pub const CANONICAL_MOUTH_SPECS: [(u8, u8); 4] = [
-    (0b00_1000, 0b00_0001), // 0: mouth_01_straight   (river W, water E)
-    (0b00_1000, 0b10_0011), // 1: mouth_02_bay        (river W, water E/SE/NE)
-    (0b00_1000, 0b00_0011), // 2: mouth_03_corner_cw  (river W, water E/SE)
-    (0b00_1000, 0b10_0001), // 3: mouth_04_corner_ccw (river W, water E/NE)
+/// Canonical `(edge_mask, vert_mask)` pairs at yaw = 0, indexed to match `TILE_VARIANT_DIRS[0..24]`.
+pub const CANONICAL_DUAL_BLOB_SPECS: [(u8, u8); 24] = [
+    (63, 63), // 0:  db_01_full_water (WWWWWW)
+    (0, 0),   // 1:  db_02_full_land (LLLLLL)
+    (0, 0),   // 2:  db_02b_full_land_grove (LLLLLL)
+    (0, 0),   // 3:  db_02c_full_land_saltpan (LLLLLL)
+    (7, 3),   // 4:  db_03_half_plane (LLLWWW)
+    (15, 7),  // 5:  db_04_convex_coast (LLWWWW)
+    (3, 1),   // 6:  db_05_concave_bay (LLLLWW)
+    (54, 18), // 7:  db_06_straight_channel (LWWLWW)
+    (55, 51), // 8:  db_07_land_tongue (LWWWWW)
+    (1, 0),   // 9:  db_08_water_pocket (LLLLLW)
+    (0, 1),   // 10: db_09_land_corner_nick (LLLLLL, 1 vertex W)
+    (15, 23), // 11: db_10_convex_bevel (LLWWWW, L-L vertex W)
+    (7, 11),  // 12: db_11_half_plane_nick_left (LLLWWW, first L-L vertex W)
+    (7, 19),  // 13: db_12_half_plane_nick_right (LLLWWW, second L-L vertex W)
+    (3, 9),   // 14: db_13_concave_bay_nick (LLLLWW, middle L-L vertex W)
+    (58, 24), // 15: db_14_dogleg_left (LWLWWW)
+    (44, 4),  // 16: db_15_dogleg_right (LLWWLW)
+    (8, 0),   // 17: db_16_angled_cove_left (LLLWLL)
+    (4, 0),   // 18: db_17_angled_cove_right (LLWLLL)
+    (52, 16), // 19: db_18_bifurcation_left (LLWLWW)
+    (24, 8),  // 20: db_19_bifurcation_right (LLLWWL)
+    (36, 0),  // 21: db_20_double_bends (LLWLLW)
+    (42, 0),  // 22: db_21_birdsfoot_delta (LWLWLW)
+    (5, 0),   // 23: db_22_bend120 (LLLWLW)
 ];
 
 #[derive(Clone)]
@@ -82,42 +83,74 @@ pub fn rotate_axial_cw(q: i32, r: i32, steps: usize) -> (i32, i32) {
     (vq, vr)
 }
 
-/// Resolve a 6-bit active river neighbor mask to `(variant_index, yaw_index)` where
-/// `rot6_left(CANONICAL_MASKS[variant_index], yaw_index) == (mask & 0b11_1111)`.
-pub fn resolve_river_variant(mask: u8) -> (usize, usize) {
-    let target = mask & 0b11_1111;
-    for (variant_index, &canonical) in CANONICAL_MASKS.iter().enumerate() {
+/// Compute the `W-W` vertex mask (a vertex `v` is `W` if both adjacent edges `v` and `(v+1)%6` are `W`).
+#[inline]
+pub fn ww_vertex_mask(edge_mask: u8) -> u8 {
+    let mut vm = 0u8;
+    for v in 0..6 {
+        let e0 = (edge_mask >> v) & 1 != 0;
+        let e1 = (edge_mask >> ((v + 1) % 6)) & 1 != 0;
+        if e0 && e1 {
+            vm |= 1 << v;
+        }
+    }
+    vm
+}
+
+/// Resolve a `(edge_mask, vert_mask)` pair to `(variant_index, yaw_index)` in the 23-tile Dual-Blob Set.
+pub fn resolve_dual_blob_variant(
+    edge_mask: u8,
+    vert_mask: u8,
+    full_land_pick: usize,
+) -> (usize, usize) {
+    let e_target = edge_mask & 0b11_1111;
+    let v_target = vert_mask & 0b11_1111;
+
+    if e_target == 63 && v_target == 63 {
+        return (WATER_VARIANT_INDEX, full_land_pick % 6);
+    }
+    if e_target == 0 && v_target == 0 {
+        return (
+            FULL_LAND_VARIANTS[full_land_pick % FULL_LAND_VARIANTS.len()],
+            full_land_pick % 6,
+        );
+    }
+
+    for (variant_index, &(e_canon, v_canon)) in CANONICAL_DUAL_BLOB_SPECS.iter().enumerate().skip(4) {
         for yaw_index in 0..6 {
-            if rot6_left(canonical, yaw_index) == target {
+            if rot6_left(e_canon, yaw_index) == e_target
+                && rot6_left(v_canon, yaw_index) == v_target
+            {
                 return (variant_index, yaw_index);
             }
         }
     }
-    unreachable!("all 6-bit masks belong to one of the 14 canonical orbits")
-}
 
-/// Resolve a `(river_mask, water_mask)` pair to `(variant_index, yaw_index)` for `mouth_*` tiles.
-pub fn resolve_mouth_variant(river_mask: u8, water_mask: u8) -> Option<(usize, usize)> {
-    let r_target = river_mask & 0b11_1111;
-    let w_target = water_mask & 0b11_1111;
-    for (orbit_index, &(r_canon, w_canon)) in CANONICAL_MOUTH_SPECS.iter().enumerate() {
+    // Fallback: drop extra L-L corner nicks to flush W-W vertices
+    let v_flush = ww_vertex_mask(e_target);
+    for (variant_index, &(e_canon, v_canon)) in CANONICAL_DUAL_BLOB_SPECS.iter().enumerate().skip(4) {
         for yaw_index in 0..6 {
-            if rot6_left(r_canon, yaw_index) == r_target
-                && rot6_left(w_canon, yaw_index) == w_target
+            if rot6_left(e_canon, yaw_index) == e_target
+                && rot6_left(v_canon, yaw_index) == v_flush
             {
-                return Some((MOUTH_VARIANT_OFFSET + orbit_index, yaw_index));
+                return (variant_index, yaw_index);
             }
         }
     }
-    None
+
+    // Fallback for rare 1-hex-wide land bridge (WLLWLL, 2 opposite W edges): use double bends
+    for yaw_index in 0..6 {
+        if rot6_left(0b00_1001, yaw_index) == e_target {
+            return (21, yaw_index);
+        }
+    }
+    (FULL_LAND_VARIANTS[0], 0)
 }
 
 /// Edge connectivity class for a single hex edge (`0..6`: E, SE, SW, W, NW, NE).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EdgeKind {
-    LandSparse,
-    LandDense,
-    River,
+    Land,
     Water,
 }
 
@@ -125,67 +158,20 @@ pub enum EdgeKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TileConnectivity {
     pub edges: [EdgeKind; 6],
-    pub is_dense_interior: bool,
-    pub is_dense_transition: bool,
 }
 
 /// Resolve the 6-edge connectivity specification for any tile variant and yaw step (`0..6`).
 pub fn tile_connectivity(variant_index: usize, yaw_index: usize) -> TileConnectivity {
-    let mut edges = [EdgeKind::LandSparse; 6];
-    let mut is_dense_interior = false;
-    let mut is_dense_transition = false;
-
-    if variant_index < DENSE_VARIANT_OFFSET {
-        let mask = rot6_left(CANONICAL_MASKS[variant_index], yaw_index);
-        for (bit, edge) in edges.iter_mut().enumerate() {
-            if (mask >> bit) & 1 != 0 {
-                *edge = EdgeKind::River;
-            }
-        }
-    } else if variant_index == DENSE_VARIANT_OFFSET {
-        edges = [EdgeKind::LandDense; 6];
-        is_dense_interior = true;
-    } else if variant_index < WATER_VARIANT_INDEX {
-        let mask = rot6_left(
-            CANONICAL_MASKS[variant_index - DENSE_VARIANT_OFFSET],
-            yaw_index,
-        );
-        for (bit, edge) in edges.iter_mut().enumerate() {
-            if (mask >> bit) & 1 != 0 {
-                *edge = EdgeKind::LandDense;
-            }
-        }
-        is_dense_transition = true;
-    } else if variant_index == WATER_VARIANT_INDEX {
-        edges = [EdgeKind::Water; 6];
-    } else if variant_index < MOUTH_VARIANT_OFFSET {
-        let mask = rot6_left(
-            CANONICAL_MASKS[variant_index - COAST_VARIANT_OFFSET],
-            yaw_index,
-        );
+    let mut edges = [EdgeKind::Land; 6];
+    if variant_index < CANONICAL_DUAL_BLOB_SPECS.len() {
+        let mask = rot6_left(CANONICAL_DUAL_BLOB_SPECS[variant_index].0, yaw_index);
         for (bit, edge) in edges.iter_mut().enumerate() {
             if (mask >> bit) & 1 != 0 {
                 *edge = EdgeKind::Water;
             }
         }
-    } else if variant_index < DEBUG_VARIANT_INDEX {
-        let (r_canon, w_canon) = CANONICAL_MOUTH_SPECS[variant_index - MOUTH_VARIANT_OFFSET];
-        let r_mask = rot6_left(r_canon, yaw_index);
-        let w_mask = rot6_left(w_canon, yaw_index);
-        for (bit, edge) in edges.iter_mut().enumerate() {
-            if (r_mask >> bit) & 1 != 0 {
-                *edge = EdgeKind::River;
-            } else if (w_mask >> bit) & 1 != 0 {
-                *edge = EdgeKind::Water;
-            }
-        }
     }
-
-    TileConnectivity {
-        edges,
-        is_dense_interior,
-        is_dense_transition,
-    }
+    TileConnectivity { edges }
 }
 
 /// Validate that all adjacent hexes in `cells` satisfy edge-to-edge connectivity contracts.
@@ -221,9 +207,9 @@ pub fn validate_connectivity(cells: &[HexCell]) -> Result<(), String> {
             let ea = a.edges[dir];
             let eb = b.edges[opp];
 
-            if (ea == EdgeKind::Water) != (eb == EdgeKind::Water) {
+            if ea != eb {
                 return Err(format!(
-                    "water mismatch at ({}, {}) [{} yaw {}] dir {} ({:?}) vs ({}, {}) [{} yaw {}] dir {} ({:?})",
+                    "edge mismatch at ({}, {}) [{} yaw {}] dir {} ({:?}) vs ({}, {}) [{} yaw {}] dir {} ({:?})",
                     cell.q,
                     cell.r,
                     TILE_VARIANT_DIRS[cell.variant_index],
@@ -236,41 +222,6 @@ pub fn validate_connectivity(cells: &[HexCell]) -> Result<(), String> {
                     neighbor.yaw_index,
                     opp,
                     eb,
-                ));
-            }
-            if (ea == EdgeKind::River) != (eb == EdgeKind::River) {
-                return Err(format!(
-                    "river mismatch at ({}, {}) [{} yaw {}] dir {} ({:?}) vs ({}, {}) [{} yaw {}] dir {} ({:?})",
-                    cell.q,
-                    cell.r,
-                    TILE_VARIANT_DIRS[cell.variant_index],
-                    cell.yaw_index,
-                    dir,
-                    ea,
-                    neighbor.q,
-                    neighbor.r,
-                    TILE_VARIANT_DIRS[neighbor.variant_index],
-                    neighbor.yaw_index,
-                    opp,
-                    eb,
-                ));
-            }
-            if a.is_dense_transition && ea == EdgeKind::LandDense && !b.is_dense_interior {
-                return Err(format!(
-                    "dense_trans edge without dense_00_none neighbor at ({}, {}) dir {} -> ({}, {}) [{}]",
-                    cell.q, cell.r, dir, neighbor.q, neighbor.r, TILE_VARIANT_DIRS[neighbor.variant_index]
-                ));
-            }
-            if a.is_dense_transition && ea == EdgeKind::LandSparse && b.is_dense_interior {
-                return Err(format!(
-                    "dense_trans sparse edge borders dense_00_none at ({}, {}) dir {} -> ({}, {})",
-                    cell.q, cell.r, dir, neighbor.q, neighbor.r
-                ));
-            }
-            if a.is_dense_interior && neighbor.variant_index == 0 {
-                return Err(format!(
-                    "dense_00_none borders plain tile_00_none without transition at ({}, {}) dir {} -> ({}, {})",
-                    cell.q, cell.r, dir, neighbor.q, neighbor.r
                 ));
             }
         }
@@ -280,6 +231,7 @@ pub fn validate_connectivity(cells: &[HexCell]) -> Result<(), String> {
 }
 
 /// Assert that all adjacent hexes in `cells` satisfy edge-to-edge connectivity contracts.
+#[cfg(test)]
 pub fn assert_valid_connectivity(cells: &[HexCell]) {
     if let Err(err) = validate_connectivity(cells) {
         panic!("invalid hex tile connectivity: {err}");
@@ -425,35 +377,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_64_masks_resolve_and_roundtrip() {
-        for mask in 0u8..64 {
-            let (variant, yaw) = resolve_river_variant(mask);
-            assert!(variant < CANONICAL_MASKS.len());
-            assert!(yaw < 6);
-            assert_eq!(rot6_left(CANONICAL_MASKS[variant], yaw), mask);
+    fn all_dual_blob_specs_resolve_and_roundtrip() {
+        for &(e_canon, v_canon) in CANONICAL_DUAL_BLOB_SPECS.iter().skip(4) {
+            for yaw in 0..6 {
+                let e_rot = rot6_left(e_canon, yaw);
+                let v_rot = rot6_left(v_canon, yaw);
+                let (resolved_v, resolved_y) = resolve_dual_blob_variant(e_rot, v_rot, 0);
+                assert_eq!(
+                    rot6_left(CANONICAL_DUAL_BLOB_SPECS[resolved_v].0, resolved_y),
+                    e_rot
+                );
+                assert_eq!(
+                    rot6_left(CANONICAL_DUAL_BLOB_SPECS[resolved_v].1, resolved_y),
+                    v_rot
+                );
+            }
         }
     }
 
     #[test]
-    fn dense_and_transition_tiles_present_and_valid() {
-        use crate::renderer::{COAST_VARIANT_OFFSET, DENSE_VARIANT_OFFSET};
+    fn dual_blob_world_tiles_present_and_valid() {
         let cells = build_river_grid(20);
         assert!(cells
             .iter()
             .all(|c| c.variant_index < TILE_VARIANT_DIRS.len() && c.yaw_index < 6));
-        assert!(cells.iter().any(|c| c.variant_index == 0));
-        assert!(cells.iter().any(|c| c.variant_index > 0 && c.variant_index < DENSE_VARIANT_OFFSET));
-        assert!(cells.iter().any(|c| c.variant_index == DENSE_VARIANT_OFFSET));
-        assert!(cells
-            .iter()
-            .any(|c| c.variant_index > DENSE_VARIANT_OFFSET && c.variant_index < WATER_VARIANT_INDEX));
         assert!(cells.iter().any(|c| c.variant_index == WATER_VARIANT_INDEX));
-        assert!(cells
-            .iter()
-            .any(|c| c.variant_index > COAST_VARIANT_OFFSET && c.variant_index < MOUTH_VARIANT_OFFSET));
-        assert!(cells
-            .iter()
-            .any(|c| c.variant_index >= MOUTH_VARIANT_OFFSET && c.variant_index < DEBUG_VARIANT_INDEX));
+        assert!(cells.iter().any(|c| FULL_LAND_VARIANTS.contains(&c.variant_index)));
+        assert!(cells.iter().any(|c| c.variant_index >= 4 && c.variant_index < DEBUG_VARIANT_INDEX));
         assert_valid_connectivity(&cells);
 
         let summary = summarize_used_tiles(&cells);
@@ -513,38 +463,19 @@ mod tests {
             caster_height: 1.0,
         };
 
-        // River tile running alongside open water (water mismatch)
-        let river_along_coast = vec![
-            make_cell(0, 0, 4, 0),                    // tile_04_straight (E/W river)
-            make_cell(1, -1, WATER_VARIANT_INDEX, 0), // water_00_open at SE
+        // Full land bordering full water (water/land mismatch)
+        let land_next_to_water = vec![
+            make_cell(0, 0, FULL_LAND_VARIANTS[0], 0), // db_02_full_land
+            make_cell(1, 0, WATER_VARIANT_INDEX, 0),   // db_01_full_water at E
         ];
-        assert!(validate_connectivity(&river_along_coast).is_err());
+        assert!(validate_connectivity(&land_next_to_water).is_err());
 
-        // Unmatched river edge into sparse land
-        let dead_river_edge = vec![
-            make_cell(0, 0, 4, 0), // tile_04_straight (E/W river)
-            make_cell(1, 0, 0, 0), // tile_00_none at E
+        // Half-plane coast with water edge facing full land
+        let coast_mismatch = vec![
+            make_cell(0, 0, 4, 0),                     // db_03_half_plane (water E/SE/SW)
+            make_cell(1, 0, FULL_LAND_VARIANTS[0], 0), // db_02_full_land at E
         ];
-        assert!(validate_connectivity(&dead_river_edge).is_err());
-
-        // Dense interior bordering plain sparse without dense_trans_*
-        let missing_dense_trans = vec![
-            make_cell(0, 0, DENSE_VARIANT_OFFSET, 0), // dense_00_none
-            make_cell(1, 0, 0, 0),                    // tile_00_none at E
-        ];
-        assert!(validate_connectivity(&missing_dense_trans).is_err());
-    }
-
-    #[test]
-    fn mouth_specs_resolve_and_roundtrip() {
-        for (orbit, &(r_canon, w_canon)) in CANONICAL_MOUTH_SPECS.iter().enumerate() {
-            for yaw in 0..6 {
-                let r_rot = rot6_left(r_canon, yaw);
-                let w_rot = rot6_left(w_canon, yaw);
-                let resolved = resolve_mouth_variant(r_rot, w_rot);
-                assert_eq!(resolved, Some((MOUTH_VARIANT_OFFSET + orbit, yaw)));
-            }
-        }
+        assert!(validate_connectivity(&coast_mismatch).is_err());
     }
 
     #[test]
