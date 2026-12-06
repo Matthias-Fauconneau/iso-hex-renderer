@@ -1318,6 +1318,7 @@ impl HexRenderer {
         tiles: &[HexTileInstance],
     ) -> Result {
         // Pass 1: Shadow Pass -> offscreen shadow buffer
+        *self.cached_caster_shadow.borrow_mut() = None;
         let shadow_view = self.render_shadow_pass(
             context,
             commands,
