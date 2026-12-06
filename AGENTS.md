@@ -20,7 +20,8 @@
 ## 2. Geometry & Asset Pipeline
 
 - **Geometry Authority in `ulam`**: All 3D tile meshes originate from declarative `.ulam` scripts in `ulam/`—never edit `.glb` binaries directly. Trace geometric, seam, or bounding errors back to the originating `.ulam` sources.
-- **Geometry Clarification**: Confirm edge heights, skirts, water bank profiles, and placement semantics before generating or altering `.ulam` procedural geometry.
+- **Geometry Clarification**: Confirm edge heights, water bank profiles, and placement semantics before generating or altering `.ulam` procedural geometry.
+- **No Skirt Workarounds**: Hex tiles must be seamless by connecting their edges directly—never add side/bottom skirts to hide seam gaps (exposing gaps to the hole detector is preferred).
 - **Hero-Tile Iteration**: When refining a tile family (e.g. `coast_*`, `mouth_*`, `tile_*`), iterate on a single representative hero tile first—compiling and **visually inspecting** it directly with `glbviewer` (without baking) to ensure it meets the visual goals before generalizing to family constraints and batch-compiling/baking the full family.
 - **Incremental Gallery Monitoring**: When batch-compiling a tile family, run `./scripts/gallery.py --watch` alongside the build so the contact-sheet gallery updates incrementally as tiles finish.
 - **Standard Asset Progression** (see `specs/baking.md`):
