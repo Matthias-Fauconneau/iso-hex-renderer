@@ -520,6 +520,7 @@ impl ProceduralWorld {
                 let x = min_x as f64 + u * span_x as f64;
                 let t = match (world, short_wavelength) {
                     (Some(w), false) => w.sample_biome_savanna_factor(x, z),
+                    (_, true) => (fbm2(x * freq + 3.7, z * freq - 5.1, 42, 3) * 2.2 + 0.5).clamp(0.0, 1.0) as f32,
                     _ => (fbm2(x * freq + 3.7, z * freq - 5.1, 42, 3) * 0.5 + 0.5).clamp(0.0, 1.0) as f32,
                 };
                 data[(py * size + px) as usize] = (t * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
