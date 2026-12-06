@@ -58,7 +58,7 @@ Always use `./scripts/bake.fish <assets/3d/tile.glb>` (which uses `target/releas
 - **Sun-caster pass (`--sun-out`)**: `--sun-view 0,<sun_elev>` at `--sun-resolution 1024` across all 6 `sun_rel` tile rotations (`0..5`).
 - **Foliage pass (`--mode foliage`)**: Enabled automatically when `assets/impostors/<tile>.glb` (or `assets/impostors/features/<name>.glb`) exists, passing `--impostor <IMPOSTOR.GLB>`.
 - **Compression & mipmaps**: `--zstd` (Zstandard supercompression), `--mipmap --mipmap-count 7` for view passes:
-  - `Albedo`: alpha-weighted 2×2 box in linear space (7 mip levels).
+  - `Albedo`: alpha-weighted 2×2 box RGB in linear space with coverage-preserving alpha scaling (7 mip levels).
   - `Normals` & `Shadow`: alpha-weighted 2×2 box (7 mip levels).
   - `WorldY`: 2×2 `max` (7 mip levels).
   - `Foliage`: 2×2 `max` (7 mip levels, binary `FOL1`).
@@ -80,7 +80,7 @@ Always use `./scripts/bake.fish <assets/3d/tile.glb>` (which uses `target/releas
 
 | File | Format | Color Space | Mipmaps | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `{yaw}_albedo.ktx2` | `BC7` (`intel_bc7`) | sRGB | 7 levels (alpha-box, linear) | Unlit diffuse RGBA; `dilate_rgba_rgb` (8px) + `dilate_receiver_edges` (6px) prevent clear-color and alpha bleeding |
+| `{yaw}_albedo.ktx2` | `BC7` (`intel_bc7`) | sRGB | 7 levels (alpha-box RGB, coverage-preserving alpha) | Unlit diffuse RGBA; `dilate_rgba_rgb` (8px) + `dilate_receiver_edges` (6px) prevent clear-color and alpha bleeding |
 | `{yaw}_normal.ktx2` | `BC5` (`R8G8_UNORM`) | Linear | 7 levels (alpha-box) | 2-channel world-space `(n.x, n.z)` normal (`n.y` reconstructed in shader) |
 | `{yaw}_height.ktx2` | `BC4` (`R8_UNORM`) | Linear | 7 levels (2×2 `max`) | Scaled local `world_y` (`0` where `alpha == 0`) |
 | `{yaw}_foliage.bin` | `FOL1` binary | — | 7 levels (2×2 `max`) | Packed `u32` `(x \| (y << 16))` foliage coordinates per mip (`8` + `8*mips` byte header) |
