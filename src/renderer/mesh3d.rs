@@ -100,7 +100,7 @@ pub struct Mesh3dUniforms {
     pub sky_ambient: [f32; 3],
     pub glb_to_world: f32,
     pub ground_ambient: [f32; 3],
-    pub _pad: f32,
+    pub height_scale: f32,
     pub world_to_shadow_uv: [f32; 4],
     pub sun_view: [f32; 3],
     pub use_caster_shadow: u32,

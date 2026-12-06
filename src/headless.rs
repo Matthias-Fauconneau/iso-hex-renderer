@@ -99,6 +99,7 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
     )?;
     app.zoom = cfg.zoom;
     app.camera_offset = cfg.pan;
+    app.rotate_half_res = cfg.rotate_half_res;
 
     let make_target_view = || -> Result<Arc<ImageView>> {
         let target_image = Image::new(

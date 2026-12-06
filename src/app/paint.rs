@@ -89,14 +89,14 @@ impl App {
             self.sun_dir[0] * sin_v + self.sun_dir[2] * cos_v,
         ];
 
-        let y_scale = tile_px * cos;
+        let px_per_world = tile_px / 3.0f32.sqrt();
+        let y_scale = px_per_world * cos;
         let cam_off_px = [
             screen_camera_offset[0] * viewport_scale * self.zoom,
             screen_camera_offset[1] * viewport_scale * self.zoom,
         ];
 
         // World bounds -> [0, 1] shadow buffer UV, centered on the camera
-        let px_per_world = tile_px / 3.0f32.sqrt();
         let (world_to_shadow_uv, caster_shadow_size) =
             build_caster_shadow_uv(width, height, px_per_world, sin, cos, cam_off_px);
 
@@ -104,6 +104,8 @@ impl App {
             world_to_shadow_uv,
             sun_dir: sun_view,
             penumbra_scale: 0.08,
+            height_scale: self.renderer.height_scale,
+            _pad: [0.0; 3],
         };
 
         let frame = FrameParams {
@@ -278,7 +280,7 @@ impl App {
             sky_ambient: [0.55, 0.72, 0.95],
             glb_to_world: GLB_TO_WORLD_SCALE,
             ground_ambient: [0.28, 0.24, 0.18],
-            _pad: 0.0,
+            height_scale: self.renderer.height_scale,
             world_to_shadow_uv,
             sun_view: sun_shadow_view,
             use_caster_shadow: match self.shadow_3d_mode {
@@ -429,7 +431,7 @@ impl App {
             sky_ambient: [0.55, 0.72, 0.95],
             glb_to_world: GLB_TO_WORLD_SCALE,
             ground_ambient: [0.28, 0.24, 0.18],
-            _pad: 0.0,
+            height_scale: self.renderer.height_scale,
             world_to_shadow_uv,
             sun_view: sun_shadow_view,
             use_caster_shadow: if use_caster { 1 } else { 2 },
@@ -482,15 +484,20 @@ impl App {
         } else {
             4
         };
-        let mip_level = if is_rotating {
+        let mip_level = if is_rotating && self.rotate_half_res {
             (base_mip + 1).min(4)
         } else {
             base_mip
         };
-        let desired_scale = if frame.tile_px > 512.0 {
+        let cap_scale = if frame.tile_px > 512.0 {
             512.0 / frame.tile_px
         } else {
             1.0
+        };
+        let desired_scale = if is_rotating && self.rotate_half_res {
+            cap_scale * 0.5
+        } else {
+            cap_scale
         };
         let max_dim_scale = (3840.0 / frame.width).min(2400.0 / frame.height);
         let scatter_scale = desired_scale.min(max_dim_scale);
@@ -667,6 +674,8 @@ impl App {
             has_impostor_depth: u32::from(impostor_depth.is_some()),
             shadow_flags,
             caster_rot_sin_cos: [sin_srel, cos_srel],
+            height_scale: self.renderer.height_scale,
+            _pad: 0.0,
         };
 
         let tie_a = if frame.transition_blend < 0.5 { 0 } else { 1 };
@@ -715,7 +724,8 @@ impl App {
             _pad0: 0,
             px_per_world: frame.px_per_world,
             sin_pitch: frame.sin,
-            _pad: [0.0; 2],
+            height_scale: self.renderer.height_scale,
+            _pad: 0.0,
         };
 
         let mut shadow_casters = Vec::with_capacity(self.cells.len());

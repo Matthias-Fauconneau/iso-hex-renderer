@@ -288,19 +288,33 @@ def trim_small_triangles(
     min_area: float,
     hex_apothem: float,
     border_eps: float,
+    omit_materials: set[str] | frozenset[str] = frozenset(),
 ) -> int:
     """Trim triangles with area < min_area (preserving hex border triangles) and compact BIN.
 
+    Also omits any primitives whose material name is in `omit_materials`.
     Returns the source triangle count.
     """
     gltf, bin_data = read_glb(src)
     accessors = gltf.get("accessors", [])
     buffer_views = gltf.get("bufferViews", [])
+    materials = gltf.get("materials", [])
     src_tris = 0
 
     for mesh in gltf.get("meshes", []):
         kept_prims = []
         for prim in mesh.get("primitives", []):
+            mat_idx = prim.get("material")
+            mat_name = (
+                materials[mat_idx].get("name", "")
+                if mat_idx is not None and 0 <= mat_idx < len(materials)
+                else ""
+            )
+            if any(pat in mat_name for pat in omit_materials):
+                idx_acc_idx = prim.get("indices")
+                if idx_acc_idx is not None and prim.get("mode", 4) == 4:
+                    src_tris += accessors[idx_acc_idx]["count"] // 3
+                continue
             if prim.get("mode", 4) != 4:
                 kept_prims.append(prim)
                 continue
@@ -489,6 +503,7 @@ def optimize_one(
     preserve_colors: bool,
     force: bool,
     dry_run: bool,
+    omit_materials: set[str] | frozenset[str] = frozenset(),
 ) -> OptimizeResult:
     """Optimize a single GLB file into a low-poly impostor."""
     src_bytes = src.stat().st_size
@@ -523,7 +538,9 @@ def optimize_one(
     tmp_opt = dst.with_suffix(".opt.glb.tmp")
 
     try:
-        src_tris = trim_small_triangles(src, tmp_trimmed, min_area, hex_apothem, border_eps)
+        src_tris = trim_small_triangles(
+            src, tmp_trimmed, min_area, hex_apothem, border_eps, omit_materials
+        )
         cmd = [
             glb_opt,
             "--ratio",
@@ -610,6 +627,13 @@ def parse_args(repo_root: Path) -> argparse.Namespace:
         help="Forward --preserve-colors to glb-opt",
     )
     parser.add_argument(
+        "--omit-material",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="Omit primitives whose material name matches NAME (repeatable or comma-separated)",
+    )
+    parser.add_argument(
         "--glb-opt",
         default=None,
         help="Path to glb-opt binary (default: auto-detect)",
@@ -669,6 +693,12 @@ def main() -> int:
 
     t0 = time.monotonic()
     results: list[OptimizeResult] = []
+    omit_materials = {
+        name.strip()
+        for entry in args.omit_material
+        for name in entry.split(",")
+        if name.strip()
+    }
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
         futures = {
@@ -685,6 +715,7 @@ def main() -> int:
                 args.preserve_colors,
                 args.force,
                 args.dry_run,
+                omit_materials,
             ): src
             for src in inputs
         }

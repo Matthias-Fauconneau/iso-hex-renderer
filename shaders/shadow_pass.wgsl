@@ -4,6 +4,10 @@ struct Uniforms {
     world_to_shadow_uv: vec4<f32>, // xy = scale, zw = offset to map world XZ -> [0, 1] shadow buffer
     sun_dir: vec3<f32>,            // Normalized direction TOWARD the sun
     penumbra_scale: f32,           // Softness multiplier based on caster-receiver height gap
+    height_scale: f32,
+    _pad0: f32,
+    _pad1: f32,
+    _pad2: f32,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -89,12 +93,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec2<f32> {
     // 1. Sample Sun-View Caster BC5 (R = precomputed supersampled coverage, G = dilated sun-view world Y)
     let caster_sample = textureSample(textures[in.caster_tex_id], linear_sampler, rot_uv);
     let coverage = caster_sample.r;
-    let caster_top_y = in.caster_base_y + caster_sample.g * sqrt(3.0);
+    let caster_top_y = in.caster_base_y + caster_sample.g * u.height_scale;
 
     // 2. Sample Receiver World Y (0.0 if flat ground plane)
     var receiver_y = 0.0;
     if (in.receiver_h_tex_id != 0xFFFFFFFFu) {
-        receiver_y = textureSample(textures[in.receiver_h_tex_id], linear_sampler, in.uv).r;
+        receiver_y = textureSample(textures[in.receiver_h_tex_id], linear_sampler, in.uv).r * u.height_scale;
     }
 
     // 3. Height comparison: shadow only lands if caster is higher than receiver
@@ -106,5 +110,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec2<f32> {
     // 4. Pre-filtered coverage from baker preserves dappled canopy gaps without outward swelling
     let shadow_alpha = coverage;
 
-    return vec2<f32>(shadow_alpha, clamp(caster_top_y * 0.5, 0.0, 1.0));
+    return vec2<f32>(shadow_alpha, clamp(caster_top_y / max(u.height_scale, 1e-4), 0.0, 1.0));
 }

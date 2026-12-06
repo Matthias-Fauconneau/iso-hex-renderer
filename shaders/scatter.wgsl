@@ -20,6 +20,8 @@ struct ScatterUniforms {
     has_impostor_depth: u32,
     shadow_flags: u32,
     caster_rot_sin_cos: vec2<f32>,
+    height_scale: f32,
+    _pad: f32,
 };
 
 struct ScatterTile {
@@ -98,7 +100,7 @@ fn project_texel(gid: vec3<u32>) -> ProjectedTexel {
     }
 
     let h_raw = textureSampleLevel(textures[tile.tex_ids.z], linear_sampler, uv, mip_f).r;
-    let local_y = h_raw;
+    let local_y = h_raw * u.height_scale;
 
     // Local screen offset from tile center in the baked sprite
     let local_px = (uv - 0.5) * tile.sprite_size + tile.center_offset;
@@ -195,7 +197,7 @@ fn scatter_main(@builtin(global_invocation_id) gid: vec3<u32>) {
             var inter_shadow = 0.0;
             if ((u.shadow_flags & 1u) != 0u) {
                 let biased_xz = p.world_xz + world_normal.xz * 0.025;
-                let biased_y = tile.world_pos.y + p.local_y * sqrt(3.0) + world_normal.y * 0.025;
+                let biased_y = tile.world_pos.y + p.local_y + world_normal.y * 0.025;
                 let sun_horiz = u.sun_dir.xz / max(u.sun_dir.y, 0.15);
                 let rel_xz = biased_xz - sun_horiz * biased_y;
                 let sample_world_xz = vec2<f32>(
@@ -204,7 +206,7 @@ fn scatter_main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 );
                 let shadow_uv = sample_world_xz * u.world_to_shadow_uv.xy + u.world_to_shadow_uv.zw;
                 let shadow_sample = textureSampleLevel(shadow_buffer, linear_sampler, shadow_uv, 0.0).rg;
-                let caster_top_y = shadow_sample.g * 2.0;
+                let caster_top_y = shadow_sample.g * u.height_scale;
                 let height_gate = smoothstep(biased_y - 0.01, biased_y + 0.05, caster_top_y);
                 inter_shadow = shadow_sample.r * height_gate;
             }

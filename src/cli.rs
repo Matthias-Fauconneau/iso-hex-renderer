@@ -70,6 +70,10 @@ pub struct CliConfig {
     #[arg(long = "profile-rotate")]
     pub profile_rotate: bool,
 
+    /// Use half-res (mip + 1) scatter during rotation transitions
+    #[arg(long = "rotate-half-res")]
+    pub rotate_half_res: bool,
+
     /// Headless output PNG path
     #[arg(short = 'o', long = "output", default_value = "output.png")]
     pub out_path: PathBuf,

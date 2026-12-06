@@ -14,7 +14,8 @@ struct Uniforms {
     _pad0: u32,
     px_per_world: f32,
     sin_pitch: f32,
-    _pad: vec2<f32>,
+    height_scale: f32,
+    _pad: f32,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -109,8 +110,8 @@ fn shade_subpixel(
         let intra_visibility = textureSample(textures[in.shadow_tex_id], linear_sampler, uv).r;
         let intra_shadow = 1.0 - intra_visibility;
 
-        let local_y = textureSample(textures[in.height_tex_id], linear_sampler, uv).r;
-        let biased_y = in.world_base.y + local_y * sqrt(3.0) + world_normal.y * 0.025;
+        let local_y = textureSample(textures[in.height_tex_id], linear_sampler, uv).r * u.height_scale;
+        let biased_y = in.world_base.y + local_y + world_normal.y * 0.025;
 
         // Offset shadow lookup along sun ray by pixel height so tall walls self-receive shadows accurately
         let dx_view = in.rel_px.x / max(u.px_per_world, 1e-4);
@@ -119,7 +120,7 @@ fn shade_subpixel(
         let sample_world_xz = in.world_base.xz + vec2<f32>(dx_view, dz_view) + world_normal.xz * 0.025 - sun_horiz * biased_y;
         let shadow_uv = sample_world_xz * u.world_to_shadow_uv.xy + u.world_to_shadow_uv.zw;
         let shadow_sample = textureSample(shadow_buffer, linear_sampler, shadow_uv).rg;
-        let caster_top_y = shadow_sample.g * 2.0;
+        let caster_top_y = shadow_sample.g * u.height_scale;
         let height_gate = smoothstep(biased_y - 0.01, biased_y + 0.05, caster_top_y);
         let inter_shadow = shadow_sample.r * height_gate;
 

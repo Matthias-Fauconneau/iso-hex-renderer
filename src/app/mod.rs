@@ -71,6 +71,7 @@ pub struct App {
     debug_world: bool,
     /// Camera pan stored in base (yaw = 0, zoom = 1.0) screen-pixel space.
     pub camera_offset: [f32; 2],
+    pub rotate_half_res: bool,
     pub zoom: f32,
     view_yaw_index: usize,
     free_yaw: f32,
@@ -151,6 +152,7 @@ impl App {
             cells,
             debug_world,
             camera_offset: [0.0, 0.0],
+            rotate_half_res: false,
             // Initial camera zoom must stay 1.0; frame the grid by adjusting BASE_TILE_PX instead.
             zoom: 1.0,
             view_yaw_index,

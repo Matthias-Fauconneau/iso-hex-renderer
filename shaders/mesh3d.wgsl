@@ -10,7 +10,7 @@ struct Mesh3dUniforms {
     sky_ambient: vec3<f32>,
     glb_to_world: f32,
     ground_ambient: vec3<f32>,
-    _pad: f32,
+    height_scale: f32,
     world_to_shadow_uv: vec4<f32>,
     sun_view: vec3<f32>,
     use_caster_shadow: u32,
@@ -169,7 +169,7 @@ fn sample_caster_shadow(world_pos: vec3<f32>, world_normal: vec3<f32>) -> f32 {
     let sample_world_xz = vec2<f32>(wx, wz) - sun_horiz * biased_pos.y;
     let shadow_uv = sample_world_xz * u.world_to_shadow_uv.xy + u.world_to_shadow_uv.zw;
     let s = textureSampleLevel(caster_shadow_buf, caster_shadow_sampler, shadow_uv, 0.0).rg;
-    let caster_top_y = s.g * 2.0;
+    let caster_top_y = s.g * u.height_scale;
     let height_gate = smoothstep(biased_pos.y - 0.01, biased_pos.y + 0.05, caster_top_y);
     return 1.0 - s.r * height_gate;
 }
@@ -217,7 +217,7 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location
             if (in_a && t_a > 0.0) {
                 let samp_a = textureSampleLevel(proj_textures[in.proj_tex_ids.x], proj_sampler, uv_a, 0.0);
                 if (samp_a.a >= 0.9) {
-                    let h_a = textureSampleLevel(proj_textures[in.proj_height_ids.x], proj_sampler, uv_a, 0.0).r * sqrt(3.0);
+                    let h_a = textureSampleLevel(proj_textures[in.proj_height_ids.x], proj_sampler, uv_a, 0.0).r * u.height_scale;
                     if (abs(h_a - in.local_world_pos.y) <= 0.03) {
                         proj_sum = proj_sum + samp_a.rgb * w_a;
                         if (u.lighting_mode >= 2u) {
@@ -230,7 +230,7 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location
             if (in_b && t_b > 0.0) {
                 let samp_b = textureSampleLevel(proj_textures[in.proj_tex_ids.y], proj_sampler, uv_b, 0.0);
                 if (samp_b.a >= 0.9) {
-                    let h_b = textureSampleLevel(proj_textures[in.proj_height_ids.y], proj_sampler, uv_b, 0.0).r * sqrt(3.0);
+                    let h_b = textureSampleLevel(proj_textures[in.proj_height_ids.y], proj_sampler, uv_b, 0.0).r * u.height_scale;
                     if (abs(h_b - in.local_world_pos.y) <= 0.03) {
                         proj_sum = proj_sum + samp_b.rgb * w_b;
                         if (u.lighting_mode >= 2u) {

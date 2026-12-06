@@ -14,6 +14,7 @@ end
 # Right-handed world (+X East, +Y Up, +Z South): yaw=0 places camera/light at +Z (South), yaw=180 at -Z (North).
 set -l sun 0,$light_pitch # south (+Z)
 set -l scale 6 # center to side of 3d glb hexagons (allows ulam scripts to keep their own spatial scale, in this case 6 meters)
+set -l height_scale 2 # max world-Y headroom encoded into R8_UNORM height/caster textures
 set -l assets $root/assets
 set -l glb $assets/3d/$name.glb
 set -l impostor_glb $assets/impostors/$name.glb
@@ -53,6 +54,7 @@ end
 
 set -l yaws (seq 0 60 300)
 echo $light_pitch > $target/sun_elev
+echo $height_scale > $target/height_scale
 set -l view_args
 set -l light_args
 for yaw in $yaws
@@ -73,7 +75,7 @@ set -l base $tmp/tile
 run $baker_bin $glb --ortho $view_args $light_args \
     --mode albedo --mode normals --mode world-y --mode shadow $extra_modes \
     $extra_args \
-    --output $base.ktx2 --scale "1/2/$scale" --resolution $res \
+    --output $base.ktx2 --scale "1/2/$scale" --world-y-scale (math "sqrt(3)/($height_scale*2*$scale)") --resolution $res \
     --zstd --mipmap --mipmap-count 5 --mipmap-filter lanczos3 \
     --sun-view $sun --sun-resolution 1024 --sun-out $target
 

@@ -337,6 +337,9 @@ struct CliArgs {
     #[arg(long, allow_hyphen_values = true, value_parser = parse_scale)]
     scale: Option<f32>,
 
+    #[arg(long = "world-y-scale", allow_hyphen_values = true, value_parser = parse_scale)]
+    world_y_scale: Option<f32>,
+
     #[arg(long, value_name = "FORMAT", value_parser = parse_ktx2_format)]
     ktx2_format: Option<String>,
 
@@ -2548,7 +2551,7 @@ fn run_baker(args: CliArgs) {
                 view_proj: light_vp,
                 light_view_proj: light_vp,
                 light_dir: [0.0, 1.0, 0.0, 0.0],
-                world_y_scale: args.scale.unwrap_or(1.0),
+                world_y_scale: args.world_y_scale.or(args.scale).unwrap_or(1.0),
                 _pad0: 0.0,
                 _pad1: 0.0,
                 _pad2: 0.0,
@@ -2699,7 +2702,7 @@ fn run_baker(args: CliArgs) {
                 view_proj,
                 light_view_proj: light_vp,
                 light_dir: [light_dir[0], light_dir[1], light_dir[2], 0.0],
-                world_y_scale: args.scale.unwrap_or(1.0),
+                world_y_scale: args.world_y_scale.or(args.scale).unwrap_or(1.0),
                 _pad0: 0.0,
                 _pad1: 0.0,
                 _pad2: 0.0,

@@ -41,6 +41,7 @@ fn main() -> Result {
                 )?;
                 app.zoom = cfg.zoom;
                 app.camera_offset = cfg.pan;
+                app.rotate_half_res = cfg.rotate_half_res;
                 Ok(Box::new(app))
             }),
         )
