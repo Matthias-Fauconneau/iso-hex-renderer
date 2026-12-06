@@ -10,12 +10,12 @@ ulam/*.ulam
   ▼
 assets/source/<tile>.glb          # Original unoptimized full-detail meshes (6m hex apothem)
   │
-  ├──► ./scripts/align_glb_y.py   # Shifts lowest vertex to Y = 0 & asserts source seamlessness
+  ├──► asset-tools align          # Shifts lowest vertex to Y = 0 & asserts source seamlessness
   │
-  ├──► ./scripts/optimize_3d.py   # Light low-error glb-opt pass (--ratio 0.1 --error 0.001)
+  ├──► asset-tools optimize-3d    # Light low-error glb-opt pass (--ratio 0.1 --error 0.001)
   │      └─► assets/3d/<tile>.glb # Close-up 3D meshes & seamlessness assertion
   │
-  ├──► ./scripts/optimize_impostors.py
+  ├──► asset-tools optimize-impostors
   │      └─► assets/impostors/<tile>.glb   # Low-poly terrain/trunk impostors & seamlessness assertion
   │
   └──► ./scripts/bake.fish (invokes target/release/baker on assets/3d/<tile>.glb)
@@ -29,16 +29,16 @@ assets/source/<tile>.glb          # Original unoptimized full-detail meshes (6m 
 - **Receiver-only materials**: Ground, mud, and water primitives are tagged `material(..., name: "receiver_*")`:
   - `baker` marks them `!prim.casts_shadow` and excludes them from `--sun-out` sun-caster passes.
   - `dilate_receiver_edges` expands color/data and full alpha from `receiver_*` pixels into adjacent transparent pixels so ground/water tile seams stay watertight without fattening foliage/trunk silhouettes.
-- **`Y = 0` floor (`./scripts/align_glb_y.py`)**: Always run `./scripts/align_glb_y.py` immediately after generating `.glb` files so the global minimum vertex across all tiles is translated uniformly to `Y = 0` (offset recorded in `asset.extras.align_y_offset`).
+- **`Y = 0` floor (`asset-tools align`)**: Always run `cargo run --release -p asset-tools -- align` immediately after generating `.glb` files so the global minimum vertex across all tiles is translated uniformly to `Y = 0` (offset recorded in `asset.extras.align_y_offset`).
   - Why it matters: `shaders/baker.wgsl` (`fs_world_y`) clamps `world_pos.y * world_y_scale` to `[0, 1]`. If `BOT_Y < 0` or `WATER_Y < 0`, water surfaces clamp to `0.0` (`depth = 0.5`), breaking depth rejection of dilated sprite fringes and causing seams between adjacent river tiles.
-  - Quick check: Run `./scripts/align_glb_y.py --dry-run assets/3d assets/impostors` to verify all runtime/bake `.glb`s share `min_y = 0` before baking or debugging depth/seam issues. If `assets/3d` and `assets/impostors` already exist out of sync, pass both directories together (`./scripts/align_glb_y.py assets/3d assets/impostors`) so they receive the exact same offset, then re-bake.
+  - Quick check: Run `cargo run --release -p asset-tools -- align --dry-run assets/3d assets/impostors` to verify all runtime/bake `.glb`s share `min_y = 0` before baking or debugging depth/seam issues. If `assets/3d` and `assets/impostors` already exist out of sync, pass both directories together (`cargo run --release -p asset-tools -- align assets/3d assets/impostors`) so they receive the exact same offset, then re-bake.
 
-## 3. Light 3D Optimization (`scripts/optimize_3d.py`)
+## 3. Light 3D Optimization (`asset-tools optimize-3d`)
 
 - **Purpose**: Produces `assets/3d/<tile>.glb` from `assets/source/<tile>.glb` for close-up `--renderer 3d` rendering and consistent downstream impostor/sprite baking.
 - **Error-driven simplification**: Runs `glb-opt --ratio 0.1 --error 0.001 --preserve-colors` so `meshoptimizer` simplifies redundant triangles within a tight normalized geometric error (`0.001`) without hitting `glb-opt`'s default `0.5` ratio cap, then prunes any 0-triangle primitives/0-count accessors.
 
-## 4. Impostor Optimization (`scripts/optimize_impostors.py`)
+## 4. Impostor Optimization (`asset-tools optimize-impostors`)
 
 - **Input**: Reads `assets/3d/*.glb` and outputs `assets/impostors/*.glb`.
 - **Area trimming**: Trims triangles with area `< --min-area` (`0.01`) rather than uniform `glb-opt --ratio` decimation, preserving coarse terrain/water primitives while removing fine foliage.
@@ -96,17 +96,17 @@ Always use `./scripts/bake.fish <assets/3d/tile.glb>` (which uses `target/releas
 
 ```fish
 # 1. Align Y=0 on newly generated source .glb files (or verify with --dry-run)
-./scripts/align_glb_y.py
-./scripts/align_glb_y.py --dry-run assets/3d assets/impostors
+cargo run --release -p asset-tools -- align
+cargo run --release -p asset-tools -- align --dry-run assets/3d assets/impostors
 
 # Optional: run standalone tile seamlessness check across all three GLB stages
-./scripts/assert_seamless.py
+cargo run --release -p asset-tools -- assert-seamless
 
 # 2. Light low-error glb-opt pass (assets/source -> assets/3d)
-./scripts/optimize_3d.py
+cargo run --release -p asset-tools -- optimize-3d
 
 # 3. Rebuild low-poly impostors (assets/3d -> assets/impostors)
-./scripts/optimize_impostors.py
+cargo run --release -p asset-tools -- optimize-impostors
 
 # 4. Build release baker and re-bake all 3D tiles
 cargo build --release --bin baker

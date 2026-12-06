@@ -6,7 +6,7 @@ Architecture and invariants for low-poly impostors, scatter composition, project
 
 ## 1. Impostor Pipeline Runtime Contract
 
-- **Pre-baked meshes (`assets/impostors/*.glb`)**: Produced via `scripts/optimize_impostors.py` (see [baking.md](baking.md) §4 for optimization stages). Drops fine foliage while keeping terrain seams watertight via connected-border preservation.
+- **Pre-baked meshes (`assets/impostors/*.glb`)**: Produced via `asset-tools optimize-impostors` (see [baking.md](baking.md) §4 for optimization stages). Drops fine foliage while keeping terrain seams watertight via connected-border preservation.
 - **Material filtering**: Substring matching via `--omit-material` strips non-ground primitives (e.g. canopy leaves) so the impostor mesh renders purely the base terrain and primary trunk structure.
 
 ## 2. Scatter + Impostor Composition
