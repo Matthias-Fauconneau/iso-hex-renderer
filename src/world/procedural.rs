@@ -10,6 +10,7 @@ use crate::renderer::{
     mesh3d::GLB_TO_WORLD_SCALE,
     ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, DEADWOOD_FEATURE_COUNT, DEADWOOD_FEATURE_START,
     FULL_LAND_VARIANTS, MANGROVE_BUSH_FEATURE_COUNT, MANGROVE_BUSH_FEATURE_START,
+    WATER_VARIANT_INDEX,
     MANGROVE_FEATURE_COUNT, MANGROVE_FEATURE_START, MANGROVE_ISLET_FEATURE_COUNT,
     MANGROVE_ISLET_FEATURE_START, SCRUB_TREE_FEATURE_COUNT, SCRUB_TREE_FEATURE_START,
 };
@@ -536,18 +537,44 @@ impl ProceduralWorld {
             let vert_mask = ww_vertex_mask(edge_mask) | self.corner_nick_mask(q, r, edge_mask);
             if edge_mask == 0 && vert_mask == 0 {
                 // Distance-to-coast zonation across FULL_LAND_VARIANTS:
-                // [0]=db_02_full_land, [1]=grove, [2]=saltpan, [3]=savanna
+                // [0]=db_02_full_land, [1]=grove, [2]=saltpan, [3]=meadow, [4]=mudflat, [5]=sandbank
                 let roll = ((h >> 32) % 100) as u8;
                 let ring = self.coastal_ring(q, r);
                 let land_idx = match ring {
                     1 => {
-                        if roll < 58 { 2 } else if roll < 88 { 1 } else { 0 }
+                        if roll < 30 {
+                            4 // mudflat
+                        } else if roll < 58 {
+                            2 // saltpan
+                        } else if roll < 76 {
+                            5 // sandbank
+                        } else if roll < 90 {
+                            1 // grove
+                        } else {
+                            0 // full_land
+                        }
                     }
                     2 => {
-                        if roll < 38 { 1 } else if roll < 68 { 0 } else { 3 }
+                        if roll < 30 {
+                            1 // grove
+                        } else if roll < 55 {
+                            3 // meadow
+                        } else if roll < 72 {
+                            2 // saltpan
+                        } else if roll < 84 {
+                            5 // sandbank
+                        } else {
+                            0 // full_land
+                        }
                     }
                     _ => {
-                        if roll < 74 { 3 } else { 0 }
+                        if roll < 45 {
+                            0 // full_land
+                        } else if roll < 80 {
+                            3 // meadow
+                        } else {
+                            1 // grove
+                        }
                     }
                 };
                 let yaw = (pick % 6) * FULL_LAND_VARIANTS.len();
@@ -565,6 +592,15 @@ impl ProceduralWorld {
         let x = sqrt3 * (q as f32 + r as f32 * 0.5);
         let z = -1.5 * r as f32;
         let (variant_index, yaw_index) = self.resolve_tile(q, r);
+        let coast_factor = if variant_index == WATER_VARIANT_INDEX {
+            0.0
+        } else {
+            match self.coastal_ring(q, r) {
+                1 => 0.15,
+                2 => 0.55,
+                _ => 0.90,
+            }
+        };
 
         HexCell {
             q,
@@ -573,6 +609,7 @@ impl ProceduralWorld {
             variant_index,
             yaw_index,
             caster_height: 1.0,
+            coast_factor,
         }
     }
 
@@ -818,9 +855,11 @@ impl ProceduralWorld {
                 let hv = splitmix64(prio ^ 0xA24B_AED4_963E_E407);
                 let kind_roll = ((hv >> 16) % 100) as u8;
                 let idx = (hv >> 32) as usize;
-                // Saltpan/grove coastal transition favors scrub trees + deadwood; inland savanna favors acacias
-                let is_coastal_transition =
-                    variant_index == FULL_LAND_VARIANTS[1] || variant_index == FULL_LAND_VARIANTS[2];
+                // Coastal transition variants favor scrub trees + deadwood; inland meadow/full_land favors acacias
+                let is_coastal_transition = variant_index == FULL_LAND_VARIANTS[1]
+                    || variant_index == FULL_LAND_VARIANTS[2]
+                    || variant_index == FULL_LAND_VARIANTS[4]
+                    || variant_index == FULL_LAND_VARIANTS[5];
                 let variant = if is_coastal_transition {
                     if kind_roll < 52 {
                         SCRUB_TREE_FEATURE_START + (idx % SCRUB_TREE_FEATURE_COUNT)
@@ -844,6 +883,7 @@ impl ProceduralWorld {
                     variant_index: variant,
                     yaw_index: yaw,
                     caster_height: 1.0,
+                    coast_factor: 0.5,
                 });
             }
         } else if (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) {
@@ -887,6 +927,7 @@ impl ProceduralWorld {
                     variant_index: variant,
                     yaw_index: yaw,
                     caster_height: 1.0,
+                    coast_factor: 0.5,
                 });
             }
         }

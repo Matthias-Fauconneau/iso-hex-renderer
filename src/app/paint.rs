@@ -615,6 +615,9 @@ impl App {
                         point_count: 0,
                         prefix_end: 0,
                         variant_yaw: ((cell.variant_index as u32) << 8) | (yaw_a as u32),
+                        biome_mask_id: tex_a.biome_mask_id,
+                        coast_factor: cell.coast_factor,
+                        _pad_biome: [0, 0],
                     });
                 }
             }
@@ -666,6 +669,9 @@ impl App {
                         point_count: 0,
                         prefix_end: 0,
                         variant_yaw: ((cell.variant_index as u32) << 8) | (yaw_b as u32),
+                        biome_mask_id: tex_b.biome_mask_id,
+                        coast_factor: cell.coast_factor,
+                        _pad_biome: [0, 0],
                     });
                 }
             }
@@ -699,6 +705,8 @@ impl App {
             caster_rot_sin_cos: [sin_srel, cos_srel],
             height_scale: self.renderer.height_scale,
             tex_lod: (512.0 / scatter_tile_px.max(1.0)).log2().clamp(0.0, 6.0),
+            view_sin_cos: [frame.sin_v, frame.cos_v],
+            _pad_view: [0, 0],
         };
 
         let tie_a = if frame.transition_blend < 0.5 { 0 } else { 1 };
@@ -749,6 +757,8 @@ impl App {
             sin_pitch: frame.sin,
             height_scale: self.renderer.height_scale,
             cos_pitch: frame.cos,
+            view_sin_cos: [frame.sin_v, frame.cos_v],
+            _pad1: [0, 0],
         };
 
         let mut shadow_casters = Vec::with_capacity(self.cells.len());
@@ -796,6 +806,8 @@ impl App {
                 normal_tex_id: tex.normal_id,
                 height_tex_id: tex.height_id,
                 shadow_tex_id: tex.shadow_id,
+                biome_mask_tex_id: tex.biome_mask_id,
+                coast_factor: cell.coast_factor,
             });
         }
 

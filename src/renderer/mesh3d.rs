@@ -71,6 +71,8 @@ pub struct Mesh3dVertex {
     pub color: [f32; 4],
     #[format(R32_UINT)]
     pub mat_id: u32,
+    #[format(R32_SFLOAT)]
+    pub biome_weight: f32,
 }
 
 #[repr(C)]
@@ -90,6 +92,8 @@ pub struct Mesh3dInstance {
     pub proj_height_ids: [u32; 2],
     #[format(R32G32_UINT)]
     pub proj_shadow_ids: [u32; 2],
+    #[format(R32_SFLOAT)]
+    pub coast_factor: f32,
 }
 
 #[repr(C)]
@@ -124,7 +128,7 @@ struct Mesh3dMaterial {
     alpha_cutoff: f32,
     is_masked: u32,
     tex_id: u32,
-    _pad: u32,
+    biome_mask_tex_id: u32,
 }
 
 struct MeshPrimitive {
@@ -149,6 +153,7 @@ pub struct Mesh3dCell {
     pub proj_rect_b: [f32; 4],
     pub proj_height_ids: [u32; 2],
     pub proj_shadow_ids: [u32; 2],
+    pub coast_factor: f32,
 }
 
 struct CachedSet1 {
@@ -417,12 +422,23 @@ fn upload_rgba_image(
     height: u32,
     rgba: &[u8],
 ) -> Result<Arc<ImageView>> {
+    upload_rgba_image_fmt(context, commands, width, height, rgba, Format::R8G8B8A8_SRGB)
+}
+
+fn upload_rgba_image_fmt(
+    context: &Context,
+    commands: &mut Commands,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    format: Format,
+) -> Result<Arc<ImageView>> {
     let staging = from_slice(context, BufferUsage::TRANSFER_SRC, rgba)?;
     let image = Image::new(
         &context.memory_allocator,
         &ImageCreateInfo {
             image_type: ImageType::Dim2d,
-            format: Format::R8G8B8A8_SRGB,
+            format,
             extent: [width.max(1), height.max(1), 1],
             usage: ImageUsage::TRANSFER_DST | ImageUsage::SAMPLED,
             ..default()
@@ -637,10 +653,19 @@ fn load_glb_variant(
 ) -> Result<Mesh3dVariant> {
     let (doc, buffers, images) = gltf::import(glb_path)?;
 
+    let linear_img_indices: std::collections::HashSet<usize> = doc
+        .materials()
+        .filter_map(|m| m.occlusion_texture().map(|t| t.texture().source().index()))
+        .collect();
     let mut tex_views: Vec<Arc<ImageView>> = Vec::with_capacity(images.len());
-    for img in &images {
+    for (idx, img) in images.iter().enumerate() {
         let rgba = gltf_image_to_rgba8(img);
-        tex_views.push(upload_rgba_image(context, commands, img.width, img.height, &rgba)?);
+        let fmt = if linear_img_indices.contains(&idx) {
+            Format::R8G8B8A8_UNORM
+        } else {
+            Format::R8G8B8A8_SRGB
+        };
+        tex_views.push(upload_rgba_image_fmt(context, commands, img.width, img.height, &rgba, fmt)?);
     }
 
     let mut primitives = Vec::new();
@@ -690,6 +715,10 @@ fn load_glb_variant(
                     .read_colors(0)
                     .map(|c| c.into_rgba_f32().collect())
                     .unwrap_or_else(|| vec![[1.0, 1.0, 1.0, 1.0]; positions.len()]);
+                let biome_weights: Vec<f32> = reader
+                    .read_tex_coords(1)
+                    .map(|tc| tc.into_f32().map(|uv| uv[0]).collect())
+                    .unwrap_or_else(|| vec![0.0; positions.len()]);
                 let indices: Vec<u32> = reader
                     .read_indices()
                     .map(|ind| ind.into_u32().collect())
@@ -701,18 +730,25 @@ fn load_glb_variant(
                     .base_color_texture()
                     .and_then(|t| tex_views.get(t.texture().source().index()))
                     .unwrap_or(white_view);
-                let tex_id = if let Some(idx) = base_textures
-                    .iter()
-                    .position(|v| Arc::ptr_eq(v, tex_view))
-                {
-                    idx as u32
-                } else {
-                    let idx = base_textures.len();
-                    if idx >= 256 {
-                        return Err("Exceeded 256 base color textures in Mesh3dRenderer".into());
+                let mut register_tex = |view: &Arc<ImageView>| -> Result<u32> {
+                    if let Some(idx) = base_textures.iter().position(|v| Arc::ptr_eq(v, view)) {
+                        Ok(idx as u32)
+                    } else {
+                        let idx = base_textures.len();
+                        if idx >= 256 {
+                            return Err("Exceeded 256 base color textures in Mesh3dRenderer".into());
+                        }
+                        base_textures.push(view.clone());
+                        Ok(idx as u32)
                     }
-                    base_textures.push(tex_view.clone());
-                    idx as u32
+                };
+                let tex_id = register_tex(tex_view)?;
+                let biome_mask_tex_id = match mat
+                    .occlusion_texture()
+                    .and_then(|t| tex_views.get(t.texture().source().index()))
+                {
+                    Some(view) => register_tex(view)?,
+                    None => u32::MAX,
                 };
                 let is_masked = mat.alpha_mode() == GltfAlphaMode::Mask;
                 let alpha_cutoff = mat.alpha_cutoff().unwrap_or(0.5);
@@ -722,7 +758,7 @@ fn load_glb_variant(
                     alpha_cutoff,
                     is_masked: u32::from(is_masked),
                     tex_id,
-                    _pad: 0,
+                    biome_mask_tex_id,
                 });
 
                 let vertex_offset = u32::try_from(merged_vertices.len())?;
@@ -733,12 +769,14 @@ fn load_glb_variant(
                         .zip(normals)
                         .zip(uvs)
                         .zip(colors)
-                        .map(|(((position, normal), uv), color)| Mesh3dVertex {
+                        .zip(biome_weights)
+                        .map(|((((position, normal), uv), color), biome_weight)| Mesh3dVertex {
                             position: mat4_mul_point(world, position),
                             normal: mat4_mul_dir(world, normal),
                             uv,
                             color,
                             mat_id,
+                            biome_weight,
                         }),
                 );
                 let index_count = indices.len() as u32;
@@ -1020,7 +1058,7 @@ impl Mesh3dRenderer {
                 alpha_cutoff: 0.5,
                 is_masked: 0,
                 tex_id: 0,
-                _pad: 0,
+                biome_mask_tex_id: u32::MAX,
             });
         }
         let mat_buf = from_iter(
@@ -1138,6 +1176,7 @@ impl Mesh3dRenderer {
                     proj_rect_b: cell.proj_rect_b,
                     proj_height_ids: cell.proj_height_ids,
                     proj_shadow_ids: cell.proj_shadow_ids,
+                    coast_factor: cell.coast_factor,
                 },
             ));
             total += 1;
@@ -1654,6 +1693,7 @@ mod tests {
             proj_rect_b: [0.0; 4],
             proj_height_ids: [0, 0],
             proj_shadow_ids: [0, 0],
+            coast_factor: 0.5,
         };
         let loaded = [false, true, false, false];
         let cells = [

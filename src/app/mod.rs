@@ -405,6 +405,7 @@ impl App {
                 proj_rect_b: rect_b,
                 proj_height_ids: [tex_a_height, tex_b_height],
                 proj_shadow_ids: [tex_a_shadow, tex_b_shadow],
+                coast_factor: c.coast_factor,
             });
         }
         Ok(mesh_cells)

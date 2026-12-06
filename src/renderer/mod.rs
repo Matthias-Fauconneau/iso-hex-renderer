@@ -151,6 +151,10 @@ pub struct HexTileInstance {
     pub height_tex_id: u32,
     #[format(R32_UINT)]
     pub shadow_tex_id: u32,
+    #[format(R32_UINT)]
+    pub biome_mask_tex_id: u32,
+    #[format(R32_SFLOAT)]
+    pub coast_factor: f32,
 }
 
 #[repr(C)]
@@ -181,6 +185,8 @@ pub struct HexTileUniforms {
     pub sin_pitch: f32,
     pub height_scale: f32,
     pub cos_pitch: f32,
+    pub view_sin_cos: [f32; 2],
+    pub _pad1: [u32; 2],
 }
 
 #[repr(C)]
@@ -207,6 +213,8 @@ pub struct ScatterUniforms {
     pub caster_rot_sin_cos: [f32; 2],
     pub height_scale: f32,
     pub tex_lod: f32,
+    pub view_sin_cos: [f32; 2],
+    pub _pad_view: [u32; 2],
 }
 
 #[repr(C)]
@@ -223,6 +231,9 @@ pub struct ScatterTile {
     pub point_count: u32,
     pub prefix_end: u32,
     pub variant_yaw: u32,
+    pub biome_mask_id: u32,
+    pub coast_factor: f32,
+    pub _pad_biome: [u32; 2],
 }
 
 #[repr(C)]
@@ -242,6 +253,7 @@ struct LazyYawTextures {
     albedo_id: Option<u32>,
     normal_id: Option<u32>,
     height_id: Option<u32>,
+    biome_mask_id: Option<u32>,
     foliage_mips: Option<Vec<(u32, u32)>>,
     shadow_ids: [Option<u32>; 6],
 }
@@ -265,27 +277,28 @@ pub struct ResolvedTileTextures {
     pub normal_id: u32,
     pub height_id: u32,
     pub shadow_id: u32,
+    pub biome_mask_id: u32,
     pub meta: TileMeta,
 }
 
 pub const WATER_VARIANT_INDEX: usize = 0;
-pub const FULL_LAND_VARIANTS: [usize; 4] = [1, 22, 23, 24];
-pub const DEBUG_VARIANT_INDEX: usize = 25;
-pub const FEATURE_VARIANT_START: usize = 26;
-pub const ACACIA_FEATURE_START: usize = 26;
+pub const FULL_LAND_VARIANTS: [usize; 6] = [1, 22, 23, 24, 25, 26];
+pub const DEBUG_VARIANT_INDEX: usize = 27;
+pub const FEATURE_VARIANT_START: usize = 28;
+pub const ACACIA_FEATURE_START: usize = 28;
 pub const ACACIA_FEATURE_COUNT: usize = 6;
-pub const MANGROVE_FEATURE_START: usize = 32;
+pub const MANGROVE_FEATURE_START: usize = 34;
 pub const MANGROVE_FEATURE_COUNT: usize = 6;
-pub const MANGROVE_BUSH_FEATURE_START: usize = 38;
+pub const MANGROVE_BUSH_FEATURE_START: usize = 40;
 pub const MANGROVE_BUSH_FEATURE_COUNT: usize = 4;
-pub const MANGROVE_ISLET_FEATURE_START: usize = 42;
+pub const MANGROVE_ISLET_FEATURE_START: usize = 44;
 pub const MANGROVE_ISLET_FEATURE_COUNT: usize = 3;
-pub const SCRUB_TREE_FEATURE_START: usize = 45;
+pub const SCRUB_TREE_FEATURE_START: usize = 47;
 pub const SCRUB_TREE_FEATURE_COUNT: usize = 4;
-pub const DEADWOOD_FEATURE_START: usize = 49;
+pub const DEADWOOD_FEATURE_START: usize = 51;
 pub const DEADWOOD_FEATURE_COUNT: usize = 4;
 
-pub const TILE_VARIANT_DIRS: [&str; 53] = [
+pub const TILE_VARIANT_DIRS: [&str; 55] = [
     "db_01_full_water",
     "db_02_full_land",
     "db_03_half_plane",
@@ -310,7 +323,9 @@ pub const TILE_VARIANT_DIRS: [&str; 53] = [
     "db_22_bend120",
     "db_02b_full_land_grove",
     "db_02c_full_land_saltpan",
-    "db_02d_full_land_savanna",
+    "db_02d_full_land_meadow",
+    "db_02e_full_land_mudflat",
+    "db_02f_full_land_sandbank",
     "debug_tile",
     "features/vachellia_tortilis_01",
     "features/vachellia_tortilis_02",
@@ -1199,6 +1214,7 @@ impl HexRenderer {
             Some(normal_id),
             Some(height_id),
             Some(shadow_id),
+            Some(biome_mask_id),
             Some(meta),
             Some(_),
         ) = (
@@ -1206,6 +1222,7 @@ impl HexRenderer {
             yaw_state.normal_id,
             yaw_state.height_id,
             yaw_state.shadow_ids[sun_rel],
+            yaw_state.biome_mask_id,
             yaw_state.meta,
             yaw_state.foliage_mips.as_ref(),
         ) {
@@ -1214,6 +1231,7 @@ impl HexRenderer {
                 normal_id,
                 height_id,
                 shadow_id,
+                biome_mask_id,
                 meta,
             });
         }
@@ -1250,6 +1268,20 @@ impl HexRenderer {
                 &[255],
             )?
         };
+        let biome_mask_id = if let Some(id) = yaw_state.biome_mask_id {
+            id
+        } else {
+            let mask_path = asset_dir.join(format!("{yaw}_biome_mask.ktx2"));
+            Self::ensure_cached_texture(
+                &mut self.textures,
+                &mut yaw_state.biome_mask_id,
+                context,
+                commands,
+                &mask_path,
+                Format::R8_UNORM,
+                &[0],
+            )?
+        };
         if yaw_state.foliage_mips.is_none() {
             let bin_path = asset_dir.join(format!("{yaw}_foliage.bin"));
             let mips = if bin_path.exists() {
@@ -1265,6 +1297,7 @@ impl HexRenderer {
             normal_id,
             height_id: proj.height_id,
             shadow_id,
+            biome_mask_id,
             meta: proj.meta,
         })
     }
