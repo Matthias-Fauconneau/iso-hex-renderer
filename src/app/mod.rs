@@ -29,8 +29,8 @@ use crate::{
         HexRenderer, ShadowCasterInstance, TileMeta,
     },
     world::{
-        build_debug_grid, build_water_grid, HexCell, ProceduralParams, ProceduralWorld,
-        DEFAULT_WORLD_PARAMS_PATH, DEFAULT_WORLD_RADIUS,
+        build_debug_grid, build_shrub_grid, build_water_grid, HexCell, ProceduralParams,
+        ProceduralWorld, DEFAULT_WORLD_PARAMS_PATH, DEFAULT_WORLD_RADIUS,
     },
 };
 
@@ -98,6 +98,7 @@ pub struct App {
     cells: Vec<HexCell>,
     debug_world: bool,
     water_world: bool,
+    shrub_world: bool,
     mangrove_world: ProceduralWorld,
     world_params_path: PathBuf,
     world_epoch: u64,
@@ -156,6 +157,8 @@ impl App {
             build_debug_grid(1)
         } else if cfg.water_world {
             build_water_grid(1)
+        } else if cfg.shrub_world {
+            build_shrub_grid(1)
         } else {
             mangrove_world.extend_radius(DEFAULT_WORLD_RADIUS);
             mangrove_world.cells().to_vec()
@@ -194,6 +197,7 @@ impl App {
             cells,
             debug_world: cfg.debug_world,
             water_world: cfg.water_world,
+            shrub_world: cfg.shrub_world,
             mangrove_world,
             world_params_path,
             world_epoch: 0,
@@ -284,7 +288,7 @@ impl App {
                 let mut world = ProceduralWorld::with_params(params);
                 world.extend_radius(DEFAULT_WORLD_RADIUS);
                 self.mangrove_world = world;
-                if !self.debug_world && !self.water_world {
+                if !self.debug_world && !self.water_world && !self.shrub_world {
                     self.cells = self.mangrove_world.cells().to_vec();
                 }
                 self.world_epoch += 1;
@@ -310,7 +314,7 @@ impl App {
         view_angle: f32,
         cam_off_px: [f32; 2],
     ) {
-        if self.debug_world || self.water_world {
+        if self.debug_world || self.water_world || self.shrub_world {
             return;
         }
         if self.mangrove_world.extend_for_view(
@@ -749,6 +753,8 @@ impl Widget for App {
                             build_debug_grid(1)
                         } else if self.water_world {
                             build_water_grid(1)
+                        } else if self.shrub_world {
+                            build_shrub_grid(1)
                         } else {
                             self.mangrove_world.cells().to_vec()
                         };

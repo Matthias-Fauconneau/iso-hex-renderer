@@ -47,6 +47,10 @@ pub struct AppConfig {
     #[arg(long)]
     pub water_world: bool,
 
+    /// Load a radius=1 full-land shrub world (7 tiles) instead of mangroves
+    #[arg(long)]
+    pub shrub_world: bool,
+
     /// Initial camera zoom factor
     #[arg(long, default_value_t = AppConfig::default().zoom, value_parser = parse_zoom)]
     pub zoom: f32,
@@ -82,6 +86,7 @@ impl Default for AppConfig {
             initial_yaw_deg: 0.0,
             debug_world: false,
             water_world: false,
+            shrub_world: false,
             zoom: 1.0,
             pan: [0.0, 0.0],
             rotate_half_res: false,

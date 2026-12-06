@@ -284,6 +284,33 @@ pub fn build_water_grid(radius: i32) -> Vec<HexCell> {
     cells
 }
 
+/// Build an axial hex grid of `radius` using full-land shrub variants.
+pub fn build_shrub_grid(radius: i32) -> Vec<HexCell> {
+    let sqrt3 = 3.0f32.sqrt();
+    let mut cells = Vec::new();
+    for q in -radius..=radius {
+        let r1 = (-radius).max(-q - radius);
+        let r2 = radius.min(-q + radius);
+        for r in r1..=r2 {
+            let x = sqrt3 * (q as f32 + r as f32 * 0.5);
+            let z = -1.5 * r as f32;
+            let pick = (q * 7 + r * 13).rem_euclid(6) as usize;
+            let variant_index = FULL_LAND_VARIANTS[pick % FULL_LAND_VARIANTS.len()];
+            let yaw_index = (q * 2 + r).rem_euclid(6) as usize;
+            cells.push(HexCell {
+                q,
+                r,
+                world_pos: [x, 0.0, z],
+                variant_index,
+                yaw_index,
+                caster_height: 1.0,
+            });
+        }
+    }
+    cells.sort_by_key(|c| (-c.r, c.q));
+    cells
+}
+
 /// Build an axial hex grid of `radius` using the debug colored primitive tile.
 pub fn build_debug_grid(radius: i32) -> Vec<HexCell> {
     let sqrt3 = 3.0f32.sqrt();
