@@ -101,8 +101,7 @@ fn project_texel(gid: vec3<u32>) -> ProjectedTexel {
 
     let mip = (u.shadow_flags >> 8u) & 0xFFu;
     let mip_f = f32(mip);
-    let mip_size = max(tile.tex_size >> vec2<u32>(mip), vec2<u32>(1u));
-    let uv = (vec2<f32>(f32(px_coord.x), f32(px_coord.y)) + 0.5) / vec2<f32>(mip_size);
+    let uv = (vec2<f32>(f32(px_coord.x), f32(px_coord.y)) + 0.5) * f32(1u << mip) / vec2<f32>(tile.tex_size);
     let alpha = textureSampleLevel(textures[tile.tex_ids.x], linear_sampler, uv, mip_f).a;
     let alpha_cutoff = select(0.5, 0.6, mip == 0u);
     if (alpha < alpha_cutoff) {
@@ -131,7 +130,7 @@ fn project_texel(gid: vec3<u32>) -> ProjectedTexel {
 
     let vp_half = vec2<f32>(f32(u.viewport_size.x), f32(u.viewport_size.y)) * 0.5;
     let dst_px = tile.screen_pos + rot_px - u.camera_offset + vp_half;
-    let px = vec2<i32>(floor(dst_px));
+    let px = vec2<i32>(floor(dst_px + 1e-4));
 
     if (px.x < 0 || px.y < 0 || px.x >= i32(u.viewport_size.x) || px.y >= i32(u.viewport_size.y)) {
         return res;

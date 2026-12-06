@@ -5,6 +5,7 @@ use ui::GpuPreference;
 #[repr(u32)]
 pub enum LightingMode {
     Albedo = 0,
+    #[value(alias = "diffuse")]
     DiffuseOnly = 1,
     Shadowed = 2,
     ShadowDebug = 3,

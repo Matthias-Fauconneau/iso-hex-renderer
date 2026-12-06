@@ -570,8 +570,8 @@ impl App {
         let scatter_tile_px = frame.tile_px * sx_scale;
         let scatter_y_scale = frame.y_scale * sy_scale;
         let scatter_cam_off = [
-            (frame.cam_off_px[0] * sx_scale).round(),
-            (frame.cam_off_px[1] * sy_scale).round(),
+            frame.cam_off_px[0] * sx_scale,
+            frame.cam_off_px[1] * sy_scale,
         ];
 
         let mut shadow_casters = Vec::with_capacity(self.cells.len());
