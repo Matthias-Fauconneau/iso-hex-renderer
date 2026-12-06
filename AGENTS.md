@@ -40,6 +40,7 @@ All detailed formulas, axis orientations, and matrix layouts live in `specs/`. A
 - **Root-Cause Fixes Only**: Diagnose the structural cause of a visual or projection bug rather than tuning ad-hoc bias, gate, scale, or magic constants.
 - **Exact Numeric Representation**: Never hardcode irrational constants as literal decimal approximations; compute them from symbolic standard library expressions.
 - **High-Quality Precomputation**: When a visual artifact stems from a coarse or lossy representation, resolve it via higher-quality precomputation rather than runtime sampling hacks.
+- **View-Independent Determinism Not Required**: World generation and streaming do not need to be order-independent with respect to camera/view dynamics; prefer simpler or higher-quality stateful generation over complex stateless workarounds when order-independence is the only constraint.
 
 ## 4. Diagnostics & Verification Protocol
 
