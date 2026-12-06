@@ -167,8 +167,6 @@ fn discover_tiles(directory: &Path) -> Vec<TileSpec> {
     for (dname, edge_mask, vert_mask) in [
         ("db_01_full_water", 63u8, 63u8),
         ("db_02_full_land", 0, 0),
-        ("db_02b_full_land_grove", 0, 0),
-        ("db_02c_full_land_saltpan", 0, 0),
         ("db_03_half_plane", 7, 3),
         ("db_04_convex_coast", 15, 7),
         ("db_05_concave_bay", 3, 1),

@@ -269,14 +269,14 @@ pub struct ResolvedTileTextures {
 }
 
 pub const WATER_VARIANT_INDEX: usize = 0;
-pub const FULL_LAND_VARIANTS: [usize; 3] = [1, 2, 3];
-pub const DEBUG_VARIANT_INDEX: usize = 24;
+pub const FULL_LAND_VARIANTS: [usize; 1] = [1];
+pub const DEBUG_VARIANT_INDEX: usize = 22;
+pub const FEATURE_VARIANT_START: usize = 23;
+pub const FEATURE_VARIANT_COUNT: usize = 6;
 
-pub const TILE_VARIANT_DIRS: [&str; 25] = [
+pub const TILE_VARIANT_DIRS: [&str; 29] = [
     "db_01_full_water",
     "db_02_full_land",
-    "db_02b_full_land_grove",
-    "db_02c_full_land_saltpan",
     "db_03_half_plane",
     "db_04_convex_coast",
     "db_05_concave_bay",
@@ -298,6 +298,12 @@ pub const TILE_VARIANT_DIRS: [&str; 25] = [
     "db_21_birdsfoot_delta",
     "db_22_bend120",
     "debug_tile",
+    "features/vachellia_tortilis_01",
+    "features/vachellia_tortilis_02",
+    "features/vachellia_tortilis_03",
+    "features/vachellia_tortilis_04",
+    "features/vachellia_tortilis_05",
+    "features/vachellia_tortilis_06",
 ];
 
 struct ScatterBuffers {

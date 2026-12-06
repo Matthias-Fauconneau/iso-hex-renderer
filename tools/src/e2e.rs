@@ -164,11 +164,31 @@ fn check_baked_assets(repo_root: &Path) -> Result<usize, String> {
         return Err(format!("Missing baked directory: {}", baked_root.display()));
     }
 
-    let mut tile_dirs: Vec<PathBuf> = std::fs::read_dir(&baked_root)
+    let mut tile_dirs: Vec<PathBuf> = Vec::new();
+    for entry in std::fs::read_dir(&baked_root)
         .map_err(|e| format!("Failed to read {}: {e}", baked_root.display()))?
-        .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .filter(|p| p.is_dir())
-        .collect();
+    {
+        let path = entry
+            .map_err(|e| format!("Failed to read entry in {}: {e}", baked_root.display()))?
+            .path();
+        if !path.is_dir() {
+            continue;
+        }
+        if path.file_name().and_then(|n| n.to_str()) == Some("features") {
+            for sub in std::fs::read_dir(&path)
+                .map_err(|e| format!("Failed to read {}: {e}", path.display()))?
+            {
+                let sub_path = sub
+                    .map_err(|e| format!("Failed to read entry in {}: {e}", path.display()))?
+                    .path();
+                if sub_path.is_dir() {
+                    tile_dirs.push(sub_path);
+                }
+            }
+        } else {
+            tile_dirs.push(path);
+        }
+    }
     tile_dirs.sort();
 
     if tile_dirs.is_empty() {

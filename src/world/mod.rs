@@ -3,13 +3,14 @@ mod procedural;
 pub use procedural::ProceduralWorld;
 
 use crate::renderer::{
-    DEBUG_VARIANT_INDEX, FULL_LAND_VARIANTS, TILE_VARIANT_DIRS, WATER_VARIANT_INDEX,
+    DEBUG_VARIANT_INDEX, FEATURE_VARIANT_START, FULL_LAND_VARIANTS, TILE_VARIANT_DIRS,
+    WATER_VARIANT_INDEX,
 };
 use std::collections::HashMap;
 
 pub const DEFAULT_WORLD_RADIUS: i32 = 7;
 
-/// Pointy-top axial neighbor offsets in clockwise screen order:
+/// Axial neighbor offsets in clockwise screen order:
 /// 0: E  (+1,  0)
 /// 1: SE (+1, -1)
 /// 2: SW ( 0, -1)
@@ -25,13 +26,11 @@ pub const HEX_DIRS: [(i32, i32); 6] = [
     (0, 1),
 ];
 
-/// Canonical `(edge_mask, vert_mask)` pairs at yaw = 0, indexed to match `TILE_VARIANT_DIRS[0..24]`.
-pub const CANONICAL_DUAL_BLOB_SPECS: [(u8, u8); 24] = [
+/// Canonical `(edge_mask, vert_mask)` pairs at yaw = 0, indexed to match `TILE_VARIANT_DIRS[0..22]`.
+pub const CANONICAL_DUAL_BLOB_SPECS: [(u8, u8); 22] = [
     (63, 63), // 0:  db_01_full_water (WWWWWW)
     (0, 0),   // 1:  db_02_full_land (LLLLLL)
-    (0, 0),   // 2:  db_02b_full_land_grove (LLLLLL)
-    (0, 0),   // 3:  db_02c_full_land_saltpan (LLLLLL)
-    (7, 3),   // 4:  db_03_half_plane (LLLWWW)
+    (7, 3),   // 2:  db_03_half_plane (LLLWWW)
     (15, 7),  // 5:  db_04_convex_coast (LLWWWW)
     (3, 1),   // 6:  db_05_concave_bay (LLLLWW)
     (54, 18), // 7:  db_06_straight_channel (LWWLWW)
@@ -71,7 +70,7 @@ pub fn rot6_left(mask: u8, steps: usize) -> u8 {
     ((m << s) | (m >> ((6 - s) % 6))) & 0b11_1111
 }
 
-/// Rotate pointy-top axial coordinates `(q, r)` clockwise on screen by `steps * 60°`.
+/// Rotate axial coordinates `(q, r)` clockwise on screen by `steps * 60°`.
 #[cfg(test)]
 #[inline]
 pub fn rotate_axial_cw(q: i32, r: i32, steps: usize) -> (i32, i32) {
@@ -116,7 +115,7 @@ pub fn resolve_dual_blob_variant(
         );
     }
 
-    for (variant_index, &(e_canon, v_canon)) in CANONICAL_DUAL_BLOB_SPECS.iter().enumerate().skip(4) {
+    for (variant_index, &(e_canon, v_canon)) in CANONICAL_DUAL_BLOB_SPECS.iter().enumerate().skip(2) {
         for yaw_index in 0..6 {
             if rot6_left(e_canon, yaw_index) == e_target
                 && rot6_left(v_canon, yaw_index) == v_target
@@ -128,7 +127,7 @@ pub fn resolve_dual_blob_variant(
 
     // Fallback: drop extra L-L corner nicks to flush W-W vertices
     let v_flush = ww_vertex_mask(e_target);
-    for (variant_index, &(e_canon, v_canon)) in CANONICAL_DUAL_BLOB_SPECS.iter().enumerate().skip(4) {
+    for (variant_index, &(e_canon, v_canon)) in CANONICAL_DUAL_BLOB_SPECS.iter().enumerate().skip(2) {
         for yaw_index in 0..6 {
             if rot6_left(e_canon, yaw_index) == e_target
                 && rot6_left(v_canon, yaw_index) == v_flush
@@ -141,7 +140,7 @@ pub fn resolve_dual_blob_variant(
     // Fallback for rare 1-hex-wide land bridge (WLLWLL, 2 opposite W edges): use double bends
     for yaw_index in 0..6 {
         if rot6_left(0b00_1001, yaw_index) == e_target {
-            return (21, yaw_index);
+            return (19, yaw_index);
         }
     }
     (FULL_LAND_VARIANTS[0], 0)
@@ -190,12 +189,18 @@ pub fn validate_connectivity(cells: &[HexCell]) -> Result<(), String> {
                 cell.q, cell.r, cell.yaw_index
             ));
         }
+        if cell.variant_index >= FEATURE_VARIANT_START {
+            continue;
+        }
         if by_coord.insert((cell.q, cell.r), cell).is_some() {
             return Err(format!("duplicate hex coordinate ({}, {})", cell.q, cell.r));
         }
     }
 
     for cell in cells {
+        if cell.variant_index >= FEATURE_VARIANT_START {
+            continue;
+        }
         let a = tile_connectivity(cell.variant_index, cell.yaw_index);
         for (dir, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
             let ncoord = (cell.q + dq, cell.r + dr);
@@ -238,14 +243,14 @@ pub fn assert_valid_connectivity(cells: &[HexCell]) {
     }
 }
 
-/// Build a pointy-top axial hex grid of `radius` using the procedural mangrove world.
+/// Build an axial hex grid of `radius` using the procedural dual-blob world.
 pub fn build_river_grid(radius: i32) -> Vec<HexCell> {
     let mut world = ProceduralWorld::default();
     world.extend_radius(radius);
     world.cells().to_vec()
 }
 
-/// Build a pointy-top axial hex grid of `radius` using the open water tile.
+/// Build an axial hex grid of `radius` using the open water tile.
 pub fn build_water_grid(radius: i32) -> Vec<HexCell> {
     let sqrt3 = 3.0f32.sqrt();
     let mut cells = Vec::new();
@@ -279,7 +284,7 @@ pub fn build_water_grid(radius: i32) -> Vec<HexCell> {
     cells
 }
 
-/// Build a pointy-top axial hex grid of `radius` using the debug colored primitive tile.
+/// Build an axial hex grid of `radius` using the debug colored primitive tile.
 pub fn build_debug_grid(radius: i32) -> Vec<HexCell> {
     let sqrt3 = 3.0f32.sqrt();
     let mut cells = Vec::new();
@@ -378,7 +383,7 @@ mod tests {
 
     #[test]
     fn all_dual_blob_specs_resolve_and_roundtrip() {
-        for &(e_canon, v_canon) in CANONICAL_DUAL_BLOB_SPECS.iter().skip(4) {
+        for &(e_canon, v_canon) in CANONICAL_DUAL_BLOB_SPECS.iter().skip(2) {
             for yaw in 0..6 {
                 let e_rot = rot6_left(e_canon, yaw);
                 let v_rot = rot6_left(v_canon, yaw);
@@ -403,7 +408,7 @@ mod tests {
             .all(|c| c.variant_index < TILE_VARIANT_DIRS.len() && c.yaw_index < 6));
         assert!(cells.iter().any(|c| c.variant_index == WATER_VARIANT_INDEX));
         assert!(cells.iter().any(|c| FULL_LAND_VARIANTS.contains(&c.variant_index)));
-        assert!(cells.iter().any(|c| c.variant_index >= 4 && c.variant_index < DEBUG_VARIANT_INDEX));
+        assert!(cells.iter().any(|c| c.variant_index >= 2 && c.variant_index < DEBUG_VARIANT_INDEX));
         assert_valid_connectivity(&cells);
 
         let summary = summarize_used_tiles(&cells);
@@ -423,6 +428,7 @@ mod tests {
         let snapshot: std::collections::HashMap<(i32, i32), (usize, usize)> = world
             .cells()
             .iter()
+            .filter(|c| c.variant_index < FEATURE_VARIANT_START)
             .map(|c| ((c.q, c.r), (c.variant_index, c.yaw_index)))
             .collect();
 
@@ -439,16 +445,22 @@ mod tests {
         assert!(world.extend_for_view(1280.0, 720.0, 24.0, sin_p, 0.4, [1800.0, -900.0]));
         assert!(world.cells().len() > panned_count);
 
-        // No duplicate coordinates and previously generated tiles remain identical
+        // No duplicate terrain coordinates, previously generated tiles remain identical, and feature overlays are present
         let mut seen = std::collections::HashSet::new();
+        let mut feature_count = 0usize;
         for c in world.cells() {
-            assert!(seen.insert((c.q, c.r)), "duplicate cell ({}, {})", c.q, c.r);
             assert!(c.variant_index < TILE_VARIANT_DIRS.len());
             assert!(c.yaw_index < 6);
+            if c.variant_index >= FEATURE_VARIANT_START {
+                feature_count += 1;
+                continue;
+            }
+            assert!(seen.insert((c.q, c.r)), "duplicate cell ({}, {})", c.q, c.r);
             if let Some(&(v, y)) = snapshot.get(&(c.q, c.r)) {
                 assert_eq!((c.variant_index, c.yaw_index), (v, y));
             }
         }
+        assert!(feature_count > 0, "expected feature overlays in procedural world");
         assert_valid_connectivity(world.cells());
     }
 

@@ -1,8 +1,14 @@
 use std::collections::HashSet;
 
 use super::{resolve_dual_blob_variant, ww_vertex_mask, HexCell, HEX_DIRS};
+use crate::renderer::{
+    mesh3d::GLB_TO_WORLD_SCALE,
+    FEATURE_VARIANT_COUNT, FEATURE_VARIANT_START, FULL_LAND_VARIANTS,
+};
 
 const DEFAULT_SEED: u64 = 0x4D41_4E47_524F_5645; // "MANGROVE"
+// Dual-blob full-land surface height (GROUND_Y = 0.28 + align_y_offset = 0.6376444) in world units.
+const LAND_SURFACE_WORLD_Y: f32 = (0.28 + 0.6376444) * GLB_TO_WORLD_SCALE;
 
 #[inline]
 fn splitmix64(mut x: u64) -> u64 {
@@ -177,6 +183,53 @@ impl ProceduralWorld {
         }
     }
 
+    fn push_cell_and_overlays(&mut self, q: i32, r: i32) {
+        let cell = self.resolve_cell(q, r);
+        let variant_index = cell.variant_index;
+        let cx = cell.world_pos[0];
+        let cz = cell.world_pos[2];
+        self.cells.push(cell);
+
+        if !FULL_LAND_VARIANTS.contains(&variant_index) {
+            return;
+        }
+
+        // Smooth forest-density noise drives 0..=3 extra Vachellia tortilis overlays per full-land hex.
+        let density = fbm2(
+            cx as f64 * 0.12 + 31.7,
+            cz as f64 * 0.12 - 19.3,
+            self.seed ^ 0xF1,
+            2,
+        );
+        let tree_count = if density < -0.15 {
+            0
+        } else if density < 0.15 {
+            1
+        } else if density < 0.40 {
+            2
+        } else {
+            3
+        };
+
+        let base_h = hash_2d(q, r, self.seed ^ 0x5452_4545);
+        for i in 0..tree_count {
+            let h = splitmix64(base_h ^ (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let ang = ((h & 0xFFFF) as f32 / 65536.0) * std::f32::consts::TAU;
+            let rad = 0.15 + (((h >> 16) & 0xFFFF) as f32 / 65536.0) * 0.48;
+            let (s, c) = ang.sin_cos();
+            let variant = FEATURE_VARIANT_START + (((h >> 32) as usize) % FEATURE_VARIANT_COUNT);
+            let yaw = ((h >> 40) as usize) % 6;
+            self.cells.push(HexCell {
+                q,
+                r,
+                world_pos: [cx + c * rad, LAND_SURFACE_WORLD_Y, cz + s * rad],
+                variant_index: variant,
+                yaw_index: yaw,
+                caster_height: 1.0,
+            });
+        }
+    }
+
     /// Ensure all hexes within `radius` around `(0, 0)` are generated.
     /// Returns `true` if any new cells were added.
     pub fn extend_radius(&mut self, radius: i32) -> bool {
@@ -186,7 +239,7 @@ impl ProceduralWorld {
             let r2 = radius.min(-q + radius);
             for r in r1..=r2 {
                 if self.generated.insert((q, r)) {
-                    self.cells.push(self.resolve_cell(q, r));
+                    self.push_cell_and_overlays(q, r);
                     added = true;
                 }
             }
@@ -258,7 +311,7 @@ impl ProceduralWorld {
                     && wz <= wz_max
                     && self.generated.insert((q, r))
                 {
-                    self.cells.push(self.resolve_cell(q, r));
+                    self.push_cell_and_overlays(q, r);
                     added = true;
                 }
             }
