@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -429,6 +429,7 @@ fn dual_blob_height(seed: u64, x: f64, z: f64, edge_mask: u8, vert_mask: u8, apo
 pub struct ProceduralWorld {
     params: ProceduralParams,
     generated: HashSet<(i32, i32)>,
+    resolved_tiles: HashMap<(i32, i32), (usize, usize)>,
     cells: Vec<HexCell>,
 }
 
@@ -443,6 +444,7 @@ impl ProceduralWorld {
         Self {
             params,
             generated: HashSet::new(),
+            resolved_tiles: HashMap::new(),
             cells: Vec::new(),
         }
     }
@@ -500,19 +502,27 @@ impl ProceduralWorld {
         vm
     }
 
-    fn resolve_cell(&self, q: i32, r: i32) -> HexCell {
-        let sqrt3 = 3.0f32.sqrt();
-        let x = sqrt3 * (q as f32 + r as f32 * 0.5);
-        let z = -1.5 * r as f32;
+    fn resolve_tile(&mut self, q: i32, r: i32) -> (usize, usize) {
+        if let Some(&resolved) = self.resolved_tiles.get(&(q, r)) {
+            return resolved;
+        }
         let pick = hash_2d(q, r, self.params.seed) as usize;
-
-        let (variant_index, yaw_index) = if self.is_water(q, r) {
+        let resolved = if self.is_water(q, r) {
             resolve_dual_blob_variant(63, 63, pick)
         } else {
             let edge_mask = self.water_mask(q, r);
             let vert_mask = ww_vertex_mask(edge_mask) | self.corner_nick_mask(q, r, edge_mask);
             resolve_dual_blob_variant(edge_mask, vert_mask, pick)
         };
+        self.resolved_tiles.insert((q, r), resolved);
+        resolved
+    }
+
+    fn resolve_cell(&mut self, q: i32, r: i32) -> HexCell {
+        let sqrt3 = 3.0f32.sqrt();
+        let x = sqrt3 * (q as f32 + r as f32 * 0.5);
+        let z = -1.5 * r as f32;
+        let (variant_index, yaw_index) = self.resolve_tile(q, r);
 
         HexCell {
             q,
@@ -571,37 +581,173 @@ impl ProceduralWorld {
         Some((wx, wz, prio))
     }
 
-    fn is_candidate_accepted<F>(&self, gx: i32, gz: i32, wx: f64, wz: f64, prio: u64, min_dist: f64, candidate: F) -> bool
+    fn valid_acacia_candidate(&mut self, gx: i32, gz: i32) -> Option<(f64, f64, u64, ())> {
+        let (wx, wz, prio) = self.tree_candidate(gx, gz)?;
+        let (nq, nr) = world_to_nearest_hex(wx, wz);
+        let (variant_index, _) = self.resolve_tile(nq, nr);
+        if !FULL_LAND_VARIANTS.contains(&variant_index) {
+            return None;
+        }
+        Some((wx, wz, prio, ()))
+    }
+
+    fn valid_mangrove_candidate(&mut self, gx: i32, gz: i32) -> Option<(f64, f64, u64, f64)> {
+        let (wx, wz, prio) = self.mangrove_candidate(gx, gz)?;
+        let (nq, nr) = world_to_nearest_hex(wx, wz);
+        let (variant_index, yaw_index) = self.resolve_tile(nq, nr);
+        if !(2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) {
+            return None;
+        }
+        let (edge_mask, vert_mask) = CANONICAL_DUAL_BLOB_SPECS[variant_index];
+        let tile_seed = 1 + edge_mask as u64 * 137 + vert_mask as u64 * 251;
+        let (cx, cz) = hex_center_f64(nq, nr);
+        let inv_scale = 1.0 / GLB_TO_WORLD_SCALE as f64;
+        let theta = (yaw_index as f64) * std::f64::consts::FRAC_PI_3;
+        let (sin_t, cos_t) = theta.sin_cos();
+        let dx = (wx - cx) * inv_scale;
+        let dz = (wz - cz) * inv_scale;
+        let lx = dx * cos_t + dz * sin_t;
+        let lz = -dx * sin_t + dz * cos_t;
+        let py_glb = dual_blob_height(tile_seed, lx, lz, edge_mask, vert_mask, GLB_APOTHEM);
+        if py_glb < self.params.mangrove_min_height || py_glb > self.params.mangrove_max_height {
+            return None;
+        }
+        Some((wx, wz, prio, py_glb))
+    }
+
+    /// Multi-round deterministic local Poisson-disc selection over `[gx_min..=gx_max, gz_min..=gz_max]`.
+    /// Each round adds candidates not blocked by any already-accepted or higher-priority undecided neighbor
+    /// within `min_dist`, avoiding single-pass dead-neighbor blocking while staying order-independent.
+    fn select_poisson_patch<T, F>(
+        &mut self,
+        gx_min: i32,
+        gx_max: i32,
+        gz_min: i32,
+        gz_max: i32,
+        min_dist: f64,
+        mut eval_candidate: F,
+    ) -> Vec<(f64, f64, u64, T)>
     where
-        F: Fn(&Self, i32, i32) -> Option<(f64, f64, u64)>,
+        F: FnMut(&mut Self, i32, i32) -> Option<(f64, f64, u64, T)>,
     {
+        const ROUNDS: i32 = 3;
+        const UNDECIDED: u8 = 0;
+        const ACCEPTED: u8 = 1;
+        const REJECTED: u8 = 2;
+
+        let pad = 2 * ROUNDS;
+        let x0 = gx_min - pad;
+        let z0 = gz_min - pad;
+        let w = (gx_max - gx_min + 1 + 2 * pad) as usize;
+        let h = (gz_max - gz_min + 1 + 2 * pad) as usize;
         let min_d2 = min_dist * min_dist;
-        for dx in -2..=2 {
-            for dz in -2..=2 {
-                if dx == 0 && dz == 0 {
-                    continue;
+
+        let mut candidates: Vec<Option<(f64, f64, u64, T)>> = Vec::with_capacity(w * h);
+        let mut state: Vec<u8> = Vec::with_capacity(w * h);
+        for iz in 0..h {
+            for ix in 0..w {
+                let c = eval_candidate(self, x0 + ix as i32, z0 + iz as i32);
+                state.push(if c.is_some() { UNDECIDED } else { REJECTED });
+                candidates.push(c);
+            }
+        }
+
+        let mut newly_accepted = Vec::new();
+        for round in 0..ROUNDS {
+            let margin = 2 * (ROUNDS - 1 - round);
+            let ix_start = (pad - margin) as usize;
+            let ix_end = w - (pad - margin) as usize;
+            let iz_start = (pad - margin) as usize;
+            let iz_end = h - (pad - margin) as usize;
+
+            newly_accepted.clear();
+            for iz in iz_start..iz_end {
+                for ix in ix_start..ix_end {
+                    let idx = iz * w + ix;
+                    if state[idx] != UNDECIDED {
+                        continue;
+                    }
+                    let (wx, wz, prio, _) = candidates[idx].as_ref().unwrap();
+                    let gx = x0 + ix as i32;
+                    let gz = z0 + iz as i32;
+                    let mut blocked = false;
+                    'nbr: for dz in -2..=2isize {
+                        for dx in -2..=2isize {
+                            if dx == 0 && dz == 0 {
+                                continue;
+                            }
+                            let nidx = ((iz as isize + dz) as usize) * w + (ix as isize + dx) as usize;
+                            if state[nidx] != UNDECIDED {
+                                continue;
+                            }
+                            let (nx, nz, n_prio, _) = candidates[nidx].as_ref().unwrap();
+                            let ddx = wx - nx;
+                            let ddz = wz - nz;
+                            if ddx * ddx + ddz * ddz < min_d2
+                                && (*n_prio > *prio
+                                    || (*n_prio == *prio && (gx + dx as i32, gz + dz as i32) > (gx, gz)))
+                            {
+                                blocked = true;
+                                break 'nbr;
+                            }
+                        }
+                    }
+                    if !blocked {
+                        newly_accepted.push(idx);
+                    }
                 }
-                let nx_cell = gx + dx;
-                let nz_cell = gz + dz;
-                let Some((nx, nz, n_prio)) = candidate(self, nx_cell, nz_cell) else {
-                    continue;
-                };
-                let ddx = wx - nx;
-                let ddz = wz - nz;
-                if ddx * ddx + ddz * ddz < min_d2
-                    && (n_prio > prio || (n_prio == prio && (nx_cell, nz_cell) > (gx, gz)))
-                {
-                    return false;
+            }
+
+            for &idx in &newly_accepted {
+                state[idx] = ACCEPTED;
+                let ix = idx % w;
+                let iz = idx / w;
+                let (wx, wz, _, _) = candidates[idx].as_ref().unwrap();
+                let (wx, wz) = (*wx, *wz);
+                for dz in -2..=2isize {
+                    for dx in -2..=2isize {
+                        if dx == 0 && dz == 0 {
+                            continue;
+                        }
+                        let nix = ix as isize + dx;
+                        let niz = iz as isize + dz;
+                        if nix < 0 || niz < 0 || nix >= w as isize || niz >= h as isize {
+                            continue;
+                        }
+                        let nidx = (niz as usize) * w + (nix as usize);
+                        if state[nidx] != UNDECIDED {
+                            continue;
+                        }
+                        let (nx, nz, _, _) = candidates[nidx].as_ref().unwrap();
+                        let ddx = wx - nx;
+                        let ddz = wz - nz;
+                        if ddx * ddx + ddz * ddz < min_d2 {
+                            state[nidx] = REJECTED;
+                        }
+                    }
                 }
             }
         }
-        true
+
+        let mut out = Vec::new();
+        for gz in gz_min..=gz_max {
+            let iz = (gz - z0) as usize;
+            for gx in gx_min..=gx_max {
+                let ix = (gx - x0) as usize;
+                let idx = iz * w + ix;
+                if state[idx] == ACCEPTED {
+                    if let Some(c) = candidates[idx].take() {
+                        out.push(c);
+                    }
+                }
+            }
+        }
+        out
     }
 
     fn push_cell_and_overlays(&mut self, q: i32, r: i32) {
         let cell = self.resolve_cell(q, r);
         let variant_index = cell.variant_index;
-        let yaw_index = cell.yaw_index;
         self.cells.push(cell);
 
         let (cx, cz) = hex_center_f64(q, r);
@@ -615,37 +761,31 @@ impl ProceduralWorld {
             let gz_min = (vc - span).floor() as i32;
             let gz_max = (vc + span).floor() as i32;
 
-            for gx in gx_min..=gx_max {
-                for gz in gz_min..=gz_max {
-                    let Some((wx, wz, prio)) = self.tree_candidate(gx, gz) else {
-                        continue;
-                    };
-                    if world_to_nearest_hex(wx, wz) != (q, r) {
-                        continue;
-                    }
-                    if !self.is_candidate_accepted(gx, gz, wx, wz, prio, min_dist, Self::tree_candidate) {
-                        continue;
-                    }
-                    let hv = splitmix64(prio ^ 0xA24B_AED4_963E_E407);
-                    let variant = ACACIA_FEATURE_START + (((hv >> 32) as usize) % ACACIA_FEATURE_COUNT);
-                    let yaw = ((hv >> 40) as usize) % 6;
-                    self.cells.push(HexCell {
-                        q,
-                        r,
-                        world_pos: [wx as f32, LAND_SURFACE_WORLD_Y, wz as f32],
-                        variant_index: variant,
-                        yaw_index: yaw,
-                        caster_height: 1.0,
-                    });
+            let accepted = self.select_poisson_patch(
+                gx_min,
+                gx_max,
+                gz_min,
+                gz_max,
+                min_dist,
+                Self::valid_acacia_candidate,
+            );
+            for (wx, wz, prio, ()) in accepted {
+                if world_to_nearest_hex(wx, wz) != (q, r) {
+                    continue;
                 }
+                let hv = splitmix64(prio ^ 0xA24B_AED4_963E_E407);
+                let variant = ACACIA_FEATURE_START + (((hv >> 32) as usize) % ACACIA_FEATURE_COUNT);
+                let yaw = ((hv >> 40) as usize) % 6;
+                self.cells.push(HexCell {
+                    q,
+                    r,
+                    world_pos: [wx as f32, LAND_SURFACE_WORLD_Y, wz as f32],
+                    variant_index: variant,
+                    yaw_index: yaw,
+                    caster_height: 1.0,
+                });
             }
         } else if (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) {
-            let (edge_mask, vert_mask) = CANONICAL_DUAL_BLOB_SPECS[variant_index];
-            let tile_seed = 1 + edge_mask as u64 * 137 + vert_mask as u64 * 251;
-            let inv_scale = 1.0 / GLB_TO_WORLD_SCALE as f64;
-            let theta = (yaw_index as f64) * std::f64::consts::FRAC_PI_3;
-            let (sin_t, cos_t) = theta.sin_cos();
-
             let cell_size = self.params.mangrove_cell_size();
             let min_dist = self.params.mangrove_min_dist.max(0.05);
             let (uc, vc) = world_to_grid(cx, cz, cell_size, MANGROVE_GRID_ANGLE);
@@ -655,38 +795,30 @@ impl ProceduralWorld {
             let gz_min = (vc - span).floor() as i32;
             let gz_max = (vc + span).floor() as i32;
 
-            for gx in gx_min..=gx_max {
-                for gz in gz_min..=gz_max {
-                    let Some((wx, wz, prio)) = self.mangrove_candidate(gx, gz) else {
-                        continue;
-                    };
-                    if world_to_nearest_hex(wx, wz) != (q, r) {
-                        continue;
-                    }
-                    if !self.is_candidate_accepted(gx, gz, wx, wz, prio, min_dist, Self::mangrove_candidate) {
-                        continue;
-                    }
-                    let dx = (wx - cx) * inv_scale;
-                    let dz = (wz - cz) * inv_scale;
-                    let lx = dx * cos_t + dz * sin_t;
-                    let lz = -dx * sin_t + dz * cos_t;
-                    let py_glb = dual_blob_height(tile_seed, lx, lz, edge_mask, vert_mask, GLB_APOTHEM);
-                    if py_glb < self.params.mangrove_min_height || py_glb > self.params.mangrove_max_height {
-                        continue;
-                    }
-                    let wy = (py_glb as f32 + ALIGN_Y_OFFSET) * GLB_TO_WORLD_SCALE;
-                    let hv = splitmix64(prio ^ 0x5B2E_1C3A_8F0D_9417);
-                    let variant = MANGROVE_FEATURE_START + (((hv >> 32) as usize) % MANGROVE_FEATURE_COUNT);
-                    let yaw = ((hv >> 40) as usize) % 6;
-                    self.cells.push(HexCell {
-                        q,
-                        r,
-                        world_pos: [wx as f32, wy, wz as f32],
-                        variant_index: variant,
-                        yaw_index: yaw,
-                        caster_height: 1.0,
-                    });
+            let accepted = self.select_poisson_patch(
+                gx_min,
+                gx_max,
+                gz_min,
+                gz_max,
+                min_dist,
+                Self::valid_mangrove_candidate,
+            );
+            for (wx, wz, prio, py_glb) in accepted {
+                if world_to_nearest_hex(wx, wz) != (q, r) {
+                    continue;
                 }
+                let wy = (py_glb as f32 + ALIGN_Y_OFFSET) * GLB_TO_WORLD_SCALE;
+                let hv = splitmix64(prio ^ 0x5B2E_1C3A_8F0D_9417);
+                let variant = MANGROVE_FEATURE_START + (((hv >> 32) as usize) % MANGROVE_FEATURE_COUNT);
+                let yaw = ((hv >> 40) as usize) % 6;
+                self.cells.push(HexCell {
+                    q,
+                    r,
+                    world_pos: [wx as f32, wy, wz as f32],
+                    variant_index: variant,
+                    yaw_index: yaw,
+                    caster_height: 1.0,
+                });
             }
         }
     }
@@ -924,6 +1056,33 @@ mod tests {
         assert!(
             world.cells().iter().all(|c| c.variant_index < FEATURE_VARIANT_START),
             "expected zero trees when densities are 0.0"
+        );
+    }
+
+    #[test]
+    fn high_mangrove_density_increases_shoreline_trees() {
+        let mut default_world = ProceduralWorld::default();
+        default_world.extend_radius(10);
+        let default_mangroves = default_world
+            .cells()
+            .iter()
+            .filter(|c| (MANGROVE_FEATURE_START..MANGROVE_FEATURE_START + MANGROVE_FEATURE_COUNT).contains(&c.variant_index))
+            .count();
+
+        let mut dense_params = ProceduralParams::default();
+        dense_params.mangrove_density_min = 1.0;
+        dense_params.mangrove_density_max = 1.0;
+        let mut dense_world = ProceduralWorld::with_params(dense_params);
+        dense_world.extend_radius(10);
+        let dense_mangroves = dense_world
+            .cells()
+            .iter()
+            .filter(|c| (MANGROVE_FEATURE_START..MANGROVE_FEATURE_START + MANGROVE_FEATURE_COUNT).contains(&c.variant_index))
+            .count();
+
+        assert!(
+            dense_mangroves > default_mangroves * 3 / 2,
+            "expected dense mangroves ({dense_mangroves}) to be >1.5x default ({default_mangroves})"
         );
     }
 }
