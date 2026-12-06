@@ -1,7 +1,7 @@
 use std::{
     cell::RefCell,
     f32::consts::FRAC_PI_3,
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 use gltf::material::AlphaMode as GltfAlphaMode;
@@ -53,6 +53,10 @@ use super::{snap_shadow_bounds, MAX_SHADOW_MAP_SIZE, MIN_SHADOW_MAP_SIZE, TILE_V
 shader!(mesh3d);
 /// `.glb` tiles have center-to-side = 6.0 (width = 12.0), while world hex width is sqrt(3).
 pub const GLB_TO_WORLD_SCALE: f32 = 1.7320508075688772 / 12.0;
+
+/// Conservative GLB-space AABB used to test visibility before a variant's `.glb` is loaded.
+const UNLOADED_VARIANT_BOUNDS_MIN: [f32; 3] = [-8.0, -4.0, -8.0];
+const UNLOADED_VARIANT_BOUNDS_MAX: [f32; 3] = [8.0, 24.0, 8.0];
 
 #[repr(C)]
 #[derive(Clone, Copy, BufferContents, Vertex)]
@@ -169,10 +173,17 @@ pub struct Mesh3dRenderer {
     depth_buffer: RefCell<Option<Arc<ImageView>>>,
     cached_shadow_key: RefCell<Option<([[f32; 4]; 4], [u32; 2], u64)>>,
     cached_set1: RefCell<Option<CachedSet1>>,
-    merged_vb: Subbuffer<[Mesh3dVertex]>,
-    merged_ib: Subbuffer<[u32]>,
-    mat_ds: Arc<DescriptorSet>,
-    variants: Vec<Mesh3dVariant>,
+    glb_root: PathBuf,
+    set2_mat_layout: Arc<DescriptorSetLayout>,
+    tex_sampler: Arc<Sampler>,
+    merged_vertices: Vec<Mesh3dVertex>,
+    merged_indices: Vec<u32>,
+    materials: Vec<Mesh3dMaterial>,
+    base_textures: Vec<Arc<ImageView>>,
+    merged_vb: Option<Subbuffer<[Mesh3dVertex]>>,
+    merged_ib: Option<Subbuffer<[u32]>>,
+    mat_ds: Option<Arc<DescriptorSet>>,
+    variants: Vec<Option<Mesh3dVariant>>,
 }
 
 #[derive(Clone, Copy)]
@@ -939,25 +950,45 @@ impl Mesh3dRenderer {
         )?;
 
         let glb_root = asset_root.join(subdir);
-        let mut variants = Vec::with_capacity(TILE_VARIANT_DIRS.len());
-        let mut merged_vertices = Vec::new();
-        let mut merged_indices = Vec::new();
-        let mut materials = Vec::new();
-        let mut base_textures = vec![white_view.clone()];
-        for &name in &TILE_VARIANT_DIRS {
-            let glb_path = glb_root.join(format!("{name}.glb"));
-            variants.push(load_glb_variant(
-                context,
-                commands,
-                &glb_path,
-                &white_view,
-                &mut merged_vertices,
-                &mut merged_indices,
-                &mut materials,
-                &mut base_textures,
-            )?);
+        let variants = (0..TILE_VARIANT_DIRS.len()).map(|_| None).collect();
+
+        Ok(Self {
+            shadow_cull_none,
+            main_cull_back,
+            main_cull_none,
+            pipeline_layout,
+            shadow_map_view,
+            shadow_sampler,
+            dummy_caster_shadow,
+            caster_shadow_sampler,
+            proj_sampler,
+            proj_linear_sampler,
+            white_view: white_view.clone(),
+            depth_buffer: RefCell::new(None),
+            cached_shadow_key: RefCell::new(None),
+            cached_set1: RefCell::new(None),
+            glb_root,
+            set2_mat_layout,
+            tex_sampler,
+            merged_vertices: Vec::new(),
+            merged_indices: Vec::new(),
+            materials: Vec::new(),
+            base_textures: vec![white_view],
+            merged_vb: None,
+            merged_ib: None,
+            mat_ds: None,
+            variants,
+        })
+    }
+
+    fn rebuild_gpu_mesh_state(&mut self, context: &Context) -> Result {
+        if self.merged_vertices.is_empty() || self.merged_indices.is_empty() {
+            self.merged_vb = None;
+            self.merged_ib = None;
+            self.mat_ds = None;
+            return Ok(());
         }
-        let merged_vb = Buffer::from_iter(
+        self.merged_vb = Some(Buffer::from_iter(
             &context.memory_allocator,
             &BufferCreateInfo {
                 usage: BufferUsage::VERTEX_BUFFER,
@@ -968,9 +999,9 @@ impl Mesh3dRenderer {
                     | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
                 ..default()
             },
-            merged_vertices,
-        )?;
-        let merged_ib = Buffer::from_iter(
+            self.merged_vertices.iter().copied(),
+        )?);
+        self.merged_ib = Some(Buffer::from_iter(
             &context.memory_allocator,
             &BufferCreateInfo {
                 usage: BufferUsage::INDEX_BUFFER,
@@ -981,10 +1012,10 @@ impl Mesh3dRenderer {
                     | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
                 ..default()
             },
-            merged_indices,
-        )?;
-        if materials.is_empty() {
-            materials.push(Mesh3dMaterial {
+            self.merged_indices.iter().copied(),
+        )?);
+        if self.materials.is_empty() {
+            self.materials.push(Mesh3dMaterial {
                 base_color: [1.0; 4],
                 alpha_cutoff: 0.5,
                 is_masked: 0,
@@ -992,22 +1023,26 @@ impl Mesh3dRenderer {
                 _pad: 0,
             });
         }
-        let mat_buf = from_iter(context, BufferUsage::STORAGE_BUFFER, materials)?;
+        let mat_buf = from_iter(
+            context,
+            BufferUsage::STORAGE_BUFFER,
+            self.materials.iter().copied(),
+        )?;
         let base_tex_infos: Vec<DescriptorImageInfo<'_>> = (0..256usize)
             .map(|i| DescriptorImageInfo {
-                image_view: Some(base_textures.get(i).unwrap_or(&white_view)),
+                image_view: Some(self.base_textures.get(i).unwrap_or(&self.white_view)),
                 ..default()
             })
             .collect();
-        let mat_ds = DescriptorSet::new(
+        self.mat_ds = Some(DescriptorSet::new(
             &context.descriptor_set_allocator,
-            &set2_mat_layout,
+            &self.set2_mat_layout,
             &[
                 WriteDescriptorSet::image_array(0, 0, &base_tex_infos),
                 WriteDescriptorSet::image(
                     1,
                     &DescriptorImageInfo {
-                        sampler: Some(&tex_sampler),
+                        sampler: Some(&self.tex_sampler),
                         ..default()
                     },
                 ),
@@ -1021,28 +1056,46 @@ impl Mesh3dRenderer {
                 ),
             ],
             &[],
-        )?;
+        )?);
+        Ok(())
+    }
 
-        Ok(Self {
-            shadow_cull_none,
-            main_cull_back,
-            main_cull_none,
-            pipeline_layout,
-            shadow_map_view,
-            shadow_sampler,
-            dummy_caster_shadow,
-            caster_shadow_sampler,
-            proj_sampler,
-            proj_linear_sampler,
-            white_view,
-            depth_buffer: RefCell::new(None),
-            cached_shadow_key: RefCell::new(None),
-            cached_set1: RefCell::new(None),
-            merged_vb,
-            merged_ib,
-            mat_ds,
-            variants,
-        })
+    fn ensure_visible_variants(
+        &mut self,
+        context: &Context,
+        commands: &mut Commands,
+        cells: &[Mesh3dCell],
+        glb_to_world: f32,
+        view_proj: [[f32; 4]; 4],
+        shadow_view_proj: Option<[[f32; 4]; 4]>,
+    ) -> Result {
+        let loaded: Vec<bool> = self.variants.iter().map(Option::is_some).collect();
+        let needed = collect_unloaded_visible_variants(
+            &loaded,
+            cells,
+            glb_to_world,
+            view_proj,
+            shadow_view_proj,
+        );
+        if needed.is_empty() {
+            return Ok(());
+        }
+        for variant_idx in needed {
+            let name = TILE_VARIANT_DIRS[variant_idx];
+            let glb_path = self.glb_root.join(format!("{name}.glb"));
+            let variant = load_glb_variant(
+                context,
+                commands,
+                &glb_path,
+                &self.white_view,
+                &mut self.merged_vertices,
+                &mut self.merged_indices,
+                &mut self.materials,
+                &mut self.base_textures,
+            )?;
+            self.variants[variant_idx] = Some(variant);
+        }
+        self.rebuild_gpu_mesh_state(context)
     }
 
     pub fn depth_view(&self) -> Option<Arc<ImageView>> {
@@ -1059,7 +1112,7 @@ impl Mesh3dRenderer {
         let mut buckets: Vec<Vec<(f32, Mesh3dInstance)>> = vec![Vec::new(); self.variants.len()];
         let mut total = 0usize;
         for cell in cells {
-            let Some(variant) = self.variants.get(cell.variant_index) else {
+            let Some(Some(variant)) = self.variants.get(cell.variant_index) else {
                 continue;
             };
             let yaw_radians = -(cell.yaw_index as f32) * FRAC_PI_3;
@@ -1121,7 +1174,7 @@ impl Mesh3dRenderer {
     }
 
     pub fn render(
-        &self,
+        &mut self,
         context: &Context,
         commands: &mut Commands,
         target: Arc<ImageView>,
@@ -1156,6 +1209,20 @@ impl Mesh3dRenderer {
             slot.clone()
         };
 
+        let shadow_key = (uniforms.shadow_view_proj, shadow_extent, scene_key);
+        let shadow_stale = *self.cached_shadow_key.borrow() != Some(shadow_key);
+        let run_shadow_pass =
+            uniforms.lighting_mode >= 2 && uniforms.use_caster_shadow == 0 && shadow_stale;
+
+        self.ensure_visible_variants(
+            context,
+            commands,
+            cells,
+            uniforms.glb_to_world,
+            uniforms.view_proj,
+            run_shadow_pass.then_some(uniforms.shadow_view_proj),
+        )?;
+
         let (main_instance_vb, main_ranges) =
             self.build_culled_instances(context, cells, uniforms.glb_to_world, uniforms.view_proj)?;
 
@@ -1173,9 +1240,7 @@ impl Mesh3dRenderer {
         )?;
 
         // Pass 1: Directional Shadow Map Pass (only when shadowed lighting is active, caster shadows are off, and cache is stale)
-        let shadow_key = (uniforms.shadow_view_proj, shadow_extent, scene_key);
-        let shadow_stale = *self.cached_shadow_key.borrow() != Some(shadow_key);
-        if uniforms.lighting_mode >= 2 && uniforms.use_caster_shadow == 0 && shadow_stale {
+        if run_shadow_pass {
             *self.cached_shadow_key.borrow_mut() = Some(shadow_key);
             commands
                 .begin_rendering(RenderingInfo {
@@ -1205,10 +1270,18 @@ impl Mesh3dRenderer {
                 uniforms.glb_to_world,
                 uniforms.shadow_view_proj,
             )?;
-            if let Some(inst_vb) = &shadow_instance_vb {
+            if let (Some(inst_vb), Some(merged_vb), Some(merged_ib), Some(mat_ds)) = (
+                &shadow_instance_vb,
+                &self.merged_vb,
+                &self.merged_ib,
+                &self.mat_ds,
+            ) {
                 let mut indirect_cmds = Vec::new();
                 for &(variant_idx, first_inst, inst_count) in &shadow_ranges {
-                    for prim in &self.variants[variant_idx].primitives {
+                    let Some(variant) = &self.variants[variant_idx] else {
+                        continue;
+                    };
+                    for prim in &variant.primitives {
                         indirect_cmds.push(DrawIndexedIndirectCommand {
                             index_count: prim.index_count,
                             instance_count: inst_count,
@@ -1233,10 +1306,10 @@ impl Mesh3dRenderer {
                             PipelineBindPoint::Graphics,
                             self.pipeline_layout.clone(),
                             2,
-                            self.mat_ds.clone(),
+                            mat_ds.clone(),
                         )?
-                        .bind_vertex_buffers(0, (self.merged_vb.clone(), inst_vb.clone()))?
-                        .bind_index_buffer(IndexBuffer::U32(self.merged_ib.clone()))?;
+                        .bind_vertex_buffers(0, (merged_vb.clone(), inst_vb.clone()))?
+                        .bind_index_buffer(IndexBuffer::U32(merged_ib.clone()))?;
                     unsafe {
                         commands.draw_indexed_indirect(indirect_buf)?;
                     }
@@ -1387,11 +1460,19 @@ impl Mesh3dRenderer {
                 .collect(),
             )?;
 
-        if let Some(inst_vb) = &main_instance_vb {
+        if let (Some(inst_vb), Some(merged_vb), Some(merged_ib), Some(mat_ds)) = (
+            &main_instance_vb,
+            &self.merged_vb,
+            &self.merged_ib,
+            &self.mat_ds,
+        ) {
             let mut cmds_back = Vec::new();
             let mut cmds_none = Vec::new();
             for &(variant_idx, first_inst, inst_count) in &main_ranges {
-                for prim in &self.variants[variant_idx].primitives {
+                let Some(variant) = &self.variants[variant_idx] else {
+                    continue;
+                };
+                for prim in &variant.primitives {
                     let cmd = DrawIndexedIndirectCommand {
                         index_count: prim.index_count,
                         instance_count: inst_count,
@@ -1411,10 +1492,10 @@ impl Mesh3dRenderer {
                     PipelineBindPoint::Graphics,
                     self.pipeline_layout.clone(),
                     0,
-                    (set0.clone(), shadow_set1.clone(), self.mat_ds.clone()),
+                    (set0.clone(), shadow_set1.clone(), mat_ds.clone()),
                 )?
-                .bind_vertex_buffers(0, (self.merged_vb.clone(), inst_vb.clone()))?
-                .bind_index_buffer(IndexBuffer::U32(self.merged_ib.clone()))?;
+                .bind_vertex_buffers(0, (merged_vb.clone(), inst_vb.clone()))?
+                .bind_index_buffer(IndexBuffer::U32(merged_ib.clone()))?;
             if !cmds_back.is_empty() {
                 let indirect_buf = from_iter(context, BufferUsage::INDIRECT_BUFFER, cmds_back)?;
                 commands.bind_pipeline_graphics(self.main_cull_back.clone())?;
@@ -1504,6 +1585,49 @@ fn aabb_intersects_clip_xy(
     max_x >= -1.0 && min_x <= 1.0 && max_y >= -1.0 && min_y <= 1.0
 }
 
+fn collect_unloaded_visible_variants(
+    loaded: &[bool],
+    cells: &[Mesh3dCell],
+    glb_to_world: f32,
+    view_proj: [[f32; 4]; 4],
+    shadow_view_proj: Option<[[f32; 4]; 4]>,
+) -> Vec<usize> {
+    let mut needed = vec![false; loaded.len()];
+    for cell in cells {
+        let idx = cell.variant_index;
+        if idx >= loaded.len() || loaded[idx] || needed[idx] {
+            continue;
+        }
+        let yaw_radians = -(cell.yaw_index as f32) * FRAC_PI_3;
+        let visible_main = aabb_intersects_clip_xy(
+            UNLOADED_VARIANT_BOUNDS_MIN,
+            UNLOADED_VARIANT_BOUNDS_MAX,
+            cell.world_pos,
+            yaw_radians,
+            glb_to_world,
+            view_proj,
+        );
+        let visible_shadow = shadow_view_proj.is_some_and(|svp| {
+            aabb_intersects_clip_xy(
+                UNLOADED_VARIANT_BOUNDS_MIN,
+                UNLOADED_VARIANT_BOUNDS_MAX,
+                cell.world_pos,
+                yaw_radians,
+                glb_to_world,
+                svp,
+            )
+        });
+        if visible_main || visible_shadow {
+            needed[idx] = true;
+        }
+    }
+    needed
+        .into_iter()
+        .enumerate()
+        .filter_map(|(idx, flag)| flag.then_some(idx))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1517,5 +1641,44 @@ mod tests {
         assert!(aabb_intersects_clip_xy(bmin, bmax, [1.4, 0.0, 0.0], 0.0, 0.5, vp));
         assert!(!aabb_intersects_clip_xy(bmin, bmax, [2.0, 0.0, 0.0], 0.0, 0.5, vp));
         assert!(!aabb_intersects_clip_xy(bmin, bmax, [0.0, -3.0, 0.0], 0.0, 0.5, vp));
+    }
+
+    #[test]
+    fn unloaded_visible_variants_filters_offscreen_and_loaded() {
+        let make_cell = |variant_index: usize, world_pos: [f32; 3]| Mesh3dCell {
+            variant_index,
+            world_pos,
+            yaw_index: 0,
+            proj_tex_ids: [0, 0],
+            proj_rect_a: [0.0; 4],
+            proj_rect_b: [0.0; 4],
+            proj_height_ids: [0, 0],
+            proj_shadow_ids: [0, 0],
+        };
+        let loaded = [false, true, false, false];
+        let cells = [
+            make_cell(0, [0.0, 0.0, 0.0]),   // visible in main
+            make_cell(1, [0.0, 0.0, 0.0]),   // already loaded
+            make_cell(2, [10.0, 0.0, 0.0]),  // offscreen in main, visible in shadow
+            make_cell(3, [-20.0, 0.0, 0.0]), // offscreen in both
+        ];
+        let main_vp = mat4_identity();
+        let mut shadow_vp = mat4_identity();
+        shadow_vp[3][0] = -10.0; // shifts x=10.0 to 0.0
+
+        assert_eq!(
+            collect_unloaded_visible_variants(&loaded, &cells, GLB_TO_WORLD_SCALE, main_vp, None),
+            vec![0]
+        );
+        assert_eq!(
+            collect_unloaded_visible_variants(
+                &loaded,
+                &cells,
+                GLB_TO_WORLD_SCALE,
+                main_vp,
+                Some(shadow_vp),
+            ),
+            vec![0, 2]
+        );
     }
 }

@@ -318,10 +318,11 @@ impl App {
             use_proj_sprites != 0,
         )?;
         let proj_tex_descs = (use_proj_sprites != 0).then(|| self.renderer.textures());
+        let scene_key = self.scene_key();
         let mesh3d = match effective_mode {
-            RendererMode::Mesh3d if use_source_3d => self.source_3d_renderer.as_ref().unwrap(),
-            RendererMode::Mesh3d => self.mesh3d_renderer.as_ref().unwrap(),
-            RendererMode::Impostor3d => self.impostor_renderer.as_ref().unwrap(),
+            RendererMode::Mesh3d if use_source_3d => self.source_3d_renderer.as_mut().unwrap(),
+            RendererMode::Mesh3d => self.mesh3d_renderer.as_mut().unwrap(),
+            RendererMode::Impostor3d => self.impostor_renderer.as_mut().unwrap(),
             _ => unreachable!(),
         };
         mesh3d.render(
@@ -331,7 +332,7 @@ impl App {
             &uniforms,
             shadow_size,
             &mesh_cells,
-            self.scene_key(),
+            scene_key,
             caster_shadow_buf.as_ref(),
             proj_tex_descs,
         )
@@ -471,8 +472,9 @@ impl App {
             frame.yaw_b_idx,
             use_proj,
         )?;
-        let impostor = self.impostor_renderer.as_ref().unwrap();
+        let scene_key = self.scene_key();
         let proj_tex_descs = use_proj.then(|| self.renderer.textures());
+        let impostor = self.impostor_renderer.as_mut().unwrap();
         impostor.render(
             context,
             commands,
@@ -480,7 +482,7 @@ impl App {
             &imp_uniforms,
             shadow_size,
             &mesh_cells,
-            self.scene_key(),
+            scene_key,
             caster_shadow_buf.as_ref(),
             proj_tex_descs,
         )?;
