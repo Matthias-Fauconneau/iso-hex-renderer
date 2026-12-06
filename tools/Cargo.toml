@@ -1,0 +1,11 @@
+[package]
+name = "asset-tools"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bytemuck = { version = "*", features = ["derive"] }
+clap = { version = "*", features = ["derive"] }
+image = { version = "*", default-features = false, features = ["png"] }
+ktx2 = "*"
+serde_json = "*"

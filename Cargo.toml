@@ -1,3 +1,6 @@
+[workspace]
+members = [".", "tools"]
+
 [package]
 name = "iso-hex-renderer"
 version = "0.1.0"
