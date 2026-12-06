@@ -1,5 +1,5 @@
 #!/usr/bin/env fish
-argparse 'a/all' 'c/changed' 'baker=' -- $argv; or exit $status
+argparse 'a/all' 'f/features' 'c/changed' 'baker=' -- $argv; or exit $status
 
 set -l self_script (realpath (status -f))
 set -l root (realpath (dirname $self_script)/..)
@@ -12,14 +12,27 @@ end
 set -l inputs
 if set -q _flag_all[1]
     set inputs $assets/3d/*.glb
+    if test -d $assets/3d/features
+        set -a inputs $assets/3d/features/*.glb
+    end
     if not set -q inputs[1]
         echo "Error: no .glb files found in $assets/3d" >&2
+        exit 1
+    end
+else if set -q _flag_features[1]
+    if not test -d $assets/3d/features
+        echo "Error: directory not found: $assets/3d/features" >&2
+        exit 1
+    end
+    set inputs $assets/3d/features/*.glb
+    if not set -q inputs[1]
+        echo "Error: no .glb files found in $assets/3d/features" >&2
         exit 1
     end
 else if set -q argv[1]
     set inputs $argv
 else
-    echo "Usage: "(status basename)" [--baker <path>] [--changed] (--all | <tile_or_glb>...)" >&2
+    echo "Usage: "(status basename)" [--baker <path>] [--changed] (--all | --features | <tile_or_glb>...)" >&2
     exit 1
 end
 
@@ -106,9 +119,23 @@ set -l skipped_count 0
 for input in $inputs
     set idx (math $idx + 1)
     set -l name (string replace -r '\.glb$' '' (basename $input))
+    set -l is_feature 0
+    if string match -q '*/features/*' -- (realpath -m -- $input); or string match -q 'features/*' -- $input
+        set is_feature 1
+    else if not test -f $assets/3d/$name.glb; and test -f $assets/3d/features/$name.glb
+        set is_feature 1
+    end
+
     set -l glb $assets/3d/$name.glb
     set -l impostor_glb $assets/impostors/$name.glb
     set -l target $assets/baked/$name
+    set -l fit_args
+    if test $is_feature -eq 1
+        set glb $assets/3d/features/$name.glb
+        set impostor_glb $assets/impostors/features/$name.glb
+        set target $assets/baked/features/$name
+        set fit_args --tight-fit
+    end
 
     if not test -f $glb
         echo "Error: missing source file $glb" >&2
@@ -152,13 +179,13 @@ for input in $inputs
     end
 
     # Fresh per-tile staging directory so leftovers never bleed across tiles
-    set -l tile_tmp $_oven_tmp/$name
+    set -l tile_tmp $_oven_tmp/$idx-$name
     mkdir -p $tile_tmp $target
     set -l base $tile_tmp/tile
 
     run $baker_bin $glb --ortho $view_args $light_args \
         --mode albedo --mode normals --mode world-y --mode shadow $extra_modes \
-        $extra_args \
+        $extra_args $fit_args \
         --output $base.ktx2 --scale "1/2/$scale" --world-y-scale $world_y_scale --resolution $res \
         --zstd --mipmap --mipmap-count 7 --mipmap-filter lanczos3 \
         --sun-view $sun --sun-resolution 1024 --sun-out $target

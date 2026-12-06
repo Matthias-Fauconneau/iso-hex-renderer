@@ -22,10 +22,12 @@ assets/source/<tile>.glb          # Original unoptimized full-detail meshes (6m 
          └─► assets/baked/<tile>/          # Compressed .ktx2 sprites, sun casters, & metadata
 ```
 
+Non-tile feature overlays follow the same layout under a `features/` subdirectory (`assets/3d/features/<name>.glb`, optional `assets/impostors/features/<name>.glb`, baked to `assets/baked/features/<name>/`) and are baked with `--tight-fit` so `baker` crops to the feature's projected AABB while preserving `--scale` texel density (`ppu = resolution * scale`).
+
 ## 2. Source Mesh Conventions (`assets/source/*.glb`)
 
 - **Generated with `ulam`**: All `.glb` geometry is synthesized from `.ulam` scripts in `ulam/` (never hand-patch `.glb` binaries).
-- **Metric scale**: Pointy-top hexes have center-to-side apothem `6.0` (`--scale "1/2/6"` in `scripts/bake.fish`).
+- **Metric scale**: Regular hexes have center-to-side apothem `6.0` (`--scale "1/2/6"` in `scripts/bake.fish`).
 - **Receiver-only materials**: Ground, mud, and water primitives are tagged `material(..., name: "receiver_*")`:
   - `baker` marks them `!prim.casts_shadow` and excludes them from `--sun-out` sun-caster passes.
   - `dilate_receiver_edges` expands color/data and full alpha from `receiver_*` pixels into adjacent transparent pixels so ground/water tile seams stay watertight without fattening foliage/trunk silhouettes.
@@ -49,10 +51,10 @@ assets/source/<tile>.glb          # Original unoptimized full-detail meshes (6m 
 
 Always use `./scripts/bake.fish <assets/3d/tile.glb>` (which uses `target/release/baker` by default; pass `--baker` to override or `-n` for dry-run):
 
-- **Views**: 6 orthographic camera yaws `0, 60, 120, 180, 240, 300` at `pitch = 45°`, `--resolution 512`, `--scale "1/2/6"`.
+- **Views**: 6 orthographic camera yaws `0, 60, 120, 180, 240, 300` at `pitch = 45°`, `--resolution 512`, `--scale "1/2/6"` (plus `--tight-fit` for `features/` inputs).
 - **Lights (intra-tile shadows)**: 6 world-relative sun directions `0..300` at `sun_elev = 77°` (`90 - 13`, or `45°` for `debug_tile`).
 - **Sun-caster pass (`--sun-out`)**: `--sun-view 0,<sun_elev>` at `--sun-resolution 1024` across all 6 `sun_rel` tile rotations (`0..5`).
-- **Foliage pass (`--mode foliage`)**: Enabled automatically when `assets/impostors/<tile>.glb` exists, passing `--impostor <IMPOSTOR.GLB>`.
+- **Foliage pass (`--mode foliage`)**: Enabled automatically when `assets/impostors/<tile>.glb` (or `assets/impostors/features/<name>.glb`) exists, passing `--impostor <IMPOSTOR.GLB>`.
 - **Compression & mipmaps**: `--zstd` (Zstandard supercompression), `--mipmap --mipmap-count 7` for view passes:
   - `Albedo`: alpha-weighted 2×2 box in linear space (7 mip levels).
   - `Normals` & `Shadow`: alpha-weighted 2×2 box (7 mip levels).
@@ -108,9 +110,9 @@ cargo run --release -p asset-tools -- optimize-3d
 # 3. Rebuild low-poly impostors (assets/3d -> assets/impostors)
 cargo run --release -p asset-tools -- optimize-impostors
 
-# 4. Build release baker and re-bake all 3D tiles
+# 4. Build release baker and re-bake all 3D tiles (and any features)
 cargo build --release --bin baker
-for f in assets/3d/*.glb
-    ./scripts/bake.fish $f
-end
+./scripts/bake.fish --all
+# Or bake only non-tile features:
+./scripts/bake.fish --features
 ```

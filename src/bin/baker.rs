@@ -334,6 +334,10 @@ struct CliArgs {
     #[arg(long)]
     ortho: bool,
 
+    /// Tightly fit ortho bounds to the model's projected AABB while preserving --scale texel density.
+    #[arg(long, requires = "ortho")]
+    tight_fit: bool,
+
     #[arg(long, allow_hyphen_values = true, value_parser = parse_scale)]
     scale: Option<f32>,
 
@@ -543,6 +547,7 @@ fn compute_ortho_fit(
     rotation: Quat,
     base_resolution: u32,
     scale: Option<f32>,
+    tight_fit: bool,
 ) -> OrthoFit {
     let inv_rot = rotation.inverse();
     let mut min_x = f32::INFINITY;
@@ -564,14 +569,24 @@ fn compute_ortho_fit(
     }
 
     let (fit_min_x, fit_max_x, fit_min_y, fit_max_y, ppu) = if let Some(s) = scale {
-        let nom_half = 0.5 / s;
-        (
-            (-nom_half).min(min_x),
-            nom_half.max(max_x),
-            (-nom_half).min(min_y),
-            nom_half.max(max_y),
-            (base_resolution as f32) * s,
-        )
+        if tight_fit {
+            (
+                min_x,
+                max_x,
+                min_y,
+                max_y,
+                (base_resolution as f32) * s,
+            )
+        } else {
+            let nom_half = 0.5 / s;
+            (
+                (-nom_half).min(min_x),
+                nom_half.max(max_x),
+                (-nom_half).min(min_y),
+                nom_half.max(max_y),
+                (base_resolution as f32) * s,
+            )
+        }
     } else {
         let fit_w = (max_x - min_x).max(1e-3);
         let fit_h = (max_y - min_y).max(1e-3);
@@ -2709,7 +2724,7 @@ fn run_baker(args: CliArgs) {
         } else {
             args.resolution
         };
-        let fit = compute_ortho_fit(&model.points, view_rot, pass_res, args.scale);
+        let fit = compute_ortho_fit(&model.points, view_rot, pass_res, args.scale, args.tight_fit);
 
         let distance = model.radius * 4.0 + 10.0;
         let center_vz = view_rot.inverse().rotate_vec3(model.center)[2];
@@ -3412,7 +3427,7 @@ mod tests {
         let rotation =
             Quat::from_rotation_y(15.0f32.to_radians()).mul(Quat::from_rotation_x(-45.0f32.to_radians()));
 
-        let fit = compute_ortho_fit(&points, rotation, base_resolution, Some(ortho_scale));
+        let fit = compute_ortho_fit(&points, rotation, base_resolution, Some(ortho_scale), false);
 
         assert_eq!(fit.width % 2, 0, "width must be even: {}", fit.width);
         assert_eq!(fit.height % 2, 0, "height must be even: {}", fit.height);
@@ -3445,6 +3460,54 @@ mod tests {
         let actual_min_px_y = fit.center_vy * ppu - 0.5 * fit.height as f32;
         assert!((actual_min_px_x - expected_min_px_x).abs() < 1e-4);
         assert!((actual_min_px_y - expected_min_px_y).abs() < 1e-4);
+    }
+
+    #[test]
+    fn compute_ortho_fit_tight_fit_preserves_ppu_and_crops_to_bounds() {
+        let points = [
+            [-1.2f32, 0.0, -0.8],
+            [1.4, 3.0, 1.1],
+            [-0.3, 1.2, 0.6],
+            [0.7, 2.1, -0.5],
+        ];
+        let base_resolution = 512u32;
+        let ortho_scale = 1.0f32 / 12.0;
+        let rotation =
+            Quat::from_rotation_y(60.0f32.to_radians()).mul(Quat::from_rotation_x(-45.0f32.to_radians()));
+
+        let padded = compute_ortho_fit(&points, rotation, base_resolution, Some(ortho_scale), false);
+        let tight = compute_ortho_fit(&points, rotation, base_resolution, Some(ortho_scale), true);
+
+        assert!(tight.width < padded.width, "tight width {} should be < padded {}", tight.width, padded.width);
+        assert!(tight.height < padded.height, "tight height {} should be < padded {}", tight.height, padded.height);
+        assert_eq!(tight.width % 2, 0, "width must be even: {}", tight.width);
+        assert_eq!(tight.height % 2, 0, "height must be even: {}", tight.height);
+        assert_eq!(tight.center_offset_px[0].fract(), 0.0);
+        assert_eq!(tight.center_offset_px[1].fract(), 0.0);
+
+        let inv_rot = rotation.inverse();
+        let ppu = (base_resolution as f32) * ortho_scale;
+        let mut min_x = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for &p in &points {
+            let v = inv_rot.rotate_vec3(p);
+            min_x = min_x.min(v[0]);
+            max_x = max_x.max(v[0]);
+            min_y = min_y.min(v[1]);
+            max_y = max_y.max(v[1]);
+        }
+        let expected_min_px_x = (min_x * ppu).floor();
+        let expected_min_px_y = (min_y * ppu).floor();
+        let actual_min_px_x = tight.center_vx * ppu - 0.5 * tight.width as f32;
+        let actual_min_px_y = tight.center_vy * ppu - 0.5 * tight.height as f32;
+        assert!((actual_min_px_x - expected_min_px_x).abs() < 1e-4);
+        assert!((actual_min_px_y - expected_min_px_y).abs() < 1e-4);
+        assert!((tight.exact_world_width * ppu - tight.width as f32).abs() < 1e-3);
+        assert!((tight.exact_world_height * ppu - tight.height as f32).abs() < 1e-3);
+        assert!(tight.exact_world_width >= max_x - min_x);
+        assert!(tight.exact_world_height >= max_y - min_y);
     }
 
     #[test]
