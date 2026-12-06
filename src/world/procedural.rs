@@ -8,10 +8,13 @@ use super::{
 };
 use crate::renderer::{
     mesh3d::GLB_TO_WORLD_SCALE,
-    ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, DEADWOOD_FEATURE_COUNT, DEADWOOD_FEATURE_START,
+    ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, CORAL_OUTCROP_FEATURE_COUNT,
+    CORAL_OUTCROP_FEATURE_START, DEADWOOD_FEATURE_COUNT, DEADWOOD_FEATURE_START,
     FULL_LAND_VARIANTS, MANGROVE_BUSH_FEATURE_COUNT, MANGROVE_BUSH_FEATURE_START,
     MANGROVE_FEATURE_COUNT, MANGROVE_FEATURE_START, MANGROVE_ISLET_FEATURE_COUNT,
-    MANGROVE_ISLET_FEATURE_START, SCRUB_TREE_FEATURE_COUNT, SCRUB_TREE_FEATURE_START,
+    MANGROVE_ISLET_FEATURE_START, SALICORNIA_MAT_FEATURE_COUNT, SALICORNIA_MAT_FEATURE_START,
+    SCRUB_TREE_FEATURE_COUNT, SCRUB_TREE_FEATURE_START, TUSSOCK_FEATURE_COUNT,
+    TUSSOCK_FEATURE_START,
 };
 
 pub const DEFAULT_WORLD_PARAMS_PATH: &str = "world.json";
@@ -22,6 +25,7 @@ const LAND_SURFACE_WORLD_Y: f32 = (0.28 + ALIGN_Y_OFFSET) * GLB_TO_WORLD_SCALE;
 // World-space Poisson-disc grid angles for organic tree placement (decoupled from hex lattice).
 const TREE_GRID_ANGLE: f64 = 0.618_033_988_749_894_9;
 const MANGROVE_GRID_ANGLE: f64 = 1.139_720_764_000_000_1;
+const GROUND_COVER_GRID_ANGLE: f64 = 0.897_597_901_025_655_2;
 
 const GLB_APOTHEM: f64 = 6.0;
 const GLB_GROUND_Y: f64 = 0.28;
@@ -459,7 +463,7 @@ impl ProceduralWorld {
         &self.cells
     }
 
-    pub fn sample_biome_savanna_factor(&self, x: f64, z: f64) -> f32 {
+    fn sample_coast_elev(&self, x: f64, z: f64) -> (f64, f64) {
         let p = &self.params;
         let wx = x + fbm2(x * p.water_warp_scale + 11.3, z * p.water_warp_scale - 7.1, p.seed ^ 0xA1, 2) * p.water_warp_amp;
         let wz = z + fbm2(x * p.water_warp_scale - 5.7, z * p.water_warp_scale + 19.4, p.seed ^ 0xB2, 2) * p.water_warp_amp;
@@ -470,9 +474,37 @@ impl ProceduralWorld {
         let coast_elev = ((elev - p.water_elev_threshold) / 0.28).clamp(0.0, 1.0);
         let c_min = (c1 - p.channel1_width).min(c2 - p.channel2_width);
         let chan_factor = (c_min / 0.08).clamp(0.0, 1.0);
-        let coast_factor = coast_elev * chan_factor;
+        (coast_elev, coast_elev * chan_factor)
+    }
+
+    /// Low-frequency sinuous coastal/supratidal swale moisture mask in `[0, 1]`.
+    pub fn sample_swale_factor(&self, x: f64, z: f64) -> f32 {
+        let p = &self.params;
+        let (_, coast_factor) = self.sample_coast_elev(x, z);
+        // Active in coastal / supratidal zone (fades out deep inland)
+        let zone = (1.0 - ((coast_factor - 0.15) / 0.70).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+        let wx = x + fbm2(x * 0.09 + 2.3, z * 0.09 - 4.1, p.seed ^ 0x51A0, 2) * 2.5;
+        let wz = z + fbm2(x * 0.09 - 3.9, z * 0.09 + 1.7, p.seed ^ 0x51B1, 2) * 2.5;
+        let ridge = 1.0 - (fbm2(wx * 0.085 + 7.1, wz * 0.085 - 6.3, p.seed ^ 0x51C2, 3).abs() / 0.35).clamp(0.0, 1.0);
+        (zone * ridge).clamp(0.0, 1.0) as f32
+    }
+
+    /// Low-frequency multi-hex cluster mask for fossil coral / limestone outcrops.
+    fn sample_coral_cluster(&self, x: f64, z: f64) -> f32 {
+        let p = &self.params;
+        let (_, coast_factor) = self.sample_coast_elev(x, z);
+        let zone = (1.0 - ((coast_factor - 0.20) / 0.75).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+        let n = (fbm2(x * 0.12 - 9.4, z * 0.12 + 4.8, p.seed ^ 0xC04A, 3) * 0.5 + 0.5).clamp(0.0, 1.0);
+        (zone * 0.35 + n * 0.65).clamp(0.0, 1.0) as f32
+    }
+
+    pub fn sample_biome_savanna_factor(&self, x: f64, z: f64) -> f32 {
+        let p = &self.params;
+        let (_, coast_factor) = self.sample_coast_elev(x, z);
         let n = (fbm2(x * 0.055 + 3.7, z * 0.055 - 5.1, p.seed ^ 0xF7, 3) * 0.5 + 0.5).clamp(0.0, 1.0);
-        (coast_factor * 0.45 + n * 0.55).clamp(0.0, 1.0) as f32
+        let base = (coast_factor * 0.45 + n * 0.55).clamp(0.0, 1.0);
+        let swale = self.sample_swale_factor(x, z) as f64;
+        (base * (1.0 - swale * 0.75)).clamp(0.0, 1.0) as f32
     }
 
     pub fn build_biome_map(
@@ -606,32 +638,24 @@ impl ProceduralWorld {
             let vert_mask = ww_vertex_mask(edge_mask) | self.corner_nick_mask(q, r, edge_mask);
             if edge_mask == 0 && vert_mask == 0 {
                 // Distance-to-coast zonation across FULL_LAND_VARIANTS:
-                // [0]=db_02_full_land, [1]=grove, [2]=saltpan, [3]=meadow, [4]=mudflat, [5]=sandbank
+                // [0]=db_02_full_land, [1]=grove, [2]=meadow
                 let roll = ((h >> 32) % 100) as u8;
                 let ring = self.coastal_ring(q, r);
                 let land_idx = match ring {
                     1 => {
-                        if roll < 30 {
-                            4 // mudflat
-                        } else if roll < 58 {
-                            2 // saltpan
-                        } else if roll < 76 {
-                            5 // sandbank
-                        } else if roll < 90 {
+                        if roll < 50 {
                             1 // grove
-                        } else {
+                        } else if roll < 80 {
                             0 // full_land
+                        } else {
+                            2 // meadow
                         }
                     }
                     2 => {
-                        if roll < 30 {
+                        if roll < 38 {
                             1 // grove
-                        } else if roll < 55 {
-                            3 // meadow
                         } else if roll < 72 {
-                            2 // saltpan
-                        } else if roll < 84 {
-                            5 // sandbank
+                            2 // meadow
                         } else {
                             0 // full_land
                         }
@@ -640,7 +664,7 @@ impl ProceduralWorld {
                         if roll < 45 {
                             0 // full_land
                         } else if roll < 80 {
-                            3 // meadow
+                            2 // meadow
                         } else {
                             1 // grove
                         }
@@ -718,6 +742,19 @@ impl ProceduralWorld {
         }
         let prio = splitmix64(h2);
         Some((wx, wz, prio))
+    }
+
+    fn valid_ground_cover_candidate(&mut self, gx: i32, gz: i32) -> Option<(f64, f64, u64, ())> {
+        let h = hash_2d(gx, gz, self.params.seed ^ 0x4743_4F56);
+        let jx = ((h & 0xFFFF_FFFF) as f64) / 4_294_967_296.0;
+        let jz = (((h >> 32) & 0xFFFF_FFFF) as f64) / 4_294_967_296.0;
+        let (wx, wz) = grid_to_world(gx as f64 + jx, gz as f64 + jz, 1.65, GROUND_COVER_GRID_ANGLE);
+        let (nq, nr) = world_to_nearest_hex(wx, wz);
+        let (variant_index, _) = self.resolve_tile(nq, nr);
+        if !FULL_LAND_VARIANTS.contains(&variant_index) {
+            return None;
+        }
+        Some((wx, wz, splitmix64(h ^ 0xD6E8_FEB8_6659_FD93), ()))
     }
 
     fn valid_acacia_candidate(&mut self, gx: i32, gz: i32) -> Option<(f64, f64, u64, ())> {
@@ -916,10 +953,7 @@ impl ProceduralWorld {
                 let kind_roll = ((hv >> 16) % 100) as u8;
                 let idx = (hv >> 32) as usize;
                 // Coastal transition variants favor scrub trees + deadwood; inland meadow/full_land favors acacias
-                let is_coastal_transition = variant_index == FULL_LAND_VARIANTS[1]
-                    || variant_index == FULL_LAND_VARIANTS[2]
-                    || variant_index == FULL_LAND_VARIANTS[4]
-                    || variant_index == FULL_LAND_VARIANTS[5];
+                let is_coastal_transition = variant_index == FULL_LAND_VARIANTS[1];
                 let variant = if is_coastal_transition {
                     if kind_roll < 52 {
                         SCRUB_TREE_FEATURE_START + (idx % SCRUB_TREE_FEATURE_COUNT)
@@ -945,6 +979,55 @@ impl ProceduralWorld {
                     caster_height: 1.0,
                     decal_slice: 0,
                 });
+            }
+
+            // World-space ground-cover overlays (salicornia mats in swales,
+            // coral/limestone outcrops in coastal clusters, dry tussocks inland)
+            if self.params.acacia_density > 0.0 {
+                let gc_cell_size = 1.65;
+                let gc_min_dist = 1.15;
+                let (guc, gvc) = world_to_grid(cx, cz, gc_cell_size, GROUND_COVER_GRID_ANGLE);
+                let gc_span = (2.0 / 3.0f64.sqrt()) / gc_cell_size;
+                let gc_accepted = self.select_poisson_patch(
+                    (guc - gc_span).floor() as i32,
+                    (guc + gc_span).floor() as i32,
+                    (gvc - gc_span).floor() as i32,
+                    (gvc + gc_span).floor() as i32,
+                    gc_min_dist,
+                    Self::valid_ground_cover_candidate,
+                );
+                for (wx, wz, prio, ()) in gc_accepted {
+                    if world_to_nearest_hex(wx, wz) != (q, r) {
+                        continue;
+                    }
+                    let swale = self.sample_swale_factor(wx, wz);
+                    let coral = self.sample_coral_cluster(wx, wz);
+                    let savanna = self.sample_biome_savanna_factor(wx, wz);
+                    let hv = splitmix64(prio ^ 0x9E37_79B9_7F4A_7C15);
+                    let roll = ((hv >> 16) % 100) as u8;
+                    let idx = (hv >> 32) as usize;
+                    let variant = if swale > 0.50 && roll < 68 {
+                        Some(SALICORNIA_MAT_FEATURE_START + (idx % SALICORNIA_MAT_FEATURE_COUNT))
+                    } else if swale <= 0.50 && coral > 0.58 && roll < 42 {
+                        Some(CORAL_OUTCROP_FEATURE_START + (idx % CORAL_OUTCROP_FEATURE_COUNT))
+                    } else if swale < 0.35 && savanna > 0.52 && roll < 50 {
+                        Some(TUSSOCK_FEATURE_START + (idx % TUSSOCK_FEATURE_COUNT))
+                    } else {
+                        None
+                    };
+                    if let Some(variant_index) = variant {
+                        let yaw = ((hv >> 40) as usize) % 6;
+                        self.cells.push(HexCell {
+                            q,
+                            r,
+                            world_pos: [wx as f32, LAND_SURFACE_WORLD_Y, wz as f32],
+                            variant_index,
+                            yaw_index: yaw,
+                            caster_height: 1.0,
+                            decal_slice: 0,
+                        });
+                    }
+                }
             }
         } else if (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) {
             let cell_size = self.params.mangrove_cell_size();

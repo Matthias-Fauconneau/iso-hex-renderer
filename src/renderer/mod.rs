@@ -1,7 +1,9 @@
 pub mod ktx2_loader;
 pub mod mesh3d;
 
-use crate::world::{generate_saltpan_decal_rgba, GroundDecal};
+use crate::world::{
+    generate_limestone_decal_rgba, generate_swale_decal_rgba, GroundDecal,
+};
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
@@ -286,23 +288,29 @@ pub struct ResolvedTileTextures {
 }
 
 pub const WATER_VARIANT_INDEX: usize = 0;
-pub const FULL_LAND_VARIANTS: [usize; 6] = [1, 22, 23, 24, 25, 26];
-pub const DEBUG_VARIANT_INDEX: usize = 27;
-pub const FEATURE_VARIANT_START: usize = 28;
-pub const ACACIA_FEATURE_START: usize = 28;
+pub const FULL_LAND_VARIANTS: [usize; 3] = [1, 22, 23];
+pub const DEBUG_VARIANT_INDEX: usize = 24;
+pub const FEATURE_VARIANT_START: usize = 25;
+pub const ACACIA_FEATURE_START: usize = 25;
 pub const ACACIA_FEATURE_COUNT: usize = 6;
-pub const MANGROVE_FEATURE_START: usize = 34;
+pub const MANGROVE_FEATURE_START: usize = 31;
 pub const MANGROVE_FEATURE_COUNT: usize = 6;
-pub const MANGROVE_BUSH_FEATURE_START: usize = 40;
+pub const MANGROVE_BUSH_FEATURE_START: usize = 37;
 pub const MANGROVE_BUSH_FEATURE_COUNT: usize = 4;
-pub const MANGROVE_ISLET_FEATURE_START: usize = 44;
+pub const MANGROVE_ISLET_FEATURE_START: usize = 41;
 pub const MANGROVE_ISLET_FEATURE_COUNT: usize = 3;
-pub const SCRUB_TREE_FEATURE_START: usize = 47;
+pub const SCRUB_TREE_FEATURE_START: usize = 44;
 pub const SCRUB_TREE_FEATURE_COUNT: usize = 4;
-pub const DEADWOOD_FEATURE_START: usize = 51;
+pub const DEADWOOD_FEATURE_START: usize = 48;
 pub const DEADWOOD_FEATURE_COUNT: usize = 4;
+pub const TUSSOCK_FEATURE_START: usize = 52;
+pub const TUSSOCK_FEATURE_COUNT: usize = 4;
+pub const CORAL_OUTCROP_FEATURE_START: usize = 56;
+pub const CORAL_OUTCROP_FEATURE_COUNT: usize = 4;
+pub const SALICORNIA_MAT_FEATURE_START: usize = 60;
+pub const SALICORNIA_MAT_FEATURE_COUNT: usize = 4;
 
-pub const TILE_VARIANT_DIRS: [&str; 55] = [
+pub const TILE_VARIANT_DIRS: [&str; 64] = [
     "db_01_full_water",
     "db_02_full_land",
     "db_03_half_plane",
@@ -326,10 +334,7 @@ pub const TILE_VARIANT_DIRS: [&str; 55] = [
     "db_21_birdsfoot_delta",
     "db_22_bend120",
     "db_02b_full_land_grove",
-    "db_02c_full_land_saltpan",
     "db_02d_full_land_meadow",
-    "db_02e_full_land_mudflat",
-    "db_02f_full_land_sandbank",
     "debug_tile",
     "features/vachellia_tortilis_01",
     "features/vachellia_tortilis_02",
@@ -358,6 +363,18 @@ pub const TILE_VARIANT_DIRS: [&str; 55] = [
     "features/deadwood_02",
     "features/deadwood_03",
     "features/deadwood_04",
+    "features/tussock_01",
+    "features/tussock_02",
+    "features/tussock_03",
+    "features/tussock_04",
+    "features/coral_outcrop_01",
+    "features/coral_outcrop_02",
+    "features/coral_outcrop_03",
+    "features/coral_outcrop_04",
+    "features/salicornia_mat_01",
+    "features/salicornia_mat_02",
+    "features/salicornia_mat_03",
+    "features/salicornia_mat_04",
 ];
 
 struct ScatterBuffers {
@@ -404,7 +421,8 @@ pub struct HexRenderer {
     textures: Vec<Arc<ImageView>>,
     biome_map_tex_id: u32,
     world_to_biome_uv: [f32; 4],
-    saltpan_decal_tex_ids: Vec<u32>,
+    limestone_decal_tex_ids: Vec<u32>,
+    swale_decal_tex_ids: Vec<u32>,
     decal_buf: Subbuffer<[GroundDecal]>,
     decal_index_buf: Subbuffer<[u32]>,
     variants: Vec<LazyTileVariant>,
@@ -961,14 +979,21 @@ impl HexRenderer {
             create_solid_texture(context, commands, Format::R8_UNORM, &[128])?;
         let biome_map_tex_id = 1u32;
         let mut textures = vec![fallback_tex, biome_map_tex];
-        let mut saltpan_decal_tex_ids = Vec::with_capacity(2);
-        for (i, seed) in [0x5A17_A001u64, 0x5A17_B002u64].iter().enumerate() {
-            let rgba = generate_saltpan_decal_rgba(256, 256, *seed);
+        let mut limestone_decal_tex_ids = Vec::with_capacity(2);
+        for seed in [0xC04A_A001u64, 0xC04A_B002u64] {
+            let rgba = generate_limestone_decal_rgba(256, 256, seed);
             let view = upload_2d_texture(context, commands, Format::R8G8B8A8_SRGB, 256, 256, &rgba)?;
             let id = textures.len() as u32;
             textures.push(view);
-            saltpan_decal_tex_ids.push(id);
-            let _ = i;
+            limestone_decal_tex_ids.push(id);
+        }
+        let mut swale_decal_tex_ids = Vec::with_capacity(2);
+        for seed in [0x5A1E_A001u64, 0x5A1E_B002u64] {
+            let rgba = generate_swale_decal_rgba(256, 256, seed);
+            let view = upload_2d_texture(context, commands, Format::R8G8B8A8_SRGB, 256, 256, &rgba)?;
+            let id = textures.len() as u32;
+            textures.push(view);
+            swale_decal_tex_ids.push(id);
         }
         let dummy_decal = GroundDecal {
             center_xz: [0.0, 0.0],
@@ -1098,7 +1123,8 @@ impl HexRenderer {
             textures,
             biome_map_tex_id,
             world_to_biome_uv: [0.0, 0.0, 0.5, 0.5],
-            saltpan_decal_tex_ids,
+            limestone_decal_tex_ids,
+            swale_decal_tex_ids,
             decal_buf,
             decal_index_buf,
             variants,
@@ -1391,8 +1417,12 @@ impl HexRenderer {
         Ok(())
     }
 
-    pub fn saltpan_decal_tex_ids(&self) -> &[u32] {
-        &self.saltpan_decal_tex_ids
+    pub fn limestone_decal_tex_ids(&self) -> &[u32] {
+        &self.limestone_decal_tex_ids
+    }
+
+    pub fn swale_decal_tex_ids(&self) -> &[u32] {
+        &self.swale_decal_tex_ids
     }
 
     pub fn decal_buffers(&self) -> (&Subbuffer<[GroundDecal]>, &Subbuffer<[u32]>) {

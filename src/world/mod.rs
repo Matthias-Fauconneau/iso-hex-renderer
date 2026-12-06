@@ -1,7 +1,9 @@
 mod decal;
 mod procedural;
 
-pub use decal::{build_saltpan_decals, generate_saltpan_decal_rgba, GroundDecal};
+pub use decal::{
+    build_terrain_decals, generate_limestone_decal_rgba, generate_swale_decal_rgba, GroundDecal,
+};
 pub use procedural::{ProceduralParams, ProceduralWorld, DEFAULT_WORLD_PARAMS_PATH};
 
 use crate::renderer::{

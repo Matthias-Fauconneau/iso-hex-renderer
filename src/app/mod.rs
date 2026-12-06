@@ -29,7 +29,7 @@ use crate::{
         HexRenderer, ShadowCasterInstance, TileMeta,
     },
     world::{
-        build_debug_grid, build_saltpan_decals, build_shrub_grid, build_water_grid, HexCell,
+        build_debug_grid, build_shrub_grid, build_terrain_decals, build_water_grid, HexCell,
         ProceduralParams, ProceduralWorld, DEFAULT_WORLD_PARAMS_PATH, DEFAULT_WORLD_RADIUS,
     },
 };
@@ -643,9 +643,11 @@ impl Widget for App {
                 .set_biome_map(context, commands, 256, 256, &data, uv)?;
             let (decals, decal_indices, slices) =
                 if !self.debug_world && !self.water_world && !self.shrub_world {
-                    build_saltpan_decals(
+                    build_terrain_decals(
                         &self.cells,
-                        self.renderer.saltpan_decal_tex_ids(),
+                        &self.mangrove_world,
+                        self.renderer.limestone_decal_tex_ids(),
+                        self.renderer.swale_decal_tex_ids(),
                         self.mangrove_world.params().seed,
                     )
                 } else {

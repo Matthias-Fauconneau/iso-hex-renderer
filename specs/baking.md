@@ -31,7 +31,7 @@ Non-tile feature overlays follow the same layout under a `features/` subdirector
 - **Receiver-only materials**: Ground, mud, and water primitives are tagged `material(..., name: "receiver_*")`:
   - `baker` marks them `!prim.casts_shadow` and excludes them from `--sun-out` sun-caster passes.
   - `dilate_receiver_edges` expands color/data and full alpha from `receiver_*` pixels into adjacent transparent pixels so ground/water tile seams stay watertight without fattening foliage/trunk silhouettes.
-- **Biome weight (`biome_weight`)**: Ground tiles author `biome_weight` (`0.0` on grass, saltpans, meadow turf, sandbank ridges, water, and foliage; `1.0` on generic unconstrained ground). `ulam` exports `TEXCOORD_1.x` on vertex-colored primitives and a linear `L8` `occlusionTexture` on textured `gridmesh` primitives (`tex_res > 0`). `baker --mode biome-mask` bakes this into `{yaw}_biome_mask.ktx2` (`BC4`, linear, 6-pass receiver dilation).
+- **Biome weight (`biome_weight`)**: Ground tiles author `biome_weight` (`0.0` on grass, meadow turf, shoreline fringes, water, and foliage; `1.0` on generic unconstrained ground). `ulam` exports `TEXCOORD_1.x` on vertex-colored primitives and a linear `L8` `occlusionTexture` on textured `gridmesh` primitives (`tex_res > 0`). `baker --mode biome-mask` bakes this into `{yaw}_biome_mask.ktx2` (`BC4`, linear, 6-pass receiver dilation).
 - **`Y = 0` floor (`asset-tools align`)**: Always run `cargo run --release -p asset-tools -- align` immediately after generating `.glb` files so the global minimum vertex across all tiles is translated uniformly to `Y = 0` (offset recorded in `asset.extras.align_y_offset`).
   - Why it matters: `shaders/baker.wgsl` (`fs_world_y`) clamps `world_pos.y * world_y_scale` to `[0, 1]`. If `BOT_Y < 0` or `WATER_Y < 0`, water surfaces clamp to `0.0` (`depth = 0.5`), breaking depth rejection of dilated sprite fringes and causing seams between adjacent river tiles.
   - Quick check: Run `cargo run --release -p asset-tools -- align --dry-run assets/3d assets/impostors` to verify all runtime/bake `.glb`s share `min_y = 0` before baking or debugging depth/seam issues. If `assets/3d` and `assets/impostors` already exist out of sync, pass both directories together (`cargo run --release -p asset-tools -- align assets/3d assets/impostors`) so they receive the exact same offset, then re-bake.
@@ -85,7 +85,7 @@ Always use `./scripts/bake.fish <assets/3d/tile.glb>` (which uses `target/releas
 | `{yaw}_height.ktx2` | `BC4` (`R8_UNORM`) | Linear | 7 levels (2×2 `max`) | Scaled local `world_y` (`0` where `alpha == 0`) |
 | `{yaw}_foliage.bin` | `FOL1` binary | — | 7 levels (2×2 `max`) | Packed `u32` `(x \| (y << 16))` foliage coordinates per mip (`8` + `8*mips` byte header) |
 | `{yaw}_shadow_{0..5}.ktx2` | `BC4` (`R8_UNORM`) | Linear | 7 levels (alpha-box) | Intra-tile visibility (`intra_vis`) per relative sun direction `sun_rel` |
-| `{yaw}_biome_mask.ktx2` | `BC4` (`R8_UNORM`) | Linear | 7 levels (alpha-box) | Baked `biome_weight` mask (`0` on features/grass/saltpans, `1` on unconstrained ground) |
+| `{yaw}_biome_mask.ktx2` | `BC4` (`R8_UNORM`) | Linear | 7 levels (alpha-box) | Baked `biome_weight` mask (`0` on features/grass/water, `1` on unconstrained ground) |
 | `sun_caster_{0..5}.ktx2` | `BC5` (`R8G8_UNORM`) | Linear | Full chain (`1x1`) | 2×2 supersampled coverage (`R`) + 2px disk-dilated `world_y` (`G`), 4px border pad; `sun_caster.ktx2` is `sun_rel = 0` alias |
 
 ## 7. Sun-Caster Coverage & Mipmap Generation
