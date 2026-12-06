@@ -14,7 +14,8 @@ Interactive controls:
   p                                 Cycle impostor shading (mesh / proj-checked / proj)
   r                                 Cycle renderer (sprite / scatter / 3d / impostor)
   u (hold)                          Use assets/source for 3D renderer
-  t                                 Toggle debug primitive world";
+  t                                 Toggle debug primitive world
+  Print / F10                       Save screenshot (screenshot-NNN.png)";
 
 #[derive(Args, Debug, Clone)]
 pub struct AppConfig {

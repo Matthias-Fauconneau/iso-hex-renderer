@@ -2,14 +2,23 @@ mod paint;
 
 use std::{
     f32::consts::FRAC_PI_3,
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
 use ui::{
     int2, size,
-    vulkan::{Commands, Context, ImageView},
+    vulkan::{
+        default, BufferUsage, Commands, Context, Image, ImageCreateInfo, ImageType, ImageUsage,
+        ImageView,
+    },
     Event, EventContext, Result, Widget,
+};
+use vulkano::{
+    buffer::{Buffer, BufferCreateInfo},
+    command_buffer::{AutoCommandBufferBuilder, CommandBufferUsage, CopyImageToBufferInfo},
+    memory::allocator::{AllocationCreateInfo, MemoryTypeFilter},
+    sync::{self, GpuFuture},
 };
 
 use crate::{
@@ -478,6 +487,76 @@ impl App {
             duration: Duration::from_millis(240),
         });
     }
+
+    /// Render the current view offscreen and save it as an RGBA PNG.
+    pub fn capture_png(
+        &mut self,
+        context: &Context,
+        mut commands: Commands,
+        size: size,
+        out_path: &Path,
+    ) -> Result {
+        let width = size.x;
+        let height = size.y;
+        let target_image = Image::new(
+            &context.memory_allocator,
+            &ImageCreateInfo {
+                image_type: ImageType::Dim2d,
+                format: context.format,
+                extent: [width, height, 1],
+                usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::TRANSFER_SRC,
+                ..default()
+            },
+            &default(),
+        )?;
+        let target_view = ImageView::new_default(&target_image)?;
+
+        self.paint(context, &mut commands, target_view, size, int2 { x: 0, y: 0 })?;
+
+        let readback = Buffer::new_slice::<u8>(
+            &context.memory_allocator,
+            &BufferCreateInfo {
+                usage: BufferUsage::TRANSFER_DST,
+                ..default()
+            },
+            &AllocationCreateInfo {
+                memory_type_filter: MemoryTypeFilter::PREFER_HOST
+                    | MemoryTypeFilter::HOST_RANDOM_ACCESS,
+                ..default()
+            },
+            (width * height * 4) as u64,
+        )?;
+
+        commands.copy_image_to_buffer(CopyImageToBufferInfo::new(
+            target_image,
+            readback.clone(),
+        ))?;
+
+        let cmd_buf = commands.build()?;
+        sync::now(context.device.clone())
+            .then_execute(context.queue.clone(), cmd_buf)?
+            .then_signal_fence_and_flush()?
+            .wait(None)?;
+
+        let bgra = readback.read()?;
+        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+        for px in bgra.chunks_exact(4) {
+            rgba.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+        }
+
+        image::save_buffer(out_path, &rgba, width, height, image::ColorType::Rgba8)?;
+        Ok(())
+    }
+}
+
+fn next_screenshot_path() -> PathBuf {
+    for i in 1u32.. {
+        let path = PathBuf::from(format!("screenshot-{i:03}.png"));
+        if !path.exists() {
+            return path;
+        }
+    }
+    unreachable!()
 }
 
 impl Widget for App {
@@ -494,7 +573,7 @@ impl Widget for App {
 
     fn event(
         &mut self,
-        _context: &Context,
+        context: &Context,
         _commands: &mut Commands,
         size: size,
         _event_context: &mut EventContext,
@@ -649,6 +728,20 @@ impl Widget for App {
                             self.renderer.sun_elev
                         };
                         self.sun_dir = normalize3([0.0, elev.sin(), elev.cos()]);
+                    }
+                    '⎙' | '\u{F70A}' => {
+                        if size.x == 0 || size.y == 0 {
+                            return Ok(false);
+                        }
+                        let commands = AutoCommandBufferBuilder::primary(
+                            context.command_buffer_allocator.clone(),
+                            context.queue.queue_family_index(),
+                            CommandBufferUsage::OneTimeSubmit,
+                        )?;
+                        let out_path = next_screenshot_path();
+                        self.capture_png(context, commands, size, &out_path)?;
+                        println!("Saved screenshot to {}", out_path.display());
+                        return Ok(false);
                     }
                     _ => return Ok(false),
                 }

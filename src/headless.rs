@@ -1,19 +1,17 @@
-use std::{path::Path, sync::Arc, time::Instant};
+use std::{sync::Arc, time::Instant};
 use ui::{
     int2, size,
-    vulkan::{default, BufferUsage, Context, Format, Image, ImageCreateInfo, ImageType, ImageUsage, ImageView},
+    vulkan::{default, Context, Format, Image, ImageCreateInfo, ImageType, ImageUsage, ImageView},
     Result, Widget,
 };
 use vulkano::{
-    buffer::{Buffer, BufferCreateInfo},
     command_buffer::{
         allocator::StandardCommandBufferAllocator, AutoCommandBufferBuilder, CommandBufferUsage,
-        CopyImageToBufferInfo,
     },
     descriptor_set::allocator::StandardDescriptorSetAllocator,
     device::{Device, DeviceCreateInfo, DeviceFeatures, QueueCreateInfo, QueueFlags},
     instance::{Instance, InstanceCreateInfo},
-    memory::allocator::{AllocationCreateInfo, MemoryTypeFilter, StandardMemoryAllocator},
+    memory::allocator::StandardMemoryAllocator,
     sync::{self, GpuFuture},
     VulkanLibrary,
 };
@@ -89,23 +87,22 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
 
     let mut app = App::new(&context, &mut commands, &cfg.app)?;
 
-    let make_target_view = || -> Result<Arc<ImageView>> {
-        let target_image = Image::new(
-            &context.memory_allocator,
-            &ImageCreateInfo {
-                image_type: ImageType::Dim2d,
-                format,
-                extent: [width, height, 1],
-                usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::TRANSFER_SRC,
-                ..default()
-            },
-            &default(),
-        )?;
-        Ok(ImageView::new_default(&target_image)?)
-    };
-    let target_views = [make_target_view()?, make_target_view()?];
-
     if let Some(profile_frames) = cfg.profile_frames {
+        let make_target_view = || -> Result<Arc<ImageView>> {
+            let target_image = Image::new(
+                &context.memory_allocator,
+                &ImageCreateInfo {
+                    image_type: ImageType::Dim2d,
+                    format,
+                    extent: [width, height, 1],
+                    usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::TRANSFER_SRC,
+                    ..default()
+                },
+                &default(),
+            )?;
+            Ok(ImageView::new_default(&target_image)?)
+        };
+        let target_views = [make_target_view()?, make_target_view()?];
         let init_cmd = commands.build()?;
         sync::now(device.clone())
             .then_execute(queue.clone(), init_cmd)?
@@ -203,52 +200,15 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
         return Ok(());
     }
 
-    let target_view = target_views[0].clone();
-    let target_image = target_view.image().clone();
-
-    app.paint(
+    app.capture_png(
         &context,
-        &mut commands,
-        target_view,
+        commands,
         size { x: width, y: height },
-        int2 { x: 0, y: 0 },
+        &cfg.out_path,
     )?;
-
-    let readback = Buffer::new_slice::<u8>(
-        &context.memory_allocator,
-        &BufferCreateInfo {
-            usage: BufferUsage::TRANSFER_DST,
-            ..default()
-        },
-        &AllocationCreateInfo {
-            memory_type_filter: MemoryTypeFilter::PREFER_HOST | MemoryTypeFilter::HOST_RANDOM_ACCESS,
-            ..default()
-        },
-        (width * height * 4) as u64,
-    )?;
-
-    commands.copy_image_to_buffer(CopyImageToBufferInfo::new(
-        target_image,
-        readback.clone(),
-    ))?;
-
-    let cmd_buf = commands.build()?;
-    sync::now(device)
-        .then_execute(queue, cmd_buf)?
-        .then_signal_fence_and_flush()?
-        .wait(None)?;
-
-    let bgra = readback.read()?;
-    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
-    for px in bgra.chunks_exact(4) {
-        rgba.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
-    }
-
-    let out_path: &Path = &cfg.out_path;
-    image::save_buffer(out_path, &rgba, width, height, image::ColorType::Rgba8)?;
     println!(
         "Rendered {width}x{height} headless frame to {}",
-        out_path.display()
+        cfg.out_path.display()
     );
     Ok(())
 }
