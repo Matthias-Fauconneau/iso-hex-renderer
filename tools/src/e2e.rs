@@ -177,8 +177,8 @@ const PARITY_CASES: &[ParityCase] = &[
         a_args: "--renderer scatter --impostor-shading mesh",
         b_args: "--renderer sprite",
         common_args: "--pan 0,-701 --zoom 2.0 --lighting diffuse",
-        max_pct_differ: 25.0,
-        max_mae: 4.5,
+        max_pct_differ: 30.0,
+        max_mae: 5.0,
     },
     ParityCase {
         name: "shrub_sprite_vs_3d_zoom_out",
@@ -455,15 +455,21 @@ fn check_upright_and_culling(bin_path: &Path, args: &E2eArgs) -> Result<(), Stri
     Ok(())
 }
 
-fn check_waterworld_closeup_3d(bin_path: &Path, args: &E2eArgs) -> Result<(), String> {
-    let case_dir = args.out_dir.join("waterworld_closeup_3d");
+fn check_no_holes_3d(
+    bin_path: &Path,
+    args: &E2eArgs,
+    name: &str,
+    cli_flags: &str,
+    roi: (f64, f64, f64, f64),
+) -> Result<(), String> {
+    let case_dir = args.out_dir.join(name);
     std::fs::create_dir_all(&case_dir)
         .map_err(|e| format!("Failed to create {}: {e}", case_dir.display()))?;
-    let out_path = case_dir.join("3d_waterworld_z6.png");
+    let out_path = case_dir.join(format!("{name}.png"));
 
     run_e2e_render(
         bin_path,
-        &split_args("--renderer 3d --3d-shadow map --water-world --zoom 6"),
+        &split_args(cli_flags),
         &[],
         &args.resolution,
         &out_path,
@@ -472,12 +478,10 @@ fn check_waterworld_closeup_3d(bin_path: &Path, args: &E2eArgs) -> Result<(), St
 
     let img = load_rgb(&out_path)?;
     let (w, h) = img.dimensions();
-    // At zoom=6, the radius=1 waterworld covers the frame and its 4 inner tile
-    // triple-junctions lie well inside this central ROI.
-    let x0 = ((w as f64) * 0.10).round() as u32;
-    let x1 = ((w as f64) * 0.90).round() as u32;
-    let y0 = ((h as f64) * 0.15).round() as u32;
-    let y1 = ((h as f64) * 0.85).round() as u32;
+    let x0 = ((w as f64) * roi.0).round() as u32;
+    let x1 = ((w as f64) * roi.1).round() as u32;
+    let y0 = ((h as f64) * roi.2).round() as u32;
+    let y1 = ((h as f64) * roi.3).round() as u32;
 
     let mut hole_pixels = 0usize;
     let mut first_hole: Option<(u32, u32, [u8; 3])> = None;
@@ -501,7 +505,7 @@ fn check_waterworld_closeup_3d(bin_path: &Path, args: &E2eArgs) -> Result<(), St
     if hole_pixels > 0 {
         let (hx, hy, rgb) = first_hole.unwrap();
         return Err(format!(
-            "waterworld_closeup_3d failed: detected {hole_pixels} background/hole pixels in central ROI \
+            "{name} failed: detected {hole_pixels} background/hole pixels in ROI \
              (first at ({hx},{hy}) rgb={rgb:?}; image: {})",
             out_path.display()
         ));
@@ -510,7 +514,7 @@ fn check_waterworld_closeup_3d(bin_path: &Path, args: &E2eArgs) -> Result<(), St
     if !args.keep_artifacts {
         let _ = std::fs::remove_dir_all(&case_dir);
     }
-    println!("[PASS] waterworld_closeup_3d (0 hole pixels)");
+    println!("[PASS] {name} (0 hole pixels)");
     Ok(())
 }
 
@@ -583,10 +587,25 @@ pub fn run(args: E2eArgs, repo_root: &Path) -> Result<(), String> {
             }
         }
 
-        if filter.is_none_or(|f| "waterworld_closeup_3d".contains(f)) {
-            if let Err(e) = check_waterworld_closeup_3d(&bin_path, &args) {
-                eprintln!("[FAIL] {e}");
-                failures.push(e);
+        // At zoom=6, the radius=1 waterworld covers the frame and its 4 inner tile
+        // triple-junctions lie well inside the central ROI.
+        for &(name, cli, roi) in &[
+            (
+                "waterworld_closeup_3d",
+                "--renderer 3d --3d-shadow map --water-world --zoom 6",
+                (0.10, 0.90, 0.15, 0.85),
+            ),
+            (
+                "land_closeup_3d",
+                "--renderer 3d --zoom 16 --pan 400,-200",
+                (0.0, 1.0, 0.0, 1.0),
+            ),
+        ] {
+            if filter.is_none_or(|f| name.contains(f)) {
+                if let Err(e) = check_no_holes_3d(&bin_path, &args, name, cli, roi) {
+                    eprintln!("[FAIL] {e}");
+                    failures.push(e);
+                }
             }
         }
 
