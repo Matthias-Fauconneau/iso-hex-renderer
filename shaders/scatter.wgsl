@@ -21,7 +21,7 @@ struct ScatterUniforms {
     shadow_flags: u32,
     caster_rot_sin_cos: vec2<f32>,
     height_scale: f32,
-    _pad: f32,
+    tex_lod: f32,
 };
 
 struct ScatterTile {
@@ -93,11 +93,15 @@ fn project_texel(gid: vec3<u32>) -> ProjectedTexel {
     let mip_f = f32(mip);
     let mip_size = max(tile.tex_size >> vec2<u32>(mip), vec2<u32>(1u));
     let uv = (vec2<f32>(f32(px_coord.x), f32(px_coord.y)) + 0.5) / vec2<f32>(mip_size);
-    let albedo = textureSampleLevel(textures[tile.tex_ids.x], linear_sampler, uv, mip_f);
+    let alpha = textureSampleLevel(textures[tile.tex_ids.x], linear_sampler, uv, mip_f).a;
     let alpha_cutoff = select(0.5, 0.6, mip == 0u);
-    if (albedo.a < alpha_cutoff) {
+    if (alpha < alpha_cutoff) {
         return res;
     }
+    let albedo = vec4<f32>(
+        textureSampleLevel(textures[tile.tex_ids.x], linear_sampler, uv, u.tex_lod).rgb,
+        alpha,
+    );
 
     let h_raw = textureSampleLevel(textures[tile.tex_ids.z], linear_sampler, uv, mip_f).r;
     let local_y = h_raw * u.height_scale;
@@ -178,7 +182,7 @@ fn scatter_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let mip_f = f32((u.shadow_flags >> 8u) & 0xFFu);
     var lit_rgb = p.albedo.rgb;
     if (u.lighting_mode != 0u) {
-        let v_xy = textureSampleLevel(textures[tile.tex_ids.y], linear_sampler, p.uv, mip_f).rg * 2.0 - 1.0;
+        let v_xy = textureSampleLevel(textures[tile.tex_ids.y], linear_sampler, p.uv, u.tex_lod).rg * 2.0 - 1.0;
         let v_z = sqrt(max(0.0, 1.0 - dot(v_xy, v_xy)));
         let unpitched_y = v_xy.y * u.cos_pitch + v_z * u.sin_pitch;
         let unpitched_z = -v_xy.y * u.sin_pitch + v_z * u.cos_pitch;
@@ -190,7 +194,7 @@ fn scatter_main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (u.lighting_mode >= 2u) {
             var intra_shadow = 0.0;
             if ((u.shadow_flags & 2u) != 0u) {
-                let intra_vis = textureSampleLevel(textures[tile.tex_ids.w], linear_sampler, p.uv, mip_f).r;
+                let intra_vis = textureSampleLevel(textures[tile.tex_ids.w], linear_sampler, p.uv, u.tex_lod).r;
                 intra_shadow = 1.0 - intra_vis;
             }
 

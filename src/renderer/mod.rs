@@ -206,7 +206,7 @@ pub struct ScatterUniforms {
     pub shadow_flags: u32,
     pub caster_rot_sin_cos: [f32; 2],
     pub height_scale: f32,
-    pub _pad: f32,
+    pub tex_lod: f32,
 }
 
 #[repr(C)]

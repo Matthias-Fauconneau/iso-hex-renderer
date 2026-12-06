@@ -677,7 +677,7 @@ impl App {
             shadow_flags,
             caster_rot_sin_cos: [sin_srel, cos_srel],
             height_scale: self.renderer.height_scale,
-            _pad: 0.0,
+            tex_lod: (512.0 / scatter_tile_px.max(1.0)).log2().clamp(0.0, 4.0),
         };
 
         let tie_a = if frame.transition_blend < 0.5 { 0 } else { 1 };
