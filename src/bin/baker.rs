@@ -1226,23 +1226,72 @@ fn linear_to_srgb_u8(l: f32) -> u8 {
     (s * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
+const ALPHA_COVERAGE_REF: f32 = 0.5;
+
+fn coverage_at_scale(alphas: &[f32], scale: f32, alpha_ref: f32) -> f32 {
+    if alphas.is_empty() {
+        return 0.0;
+    }
+    let covered = alphas
+        .iter()
+        .filter(|&&a| (a * scale).min(1.0) >= alpha_ref)
+        .count();
+    covered as f32 / alphas.len() as f32
+}
+
+/// Binary-search the smallest alpha scale in `[1.0, 16.0]` that preserves mip-0 coverage.
+fn find_alpha_coverage_scale(alphas: &[f32], target_coverage: f32, alpha_ref: f32) -> f32 {
+    if coverage_at_scale(alphas, 1.0, alpha_ref) >= target_coverage {
+        return 1.0;
+    }
+    let mut lo = 1.0f32;
+    let mut hi = 16.0f32;
+    for _ in 0..20 {
+        let mid = 0.5 * (lo + hi);
+        if coverage_at_scale(alphas, mid, alpha_ref) >= target_coverage {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    hi
+}
+
 /// Build `max_levels` of 2x2 mipmaps for an `R8G8B8A8` image:
 /// `take_max == true` takes 2x2 `max` (for binary foliage mask);
-/// `take_max == false` takes alpha-weighted 2x2 box average (in linear space when `is_srgb == true`).
+/// `take_max == false` takes alpha-weighted 2x2 box average (in linear space when `is_srgb == true`),
+/// and when `preserve_alpha_coverage == true` scales each mip's alpha to preserve mip-0 coverage.
 fn build_rgba8_mips(
     w: usize,
     h: usize,
     mut src: Vec<u8>,
     take_max: bool,
     is_srgb: bool,
+    preserve_alpha_coverage: bool,
     max_levels: Option<usize>,
 ) -> Vec<(Vec<u8>, u32, u32)> {
     let limit = max_levels.unwrap_or(usize::MAX).max(1);
     let (mut mw, mut mh) = (w, h);
+    let preserve_cov = preserve_alpha_coverage && !take_max;
+    let mut unscaled_alphas: Vec<f32> = if preserve_cov {
+        src.chunks_exact(4).map(|px| px[3] as f32 / 255.0).collect()
+    } else {
+        Vec::new()
+    };
+    let base_coverage = if preserve_cov {
+        coverage_at_scale(&unscaled_alphas, 1.0, ALPHA_COVERAGE_REF)
+    } else {
+        0.0
+    };
     let mut mips = vec![(src.clone(), mw as u32, mh as u32)];
     while mips.len() < limit && (mw > 1 || mh > 1) {
         let (nw, nh) = ((mw / 2).max(1), (mh / 2).max(1));
         let mut next = Vec::with_capacity(nw * nh * 4);
+        let mut next_alphas = if preserve_cov {
+            Vec::with_capacity(nw * nh)
+        } else {
+            Vec::new()
+        };
         for y in 0..nh {
             for x in 0..nw {
                 if take_max {
@@ -1278,8 +1327,13 @@ fn build_rgba8_mips(
                             if sx >= mw {
                                 continue;
                             }
-                            let i = (sy * mw + sx) * 4;
-                            let a = src[i + 3] as f32 / 255.0;
+                            let idx = sy * mw + sx;
+                            let i = idx * 4;
+                            let a = if preserve_cov {
+                                unscaled_alphas[idx]
+                            } else {
+                                src[i + 3] as f32 / 255.0
+                            };
                             if a > 0.0 {
                                 for c in 0..3 {
                                     let val = if is_srgb {
@@ -1303,15 +1357,31 @@ fn build_rgba8_mips(
                                 avg.round().clamp(0.0, 255.0) as u8
                             });
                         }
-                        next.push(((a_sum / count) * 255.0).round().clamp(0.0, 255.0) as u8);
+                        let avg_a = a_sum / count;
+                        if preserve_cov {
+                            next_alphas.push(avg_a);
+                        }
+                        next.push((avg_a * 255.0).round().clamp(0.0, 255.0) as u8);
                     } else {
+                        if preserve_cov {
+                            next_alphas.push(0.0);
+                        }
                         next.extend_from_slice(&[0, 0, 0, 0]);
                     }
                 }
             }
         }
+        if preserve_cov && base_coverage > 0.0 {
+            let scale = find_alpha_coverage_scale(&next_alphas, base_coverage, ALPHA_COVERAGE_REF);
+            if scale > 1.0 {
+                for (px, &a) in next.chunks_exact_mut(4).zip(next_alphas.iter()) {
+                    px[3] = ((a * scale).min(1.0) * 255.0).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
         mips.push((next.clone(), nw as u32, nh as u32));
         src = next;
+        unscaled_alphas = next_alphas;
         mw = nw;
         mh = nh;
     }
@@ -1590,6 +1660,7 @@ fn save_ktx2(
                 owned_bytes,
                 true,
                 false,
+                false,
                 ktx2.mipmap_count,
             )
         } else {
@@ -1614,6 +1685,7 @@ fn save_ktx2(
                 owned_bytes,
                 false,
                 true,
+                true,
                 ktx2.mipmap_count,
             ),
             RenderMode::WorldY => {
@@ -1636,12 +1708,14 @@ fn save_ktx2(
                 owned_bytes,
                 true,
                 false,
+                false,
                 ktx2.mipmap_count,
             ),
             RenderMode::Shadow | RenderMode::BiomeMask => build_rgba8_mips(
                 width as usize,
                 height as usize,
                 owned_bytes,
+                false,
                 false,
                 false,
                 ktx2.mipmap_count,
@@ -3652,5 +3726,27 @@ mod tests {
         let reader = ktx2::Reader::new(&ktx2_bytes).expect("ktx2::Reader failed");
         assert_eq!(reader.header().level_count, 4);
         assert_eq!(reader.levels().count(), 4);
+    }
+
+    #[test]
+    fn albedo_mips_preserve_sparse_foliage_alpha_coverage() {
+        // 4x4 image with 1 opaque pixel per 2x2 block (25% coverage).
+        // Plain box averaging would drop mip 1 to 0.25 everywhere (0% >= 0.5).
+        let mut rgba = vec![0u8; 4 * 4 * 4];
+        for by in 0..2 {
+            for bx in 0..2 {
+                let idx = ((by * 2) * 4 + (bx * 2)) * 4;
+                rgba[idx] = 80;
+                rgba[idx + 1] = 160;
+                rgba[idx + 2] = 40;
+                rgba[idx + 3] = 255;
+            }
+        }
+        let mips = build_rgba8_mips(4, 4, rgba, false, true, true, Some(3));
+        assert_eq!(mips.len(), 3);
+        // Mip 1 (2x2): all 4 texels should be scaled to >= 128 (~0.5 alpha) to preserve 25%+ coverage.
+        assert!(mips[1].0.chunks_exact(4).all(|px| px[3] >= 128));
+        // Mip 2 (1x1): scaled to >= 128 as well.
+        assert!(mips[2].0[3] >= 128);
     }
 }
