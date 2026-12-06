@@ -67,6 +67,7 @@ enum Family {
     Coast,
     Mouth,
     Water,
+    DualBlob,
 }
 
 struct TileSpec {
@@ -162,6 +163,46 @@ fn discover_tiles(directory: &Path) -> Vec<TileSpec> {
             mask: 0b111111,
             water_mask: 0b111111,
         });
+    }
+    for (dname, edge_mask, vert_mask) in [
+        ("db_01_full_water", 63u8, 63u8),
+        ("db_02_full_land", 0, 0),
+        ("db_02b_full_land_grove", 0, 0),
+        ("db_02c_full_land_saltpan", 0, 0),
+        ("db_03_half_plane", 7, 3),
+        ("db_04_convex_coast", 15, 7),
+        ("db_05_concave_bay", 3, 1),
+        ("db_06_straight_channel", 54, 18),
+        ("db_07_land_tongue", 55, 51),
+        ("db_08_water_pocket", 1, 0),
+        ("db_09_land_corner_nick", 0, 1),
+        ("db_10_convex_bevel", 15, 23),
+        ("db_11_half_plane_nick_left", 7, 11),
+        ("db_12_half_plane_nick_right", 7, 19),
+        ("db_13_concave_bay_nick", 3, 9),
+        ("db_14_dogleg_left", 58, 24),
+        ("db_15_dogleg_right", 44, 4),
+        ("db_16_angled_cove_left", 8, 0),
+        ("db_17_angled_cove_right", 4, 0),
+        ("db_18_bifurcation_left", 52, 16),
+        ("db_19_bifurcation_right", 24, 8),
+        ("db_20_double_bends", 36, 0),
+        ("db_21_birdsfoot_delta", 42, 0),
+        ("db_22_bend120", 5, 0),
+    ] {
+        let db_path = directory.join(format!("{dname}.glb"));
+        if db_path.is_file() {
+            specs.push(TileSpec {
+                path: db_path,
+                family: if edge_mask == 63 && vert_mask == 63 {
+                    Family::Water
+                } else {
+                    Family::DualBlob
+                },
+                mask: edge_mask,
+                water_mask: vert_mask,
+            });
+        }
     }
     specs
 }
@@ -463,10 +504,28 @@ pub fn assert_directory_seamless(
             let w_segs = extract_edge_segments(&w_tris, e, boundary_eps);
             let is_river = ((spec.mask >> e) & 1) != 0
                 && matches!(spec.family, Family::Tile | Family::Mouth);
-            let is_coast_water = ((spec.water_mask >> e) & 1) != 0
-                && matches!(spec.family, Family::Coast | Family::Mouth);
+            let is_dual_water = matches!(spec.family, Family::DualBlob) && ((spec.mask >> e) & 1) != 0;
+            let is_coast_water = is_dual_water
+                || (((spec.water_mask >> e) & 1) != 0
+                    && matches!(spec.family, Family::Coast | Family::Mouth));
+            let is_dual_nick_land = matches!(spec.family, Family::DualBlob)
+                && !is_dual_water
+                && ((((spec.water_mask >> ((e + 5) % 6)) & 1) != 0)
+                    || (((spec.water_mask >> e) & 1) != 0));
 
-            if !is_river && !is_coast_water {
+            if is_dual_nick_land {
+                // Land edge with a water corner nick: midpoint stays at land height
+                let mid = g_vals[g_vals.len() / 2];
+                if let Some((ref_name, _, ref_land)) = land_profiles.first() {
+                    let ref_mid = ref_land[ref_land.len() / 2];
+                    let diff = (mid - ref_mid).abs();
+                    if diff > land_tol {
+                        errors.push(format!(
+                            "{name} edge {e}: nicked land edge midpoint mismatch vs {ref_name} (diff={diff:.5} > {land_tol})"
+                        ));
+                    }
+                }
+            } else if !is_river && !is_coast_water {
                 land_profiles.push((name.clone(), e, g_vals));
                 if !w_segs.is_empty() {
                     errors.push(format!(
@@ -489,7 +548,22 @@ pub fn assert_directory_seamless(
                     }
                 }
             } else if is_coast_water {
-                coast_checks.push((name.clone(), e, spec.water_mask, g_vals));
+                let corner_mask = if matches!(spec.family, Family::DualBlob) {
+                    // Encode corner water bits into the same edge-corner convention used below
+                    let prev_w = ((spec.water_mask >> ((e + 5) % 6)) & 1) != 0;
+                    let next_w = ((spec.water_mask >> e) & 1) != 0;
+                    let mut m = 1u8 << e;
+                    if prev_w {
+                        m |= 1u8 << ((e + 5) % 6);
+                    }
+                    if next_w {
+                        m |= 1u8 << ((e + 1) % 6);
+                    }
+                    m
+                } else {
+                    spec.water_mask
+                };
+                coast_checks.push((name.clone(), e, corner_mask, g_vals));
                 if w_segs.is_empty() {
                     errors.push(format!(
                         "{name} edge {e}: missing receiver_water on coast_water edge"
