@@ -269,15 +269,23 @@ pub struct ResolvedTileTextures {
 }
 
 pub const WATER_VARIANT_INDEX: usize = 0;
-pub const FULL_LAND_VARIANTS: [usize; 3] = [1, 22, 23];
-pub const DEBUG_VARIANT_INDEX: usize = 24;
-pub const FEATURE_VARIANT_START: usize = 25;
-pub const ACACIA_FEATURE_START: usize = 25;
+pub const FULL_LAND_VARIANTS: [usize; 4] = [1, 22, 23, 24];
+pub const DEBUG_VARIANT_INDEX: usize = 25;
+pub const FEATURE_VARIANT_START: usize = 26;
+pub const ACACIA_FEATURE_START: usize = 26;
 pub const ACACIA_FEATURE_COUNT: usize = 6;
-pub const MANGROVE_FEATURE_START: usize = 31;
+pub const MANGROVE_FEATURE_START: usize = 32;
 pub const MANGROVE_FEATURE_COUNT: usize = 6;
+pub const MANGROVE_BUSH_FEATURE_START: usize = 38;
+pub const MANGROVE_BUSH_FEATURE_COUNT: usize = 4;
+pub const MANGROVE_ISLET_FEATURE_START: usize = 42;
+pub const MANGROVE_ISLET_FEATURE_COUNT: usize = 3;
+pub const SCRUB_TREE_FEATURE_START: usize = 45;
+pub const SCRUB_TREE_FEATURE_COUNT: usize = 4;
+pub const DEADWOOD_FEATURE_START: usize = 49;
+pub const DEADWOOD_FEATURE_COUNT: usize = 4;
 
-pub const TILE_VARIANT_DIRS: [&str; 37] = [
+pub const TILE_VARIANT_DIRS: [&str; 53] = [
     "db_01_full_water",
     "db_02_full_land",
     "db_03_half_plane",
@@ -302,6 +310,7 @@ pub const TILE_VARIANT_DIRS: [&str; 37] = [
     "db_22_bend120",
     "db_02b_full_land_grove",
     "db_02c_full_land_saltpan",
+    "db_02d_full_land_savanna",
     "debug_tile",
     "features/vachellia_tortilis_01",
     "features/vachellia_tortilis_02",
@@ -315,6 +324,21 @@ pub const TILE_VARIANT_DIRS: [&str; 37] = [
     "features/mangrove_04",
     "features/mangrove_05",
     "features/mangrove_06",
+    "features/mangrove_bush_01",
+    "features/mangrove_bush_02",
+    "features/mangrove_bush_03",
+    "features/mangrove_bush_04",
+    "features/mangrove_islet_01",
+    "features/mangrove_islet_02",
+    "features/mangrove_islet_03",
+    "features/scrub_tree_01",
+    "features/scrub_tree_02",
+    "features/scrub_tree_03",
+    "features/scrub_tree_04",
+    "features/deadwood_01",
+    "features/deadwood_02",
+    "features/deadwood_03",
+    "features/deadwood_04",
 ];
 
 struct ScatterBuffers {

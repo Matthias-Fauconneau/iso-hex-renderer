@@ -8,8 +8,10 @@ use super::{
 };
 use crate::renderer::{
     mesh3d::GLB_TO_WORLD_SCALE,
-    ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, FULL_LAND_VARIANTS, MANGROVE_FEATURE_COUNT,
-    MANGROVE_FEATURE_START,
+    ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, DEADWOOD_FEATURE_COUNT, DEADWOOD_FEATURE_START,
+    FULL_LAND_VARIANTS, MANGROVE_BUSH_FEATURE_COUNT, MANGROVE_BUSH_FEATURE_START,
+    MANGROVE_FEATURE_COUNT, MANGROVE_FEATURE_START, MANGROVE_ISLET_FEATURE_COUNT,
+    MANGROVE_ISLET_FEATURE_START, SCRUB_TREE_FEATURE_COUNT, SCRUB_TREE_FEATURE_START,
 };
 
 pub const DEFAULT_WORLD_PARAMS_PATH: &str = "world.json";
@@ -502,17 +504,57 @@ impl ProceduralWorld {
         vm
     }
 
+    /// 1 = adjacent to a water hex, 2 = 2 hexes from water, 3 = deep inland.
+    fn coastal_ring(&self, q: i32, r: i32) -> u8 {
+        for &(dq, dr) in &HEX_DIRS {
+            if self.is_water(q + dq, r + dr) {
+                return 1;
+            }
+        }
+        for q2 in -2..=2 {
+            let r_lo = (-2_i32).max(-q2 - 2);
+            let r_hi = 2_i32.min(-q2 + 2);
+            for r2 in r_lo..=r_hi {
+                if q2.abs().max(r2.abs()).max((q2 + r2).abs()) == 2 && self.is_water(q + q2, r + r2) {
+                    return 2;
+                }
+            }
+        }
+        3
+    }
+
     fn resolve_tile(&mut self, q: i32, r: i32) -> (usize, usize) {
         if let Some(&resolved) = self.resolved_tiles.get(&(q, r)) {
             return resolved;
         }
-        let pick = hash_2d(q, r, self.params.seed) as usize;
+        let h = hash_2d(q, r, self.params.seed);
+        let pick = h as usize;
         let resolved = if self.is_water(q, r) {
             resolve_dual_blob_variant(63, 63, pick)
         } else {
             let edge_mask = self.water_mask(q, r);
             let vert_mask = ww_vertex_mask(edge_mask) | self.corner_nick_mask(q, r, edge_mask);
-            resolve_dual_blob_variant(edge_mask, vert_mask, pick)
+            if edge_mask == 0 && vert_mask == 0 {
+                // Distance-to-coast zonation across FULL_LAND_VARIANTS:
+                // [0]=db_02_full_land, [1]=grove, [2]=saltpan, [3]=savanna
+                let roll = ((h >> 32) % 100) as u8;
+                let ring = self.coastal_ring(q, r);
+                let land_idx = match ring {
+                    1 => {
+                        if roll < 58 { 2 } else if roll < 88 { 1 } else { 0 }
+                    }
+                    2 => {
+                        if roll < 38 { 1 } else if roll < 68 { 0 } else { 3 }
+                    }
+                    _ => {
+                        if roll < 74 { 3 } else { 0 }
+                    }
+                };
+                let yaw = (pick % 6) * FULL_LAND_VARIANTS.len();
+                resolve_dual_blob_variant(0, 0, yaw + land_idx)
+            } else {
+                resolve_dual_blob_variant(edge_mask, vert_mask, pick)
+            }
         };
         self.resolved_tiles.insert((q, r), resolved);
         resolved
@@ -774,7 +816,26 @@ impl ProceduralWorld {
                     continue;
                 }
                 let hv = splitmix64(prio ^ 0xA24B_AED4_963E_E407);
-                let variant = ACACIA_FEATURE_START + (((hv >> 32) as usize) % ACACIA_FEATURE_COUNT);
+                let kind_roll = ((hv >> 16) % 100) as u8;
+                let idx = (hv >> 32) as usize;
+                // Saltpan/grove coastal transition favors scrub trees + deadwood; inland savanna favors acacias
+                let is_coastal_transition =
+                    variant_index == FULL_LAND_VARIANTS[1] || variant_index == FULL_LAND_VARIANTS[2];
+                let variant = if is_coastal_transition {
+                    if kind_roll < 52 {
+                        SCRUB_TREE_FEATURE_START + (idx % SCRUB_TREE_FEATURE_COUNT)
+                    } else if kind_roll < 84 {
+                        ACACIA_FEATURE_START + (idx % ACACIA_FEATURE_COUNT)
+                    } else {
+                        DEADWOOD_FEATURE_START + (idx % DEADWOOD_FEATURE_COUNT)
+                    }
+                } else if kind_roll < 72 {
+                    ACACIA_FEATURE_START + (idx % ACACIA_FEATURE_COUNT)
+                } else if kind_roll < 86 {
+                    SCRUB_TREE_FEATURE_START + (idx % SCRUB_TREE_FEATURE_COUNT)
+                } else {
+                    DEADWOOD_FEATURE_START + (idx % DEADWOOD_FEATURE_COUNT)
+                };
                 let yaw = ((hv >> 40) as usize) % 6;
                 self.cells.push(HexCell {
                     q,
@@ -809,7 +870,15 @@ impl ProceduralWorld {
                 }
                 let wy = (py_glb as f32 + ALIGN_Y_OFFSET) * GLB_TO_WORLD_SCALE;
                 let hv = splitmix64(prio ^ 0x5B2E_1C3A_8F0D_9417);
-                let variant = MANGROVE_FEATURE_START + (((hv >> 32) as usize) % MANGROVE_FEATURE_COUNT);
+                let kind_roll = ((hv >> 16) % 100) as u8;
+                let idx = (hv >> 32) as usize;
+                let variant = if py_glb < -0.04 && kind_roll < 42 {
+                    MANGROVE_ISLET_FEATURE_START + (idx % MANGROVE_ISLET_FEATURE_COUNT)
+                } else if kind_roll < 60 {
+                    MANGROVE_FEATURE_START + (idx % MANGROVE_FEATURE_COUNT)
+                } else {
+                    MANGROVE_BUSH_FEATURE_START + (idx % MANGROVE_BUSH_FEATURE_COUNT)
+                };
                 let yaw = ((hv >> 40) as usize) % 6;
                 self.cells.push(HexCell {
                     q,
