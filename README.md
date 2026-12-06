@@ -8,9 +8,9 @@ Procedural `.glb` mangrove and river tiles are pre-baked into GPU-compressed `.k
 
 ## Pipeline Overview
 
-1. **Deterministic Procedural Modeling ([`ulam`](https://github.com/Matthias-Fauconneau/ulam)):** Synthesizes modular, seamless hexagonal tiles for the 24-tile Essential Hexagonal Dual-Blob Set (`db_01_full_water` through `db_22_bend120`, including `db_02b`/`db_02c` full-land variants) directly into binary `.glb` assets at 6m center-to-side metric scale—featuring deep indigo water, high-tide grey mangroves (*Avicennia marina*), `Arthrocnemum`/`Suaeda`/`Salicornia` halophyte scrub, and *Vachellia tortilis* on full-land tiles.
+1. **Deterministic Procedural Modeling ([`ulam`](https://github.com/Matthias-Fauconneau/ulam)):** Synthesizes modular, seamless hexagonal tiles for the 24-tile Essential Hexagonal Dual-Blob Set (`db_01_full_water` through `db_22_bend120`, including `db_02b`/`db_02c` full-land variants) directly into binary `.glb` assets at 6m center-to-side metric scale—featuring deep indigo water, pneumatophore carpets, and `Arthrocnemum`/`Suaeda`/`Salicornia` halophyte scrub, paired with standalone `features/` tree overlays for grey mangroves (*Avicennia marina*) on shorelines and *Vachellia tortilis* on full-land tiles.
 2. **Offline Isometric Baking (`scripts/bake.fish`):** Renders orthographic multi-pass sprites across 6 rotations (`0°..300°`), encoding them into GPU-compressed `.ktx2` textures via [`ctt`](https://github.com/cwfitzgerald/ctt).
-3. **Bindless Vulkano Runtime (`src/` & `shaders/`):** Assembles an infinite procedural estuary via 6-bit edge + 6-bit vertex dual-blob autotiling, accumulates height-tested sun-caster shadows in an offscreen pass, and shades each tile with rotated world-space normals.
+3. **Bindless Vulkano Runtime (`src/` & `shaders/`):** Assembles an infinite procedural estuary via 6-bit edge + 6-bit vertex dual-blob autotiling (configured via `world.json`, live-reloaded on change with `notify`), accumulates height-tested sun-caster shadows in an offscreen pass, and shades each tile with rotated world-space normals.
 
 ## Baked Texture Passes
 
@@ -40,6 +40,7 @@ Procedural `.glb` mangrove and river tiles are pre-baked into GPU-compressed `.k
 │   ├── main.rs
 │   └── ktx2_loader.rs
 ├── build.rs         # Naga WGSL -> static-linked SPIR-V compilation
+├── world.json       # Live-reloaded procedural terrain & tree density parameters
 └── Cargo.toml
 ```
 
