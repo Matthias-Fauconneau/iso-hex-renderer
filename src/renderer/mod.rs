@@ -417,29 +417,29 @@ pub struct ResolvedTileTextures {
 }
 
 pub const WATER_VARIANT_INDEX: usize = 0;
-pub const FULL_LAND_VARIANTS: [usize; 3] = [1, 35, 36];
-pub const DEBUG_VARIANT_INDEX: usize = 37;
-pub const FEATURE_VARIANT_START: usize = 38;
-pub const ACACIA_FEATURE_START: usize = 38;
+pub const FULL_LAND_VARIANTS: [usize; 3] = [1, 71, 72];
+pub const DEBUG_VARIANT_INDEX: usize = 73;
+pub const FEATURE_VARIANT_START: usize = 74;
+pub const ACACIA_FEATURE_START: usize = 74;
 pub const ACACIA_FEATURE_COUNT: usize = 6;
-pub const MANGROVE_FEATURE_START: usize = 44;
+pub const MANGROVE_FEATURE_START: usize = 80;
 pub const MANGROVE_FEATURE_COUNT: usize = 6;
-pub const MANGROVE_BUSH_FEATURE_START: usize = 50;
+pub const MANGROVE_BUSH_FEATURE_START: usize = 86;
 pub const MANGROVE_BUSH_FEATURE_COUNT: usize = 4;
-pub const MANGROVE_ISLET_FEATURE_START: usize = 54;
+pub const MANGROVE_ISLET_FEATURE_START: usize = 90;
 pub const MANGROVE_ISLET_FEATURE_COUNT: usize = 3;
-pub const SCRUB_TREE_FEATURE_START: usize = 57;
+pub const SCRUB_TREE_FEATURE_START: usize = 93;
 pub const SCRUB_TREE_FEATURE_COUNT: usize = 4;
-pub const DEADWOOD_FEATURE_START: usize = 61;
+pub const DEADWOOD_FEATURE_START: usize = 97;
 pub const DEADWOOD_FEATURE_COUNT: usize = 4;
-pub const TUSSOCK_FEATURE_START: usize = 65;
+pub const TUSSOCK_FEATURE_START: usize = 101;
 pub const TUSSOCK_FEATURE_COUNT: usize = 4;
-pub const CORAL_OUTCROP_FEATURE_START: usize = 69;
+pub const CORAL_OUTCROP_FEATURE_START: usize = 105;
 pub const CORAL_OUTCROP_FEATURE_COUNT: usize = 4;
-pub const SALICORNIA_MAT_FEATURE_START: usize = 73;
+pub const SALICORNIA_MAT_FEATURE_START: usize = 109;
 pub const SALICORNIA_MAT_FEATURE_COUNT: usize = 4;
 
-pub const TILE_VARIANT_DIRS: [&str; 77] = [
+pub const TILE_VARIANT_DIRS: [&str; 113] = [
     "db_01_full_water",
     "db_02_full_land",
     "db_03_half_plane",
@@ -475,6 +475,42 @@ pub const TILE_VARIANT_DIRS: [&str; 77] = [
     "db_33_water_pocket_bevel_left",
     "db_34_water_pocket_bevel_right",
     "db_35_water_pocket_bevel_both",
+    "db_36_bend120_bevel_v01",
+    "db_37_bend120_bevel_v02",
+    "db_38_bend120_bevel_v03",
+    "db_39_bend120_bevel_v04",
+    "db_40_bend120_bevel_v07",
+    "db_41_bend120_bevel_v33",
+    "db_42_bend120_bevel_v35",
+    "db_43_double_bends_bevel_v48",
+    "db_44_dogleg_right_bevel_v12",
+    "db_45_dogleg_right_bevel_v28",
+    "db_46_dogleg_right_bevel_v52",
+    "db_47_dogleg_right_bevel_v06",
+    "db_48_dogleg_right_bevel_v14",
+    "db_49_dogleg_right_bevel_v30",
+    "db_50_bifurcation_left_bevel_v24",
+    "db_51_bifurcation_left_bevel_v28",
+    "db_52_bifurcation_left_bevel_v48",
+    "db_53_bifurcation_left_bevel_v56",
+    "db_54_bifurcation_left_bevel_v18",
+    "db_55_dogleg_left_bevel_v56",
+    "db_56_dogleg_left_bevel_v57",
+    "db_57_dogleg_left_bevel_v28",
+    "db_58_straight_channel_bevel_v22",
+    "db_59_straight_channel_bevel_v26",
+    "db_60_straight_channel_bevel_v58",
+    "db_61_straight_channel_bevel_v31",
+    "db_62_land_tongue_bevel_v55",
+    "db_63_land_tongue_bevel_v59",
+    "db_64_land_tongue_bevel_v63",
+    "db_65_straight_channel_bevel_all",
+    "db_66_dogleg_left_bevel_all",
+    "db_67_dogleg_right_bevel_all",
+    "db_68_bifurcation_left_bevel_all",
+    "db_69_double_bends_bevel_all",
+    "db_70_birdsfoot_delta_bevel_all",
+    "db_71_bend120_bevel_all",
     "db_02b_full_land_grove",
     "db_02d_full_land_meadow",
     "debug_tile",

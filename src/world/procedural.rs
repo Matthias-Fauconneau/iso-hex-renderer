@@ -4,8 +4,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    has_exact_dual_blob_variant, resolve_dual_blob_variant, ww_vertex_mask, HexCell,
-    CANONICAL_DUAL_BLOB_SPECS, HEX_DIRS,
+    has_exact_dual_blob_variant, resolve_dual_blob_variant, HexCell, CANONICAL_DUAL_BLOB_SPECS,
+    HEX_DIRS,
 };
 use crate::renderer::{
     mesh3d::GLB_TO_WORLD_SCALE,
@@ -589,11 +589,11 @@ impl ProceduralWorld {
     fn raw_vert_mask(&self, q: i32, r: i32, edge_mask: u8) -> u8 {
         let (cx, cz) = hex_center_f64(q, r);
         let rv = 1.0;
-        let mut vm = ww_vertex_mask(edge_mask);
+        let mut vm = super::adjacent_water_vertex_mask(edge_mask);
         for v in 0..6 {
             let e0 = (edge_mask >> v) & 1 != 0;
             let e1 = (edge_mask >> ((v + 1) % 6)) & 1 != 0;
-            if !(e0 && e1) {
+            if !e0 && !e1 {
                 let ang = (v as f64 + 0.5) * std::f64::consts::FRAC_PI_3;
                 let vx = cx + ang.cos() * rv;
                 let vz = cz + ang.sin() * rv;
@@ -611,10 +611,10 @@ impl ProceduralWorld {
             return 0;
         }
         let mut vm = 0u8;
-        let ww = ww_vertex_mask(edge_mask);
+        let base = super::adjacent_water_vertex_mask(edge_mask);
         for v in 0..6 {
             let bit = 1u8 << v;
-            if (raw_vm & bit) == 0 || (ww & bit) != 0 {
+            if (raw_vm & bit) == 0 || (base & bit) != 0 {
                 continue;
             }
             // Only keep this L-L water corner nick if both neighbors sharing corner `v` also
@@ -661,7 +661,7 @@ impl ProceduralWorld {
             resolve_dual_blob_variant(63, 63, pick)
         } else {
             let edge_mask = self.water_mask(q, r);
-            let vert_mask = ww_vertex_mask(edge_mask) | self.corner_nick_mask(q, r, edge_mask);
+            let vert_mask = super::adjacent_water_vertex_mask(edge_mask) | self.corner_nick_mask(q, r, edge_mask);
             if edge_mask == 0 && vert_mask == 0 {
                 // Distance-to-coast zonation across FULL_LAND_VARIANTS:
                 // [0]=db_02_full_land, [1]=grove, [2]=meadow

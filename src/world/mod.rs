@@ -30,8 +30,8 @@ pub const HEX_DIRS: [(i32, i32); 6] = [
     (0, 1),
 ];
 
-/// Canonical `(edge_mask, vert_mask)` pairs at yaw = 0, indexed to match `TILE_VARIANT_DIRS[0..35]`.
-pub const CANONICAL_DUAL_BLOB_SPECS: [(u8, u8); 35] = [
+/// Canonical `(edge_mask, vert_mask)` pairs at yaw = 0, indexed to match `TILE_VARIANT_DIRS[0..71]`.
+pub const CANONICAL_DUAL_BLOB_SPECS: [(u8, u8); 71] = [
     (63, 63), // 0:  db_01_full_water (WWWWWW)
     (0, 0),   // 1:  db_02_full_land (LLLLLL)
     (7, 3),   // 2:  db_03_half_plane (LLLWWW)
@@ -66,7 +66,43 @@ pub const CANONICAL_DUAL_BLOB_SPECS: [(u8, u8); 35] = [
     (15, 47), // 32: db_32_convex_coast_bevel_both (LLWWWW, both L-W vertices W)
     (1, 1),   // 33: db_33_water_pocket_bevel_left (LLLLLW, left L-W vertex W)
     (1, 32),  // 34: db_34_water_pocket_bevel_right (LLLLLW, right L-W vertex W)
-    (1, 33),  // 35: db_35_water_pocket_bevel_both (LLLLLW, both L-W vertices W)
+    (1, 33),  // 34: db_35_water_pocket_bevel_both (LLLLLW, both L-W vertices W)
+    (5, 1),   // 35: db_36_bend120_bevel_v01
+    (5, 2),   // 36: db_37_bend120_bevel_v02
+    (5, 3),   // 37: db_38_bend120_bevel_v03
+    (5, 4),   // 38: db_39_bend120_bevel_v04
+    (5, 7),   // 39: db_40_bend120_bevel_v07
+    (5, 33),  // 40: db_41_bend120_bevel_v33
+    (5, 35),  // 41: db_42_bend120_bevel_v35
+    (36, 48), // 42: db_43_double_bends_bevel_v48
+    (44, 12), // 43: db_44_dogleg_right_bevel_v12
+    (44, 28), // 44: db_45_dogleg_right_bevel_v28
+    (44, 52), // 45: db_46_dogleg_right_bevel_v52
+    (44, 6),  // 46: db_47_dogleg_right_bevel_v06
+    (44, 14), // 47: db_48_dogleg_right_bevel_v14
+    (44, 30), // 48: db_49_dogleg_right_bevel_v30
+    (52, 24), // 49: db_50_bifurcation_left_bevel_v24
+    (52, 28), // 50: db_51_bifurcation_left_bevel_v28
+    (52, 48), // 51: db_52_bifurcation_left_bevel_v48
+    (52, 56), // 52: db_53_bifurcation_left_bevel_v56
+    (52, 18), // 53: db_54_bifurcation_left_bevel_v18
+    (58, 56), // 54: db_55_dogleg_left_bevel_v56
+    (58, 57), // 55: db_56_dogleg_left_bevel_v57
+    (58, 28), // 56: db_57_dogleg_left_bevel_v28
+    (54, 22), // 57: db_58_straight_channel_bevel_v22
+    (54, 26), // 58: db_59_straight_channel_bevel_v26
+    (54, 58), // 59: db_60_straight_channel_bevel_v58
+    (54, 31), // 60: db_61_straight_channel_bevel_v31
+    (55, 55), // 61: db_62_land_tongue_bevel_v55
+    (55, 59), // 62: db_63_land_tongue_bevel_v59
+    (55, 63), // 63: db_64_land_tongue_bevel_v63
+    (54, 63), // 64: db_65_straight_channel_bevel_all
+    (58, 63), // 65: db_66_dogleg_left_bevel_all
+    (44, 62), // 66: db_67_dogleg_right_bevel_all
+    (52, 62), // 67: db_68_bifurcation_left_bevel_all
+    (36, 54), // 68: db_69_double_bends_bevel_all
+    (42, 63), // 69: db_70_birdsfoot_delta_bevel_all
+    (5, 39),  // 70: db_71_bend120_bevel_all
 ];
 
 #[derive(Clone)]
@@ -108,6 +144,20 @@ pub fn ww_vertex_mask(edge_mask: u8) -> u8 {
         let e0 = (edge_mask >> v) & 1 != 0;
         let e1 = (edge_mask >> ((v + 1) % 6)) & 1 != 0;
         if e0 && e1 {
+            vm |= 1 << v;
+        }
+    }
+    vm
+}
+
+/// Compute the vertex mask where any vertex touching at least one `W` edge (`W-W` or `L-W`) is `W`.
+#[inline]
+pub fn adjacent_water_vertex_mask(edge_mask: u8) -> u8 {
+    let mut vm = 0u8;
+    for v in 0..6 {
+        let e0 = (edge_mask >> v) & 1 != 0;
+        let e1 = (edge_mask >> ((v + 1) % 6)) & 1 != 0;
+        if e0 || e1 {
             vm |= 1 << v;
         }
     }
@@ -159,7 +209,19 @@ pub fn resolve_dual_blob_variant(
         }
     }
 
-    // Fallback: drop extra L-L corner nicks to flush W-W vertices
+    // Fallback 1: drop extra L-L corner nicks while keeping L-W bevels
+    let v_bevel = adjacent_water_vertex_mask(e_target);
+    for (variant_index, &(e_canon, v_canon)) in CANONICAL_DUAL_BLOB_SPECS.iter().enumerate().skip(2) {
+        for yaw_index in 0..6 {
+            if rot6_left(e_canon, yaw_index) == e_target
+                && rot6_left(v_canon, yaw_index) == v_bevel
+            {
+                return (variant_index, yaw_index);
+            }
+        }
+    }
+
+    // Fallback 2: drop extra L-L corner nicks to flush W-W vertices
     let v_flush = ww_vertex_mask(e_target);
     for (variant_index, &(e_canon, v_canon)) in CANONICAL_DUAL_BLOB_SPECS.iter().enumerate().skip(2) {
         for yaw_index in 0..6 {
