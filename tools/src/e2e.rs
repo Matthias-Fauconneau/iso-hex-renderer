@@ -297,6 +297,22 @@ fn check_baked_assets(repo_root: &Path) -> Result<usize, String> {
     Ok(checked_files)
 }
 
+/// Always disable close-zoom auto-switching to 3D in E2E renders so each mode is tested directly.
+fn run_e2e_render(
+    bin_path: &Path,
+    extra_args: &[String],
+    common_args: &[String],
+    resolution: &str,
+    out_path: &Path,
+    quiet: bool,
+) -> Result<(), String> {
+    let mut with_flag = Vec::with_capacity(common_args.len() + 2);
+    with_flag.push("--3d-tile-px".to_string());
+    with_flag.push("0".to_string());
+    with_flag.extend_from_slice(common_args);
+    run_render(bin_path, extra_args, &with_flag, resolution, out_path, quiet)
+}
+
 fn check_pan_direction_mode(
     bin_path: &Path,
     args: &E2eArgs,
@@ -310,7 +326,7 @@ fn check_pan_direction_mode(
     let b_path = case_dir.join("b.png");
 
     let common = split_args(&format!("{mode_flags} --debug-world"));
-    run_render(
+    run_e2e_render(
         bin_path,
         &split_args("--pan 0,0"),
         &common,
@@ -318,7 +334,7 @@ fn check_pan_direction_mode(
         &a_path,
         true,
     )?;
-    run_render(
+    run_e2e_render(
         bin_path,
         &split_args("--pan 0,120"),
         &common,
@@ -360,7 +376,7 @@ fn check_upright_and_culling(bin_path: &Path, args: &E2eArgs) -> Result<(), Stri
         .map_err(|e| format!("Failed to create {}: {e}", case_dir.display()))?;
     let out_path = case_dir.join("3d_albedo.png");
 
-    run_render(
+    run_e2e_render(
         bin_path,
         &split_args("--renderer 3d --3d-shadow map --lighting albedo --debug-world --pan 0,0"),
         &[],
@@ -445,7 +461,7 @@ fn check_waterworld_closeup_3d(bin_path: &Path, args: &E2eArgs) -> Result<(), St
         .map_err(|e| format!("Failed to create {}: {e}", case_dir.display()))?;
     let out_path = case_dir.join("3d_waterworld_z6.png");
 
-    run_render(
+    run_e2e_render(
         bin_path,
         &split_args("--renderer 3d --3d-shadow map --water-world --zoom 6"),
         &[],
@@ -589,7 +605,7 @@ pub fn run(args: E2eArgs, repo_root: &Path) -> Result<(), String> {
             let b_path = case_dir.join("b.png");
             let common = split_args(case.common_args);
 
-            let res_a = run_render(
+            let res_a = run_e2e_render(
                 &bin_path,
                 &split_args(case.a_args),
                 &common,
@@ -597,7 +613,7 @@ pub fn run(args: E2eArgs, repo_root: &Path) -> Result<(), String> {
                 &a_path,
                 true,
             );
-            let res_b = run_render(
+            let res_b = run_e2e_render(
                 &bin_path,
                 &split_args(case.b_args),
                 &common,

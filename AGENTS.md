@@ -46,7 +46,7 @@ All detailed formulas, axis orientations, and matrix layouts live in `specs/`. A
 
 ## 4. Diagnostics & Verification Protocol
 
-- **Invariance & Parity Suite**: Validate visual modifications using `asset-tools -- compare` and `asset-tools -- e2e` across all render modes (`3d`, `impostor`, `scatter`, `sprite`). Check mean brightness and pixel diff metrics first, do not rely solely on shadowed vs. diffuse-only diffs, and inspect downscaled preview images sparingly.
+- **Invariance & Parity Suite**: Validate visual modifications using `asset-tools -- compare` and `asset-tools -- e2e` across all render modes (`3d`, `impostor`, `scatter`, `sprite`). Always pass `--3d-tile-px 0` in E2E/parity checks so close-zoom renders test the requested renderer instead of auto-switching to `3d`. Check mean brightness and pixel diff metrics first, do not rely solely on shadowed vs. diffuse-only diffs, and inspect downscaled preview images sparingly.
 - **Failure Artifacts**: When `asset-tools -- e2e` or headless comparison passes fail, inspect the emitted failure image (`path.png`) or diff metrics directly to diagnose visual regressions before modifying shader logic or matrix code.
 - **Preserve Inspection Renders**: Do not delete temporary visual inspection images (such as `glbviewer` hero renders or comparison outputs) so the user can inspect them directly.
 - **Edge-Case Diagnostics**: When troubleshooting rotations, panning, or sign flips, test with off-center geometry under non-trivial, non-symmetric camera angles and non-zero offsets rather than symmetrical test cases.
