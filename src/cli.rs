@@ -127,9 +127,22 @@ pub struct CliConfig {
     #[arg(long = "profile-rotate")]
     pub profile_rotate: bool,
 
-    /// Headless output PNG path
-    #[arg(short = 'o', long = "output", alias = "out", default_value = "output.png")]
-    pub out_path: PathBuf,
+    /// Headless output PNG path (defaults to output.png)
+    #[arg(short = 'o', long = "output", alias = "out")]
+    pub out_path: Option<PathBuf>,
+
+    /// Headless output PNG path (positional, alternative to --output)
+    #[arg(value_name = "OUT_PATH", conflicts_with = "out_path")]
+    pub out_path_pos: Option<PathBuf>,
+}
+
+impl CliConfig {
+    pub fn output_path(&self) -> PathBuf {
+        self.out_path_pos
+            .clone()
+            .or_else(|| self.out_path.clone())
+            .unwrap_or_else(|| PathBuf::from("output.png"))
+    }
 }
 
 fn parse_yaw_degrees(s: &str) -> std::result::Result<f32, String> {

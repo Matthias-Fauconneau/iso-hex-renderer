@@ -200,15 +200,16 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
         return Ok(());
     }
 
+    let out_path = cfg.output_path();
     app.capture_png(
         &context,
         commands,
         size { x: width, y: height },
-        &cfg.out_path,
+        &out_path,
     )?;
     println!(
         "Rendered {width}x{height} headless frame to {}",
-        cfg.out_path.display()
+        out_path.display()
     );
     Ok(())
 }
