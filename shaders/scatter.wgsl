@@ -51,6 +51,7 @@ struct ProjectedTexel {
     depth_u32: u32,
     uv: vec2<f32>,
     local_y: f32,
+    world_xz: vec2<f32>,
     albedo: vec4<f32>,
 };
 
@@ -102,10 +103,12 @@ fn project_texel(gid: vec3<u32>) -> ProjectedTexel {
         return res;
     }
 
+    let dx_view = rx0 / max(u.px_per_world, 1e-4);
+    let dz_view = ry0 / (max(u.px_per_world, 1e-4) * max(u.sin_pitch, 1e-4));
+    let wx_texel = tile.world_pos.x + dx_view;
+    let wz_texel = tile.world_pos.z + dz_view;
     let pixel_world_y = tile.world_pos.y + local_y;
     if (u.has_impostor_depth != 0u) {
-        let dz_view = ry0 / (max(u.px_per_world, 1e-4) * max(u.sin_pitch, 1e-4));
-        let wz_texel = tile.world_pos.z + dz_view;
         let texel_ndc_z = 0.5 - 0.01 * (pixel_world_y * u.sin_pitch + wz_texel * u.cos_pitch);
         let imp_dim = textureDimensions(impostor_depth);
         let imp_px = clamp(
@@ -128,6 +131,7 @@ fn project_texel(gid: vec3<u32>) -> ProjectedTexel {
     res.depth_u32 = (depth_21 << 11u) | (painter_10 << 1u) | (u.view_tie & 1u);
     res.uv = uv;
     res.local_y = local_y;
+    res.world_xz = vec2<f32>(wx_texel, wz_texel);
     res.albedo = albedo;
     return res;
 }
@@ -174,9 +178,9 @@ fn scatter_color(@builtin(global_invocation_id) gid: vec3<u32>) {
             let intra_vis = textureSampleLevel(textures[tile.tex_ids.w], linear_sampler, p.uv, 0.0).r;
             let intra_shadow = 1.0 - intra_vis;
 
-            let pixel_world_y = tile.world_pos.y + p.local_y;
+            let pixel_world_y = tile.world_pos.y + p.local_y * sqrt(3.0);
             let sun_horiz = u.sun_dir.xz / max(u.sun_dir.y, 0.15);
-            let sample_world_xz = tile.world_pos.xz + sun_horiz * pixel_world_y;
+            let sample_world_xz = p.world_xz - sun_horiz * pixel_world_y;
             let shadow_uv = sample_world_xz * u.world_to_shadow_uv.xy + u.world_to_shadow_uv.zw;
             let shadow_sample = textureSampleLevel(shadow_buffer, linear_sampler, shadow_uv, 0.0).rg;
             let caster_top_y = shadow_sample.g * 2.0;

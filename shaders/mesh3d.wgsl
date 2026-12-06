@@ -54,6 +54,7 @@ struct VertexInput {
     @location(7) proj_rect_a: vec4<f32>,
     @location(8) proj_rect_b: vec4<f32>,
     @location(9) proj_height_ids: vec2<u32>,
+    @location(10) proj_shadow_ids: vec2<u32>,
 };
 
 struct VertexOutput {
@@ -68,6 +69,7 @@ struct VertexOutput {
     @location(7) @interpolate(flat) proj_rect_a: vec4<f32>,
     @location(8) @interpolate(flat) proj_rect_b: vec4<f32>,
     @location(9) @interpolate(flat) proj_height_ids: vec2<u32>,
+    @location(10) @interpolate(flat) proj_shadow_ids: vec2<u32>,
 };
 
 fn rotate_y(v: vec3<f32>, cos_yaw: f32, sin_yaw: f32) -> vec3<f32> {
@@ -105,6 +107,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.proj_rect_a = in.proj_rect_a;
     out.proj_rect_b = in.proj_rect_b;
     out.proj_height_ids = in.proj_height_ids;
+    out.proj_shadow_ids = in.proj_shadow_ids;
     return out;
 }
 
@@ -123,6 +126,7 @@ fn vs_shadow(in: VertexInput) -> VertexOutput {
     out.proj_rect_a = in.proj_rect_a;
     out.proj_rect_b = in.proj_rect_b;
     out.proj_height_ids = in.proj_height_ids;
+    out.proj_shadow_ids = in.proj_shadow_ids;
     return out;
 }
 
@@ -160,7 +164,7 @@ fn sample_sdf_shadow(world_pos: vec3<f32>, world_normal: vec3<f32>) -> f32 {
     let wx = biased_pos.x * u.sdf_rot_sin_cos.y - biased_pos.z * u.sdf_rot_sin_cos.x;
     let wz = biased_pos.x * u.sdf_rot_sin_cos.x + biased_pos.z * u.sdf_rot_sin_cos.y;
     let sun_horiz = u.sun_view.xz / max(u.sun_view.y, 0.15);
-    let sample_world_xz = vec2<f32>(wx, wz) + sun_horiz * biased_pos.y;
+    let sample_world_xz = vec2<f32>(wx, wz) - sun_horiz * biased_pos.y;
     let shadow_uv = sample_world_xz * u.world_to_shadow_uv.xy + u.world_to_shadow_uv.zw;
     let s = textureSampleLevel(sdf_shadow_buf, sdf_shadow_sampler, shadow_uv, 0.0).rg;
     let caster_top_y = s.g * 2.0;
@@ -184,6 +188,8 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location
         discard;
     }
 
+    var proj_intra_vis = 1.0;
+    var proj_shadow_w = 0.0;
     if (u.use_proj_sprites != 0u) {
         let uv_a = project_sprite_uv(in.local_world_pos, u.proj_sin_cos_a, in.proj_rect_a);
         let uv_b = project_sprite_uv(in.local_world_pos, u.proj_sin_cos_b, in.proj_rect_b);
@@ -191,9 +197,9 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location
         let samp_b = textureSampleLevel(proj_textures[in.proj_tex_ids.y], proj_sampler, uv_b, 0.0);
         var valid_a = uv_a.x >= 0.0 && uv_a.x <= 1.0 && uv_a.y >= 0.0 && uv_a.y <= 1.0;
         var valid_b = uv_b.x >= 0.0 && uv_b.x <= 1.0 && uv_b.y >= 0.0 && uv_b.y <= 1.0;
-        if (u.use_proj_sprites == 2u) {
-            let h_a = textureSampleLevel(proj_textures[in.proj_height_ids.x], proj_sampler, uv_a, 0.0).r;
-            let h_b = textureSampleLevel(proj_textures[in.proj_height_ids.y], proj_sampler, uv_b, 0.0).r;
+        if (u.use_proj_sprites >= 2u) {
+            let h_a = textureSampleLevel(proj_textures[in.proj_height_ids.x], proj_sampler, uv_a, 0.0).r * sqrt(3.0);
+            let h_b = textureSampleLevel(proj_textures[in.proj_height_ids.y], proj_sampler, uv_b, 0.0).r * sqrt(3.0);
             let match_a = 1.0 - u.proj_blend;
             let match_b = u.proj_blend;
             valid_a = valid_a && samp_a.a >= 0.9 && match_a >= 0.25 && abs(h_a - in.local_world_pos.y) <= 0.03;
@@ -201,28 +207,55 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location
             let w_a = match_a * match_a;
             let w_b = match_b * match_b;
             var proj_sum = vec3<f32>(0.0);
+            var proj_vis_sum = 0.0;
             var proj_w = 0.0;
             if (valid_a) {
                 proj_sum = proj_sum + samp_a.rgb * w_a;
+                if (u.lighting_mode >= 2u) {
+                    proj_vis_sum = proj_vis_sum + textureSampleLevel(proj_textures[in.proj_shadow_ids.x], proj_sampler, uv_a, 0.0).r * w_a;
+                }
                 proj_w = proj_w + w_a;
             }
             if (valid_b) {
                 proj_sum = proj_sum + samp_b.rgb * w_b;
+                if (u.lighting_mode >= 2u) {
+                    proj_vis_sum = proj_vis_sum + textureSampleLevel(proj_textures[in.proj_shadow_ids.y], proj_sampler, uv_b, 0.0).r * w_b;
+                }
                 proj_w = proj_w + w_b;
             }
             if (proj_w > 0.0) {
-                let proj_rgb = proj_sum / proj_w;
-                albedo = vec4<f32>(mix(albedo.rgb, proj_rgb, clamp(proj_w, 0.0, 1.0)), 1.0);
+                if (u.use_proj_sprites == 2u) {
+                    let proj_rgb = proj_sum / proj_w;
+                    albedo = vec4<f32>(mix(albedo.rgb, proj_rgb, clamp(proj_w, 0.0, 1.0)), 1.0);
+                }
+                if (u.lighting_mode >= 2u) {
+                    proj_intra_vis = proj_vis_sum / proj_w;
+                    proj_shadow_w = clamp(proj_w, 0.0, 1.0);
+                }
             }
         } else {
             valid_a = valid_a && samp_a.a >= 0.5;
             valid_b = valid_b && samp_b.a >= 0.5;
             if (valid_a && valid_b) {
                 albedo = vec4<f32>(mix(samp_a.rgb, samp_b.rgb, u.proj_blend), 1.0);
+                if (u.lighting_mode >= 2u) {
+                    let vis_a = textureSampleLevel(proj_textures[in.proj_shadow_ids.x], proj_sampler, uv_a, 0.0).r;
+                    let vis_b = textureSampleLevel(proj_textures[in.proj_shadow_ids.y], proj_sampler, uv_b, 0.0).r;
+                    proj_intra_vis = mix(vis_a, vis_b, u.proj_blend);
+                    proj_shadow_w = 1.0;
+                }
             } else if (valid_a) {
                 albedo = vec4<f32>(samp_a.rgb, 1.0);
+                if (u.lighting_mode >= 2u) {
+                    proj_intra_vis = textureSampleLevel(proj_textures[in.proj_shadow_ids.x], proj_sampler, uv_a, 0.0).r;
+                    proj_shadow_w = 1.0;
+                }
             } else if (valid_b) {
                 albedo = vec4<f32>(samp_b.rgb, 1.0);
+                if (u.lighting_mode >= 2u) {
+                    proj_intra_vis = textureSampleLevel(proj_textures[in.proj_shadow_ids.y], proj_sampler, uv_b, 0.0).r;
+                    proj_shadow_w = 1.0;
+                }
             }
         }
     }
@@ -245,6 +278,9 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location
             visibility = sample_sdf_shadow(in.world_pos, n);
         } else {
             visibility = sample_shadow(in.shadow_clip, n_dot_l);
+        }
+        if (proj_shadow_w > 0.0) {
+            visibility = mix(visibility, min(visibility, proj_intra_vis), proj_shadow_w);
         }
     }
     if (u.lighting_mode == 3u) {

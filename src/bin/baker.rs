@@ -311,6 +311,10 @@ struct CliArgs {
     #[arg(long, value_name = "YAW,PITCH", allow_hyphen_values = true, requires = "sun_out", value_parser = parse_view_spec)]
     sun_view: Option<ViewSpec>,
 
+    /// Resolution for --sun-out passes (defaults to --resolution).
+    #[arg(long, value_name = "SIZE", requires = "sun_out")]
+    sun_resolution: Option<u32>,
+
     #[arg(long, value_name = "SIZE", requires = "ortho")]
     resolution: u32,
 
@@ -1026,62 +1030,48 @@ fn save_sun_caster(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Sen
 
     let w = *width as usize;
     let h = *height as usize;
+    let src_w = w * 2;
     let pad = 20usize;
     let pw = w + pad * 2;
     let ph = h + pad * 2;
 
-    let mut mask = vec![false; pw * ph];
+    let mut raw_cov = vec![0.0f32; w * h];
     let mut world_y = vec![0u16; w * h];
     for y in 0..h {
         for x in 0..w {
-            let idx = (y * w + x) * 8;
-            let a = f16_bytes_to_u16(&bytes[idx + 6..idx + 8]);
-            let wy = f16_bytes_to_u16(&bytes[idx..idx + 2]);
-            // Only non-receiver geometry casts SDF shadows (receiver_* materials are excluded in the sun pass).
-            let inside = a > 32767;
-            mask[(y + pad) * pw + (x + pad)] = inside;
-            if inside {
-                world_y[y * w + x] = wy;
+            let mut cov_sum = 0.0f32;
+            let mut max_wy = 0u16;
+            for sy in 0..2 {
+                for sx in 0..2 {
+                    let idx = ((y * 2 + sy) * src_w + (x * 2 + sx)) * 8;
+                    let a = f16_bytes_to_u16(&bytes[idx + 6..idx + 8]);
+                    let wy = f16_bytes_to_u16(&bytes[idx..idx + 2]);
+                    let af = (a as f32 / 65535.0).clamp(0.0, 1.0);
+                    cov_sum += af;
+                    if a > 32767 && wy > max_wy {
+                        max_wy = wy;
+                    }
+                }
             }
+            raw_cov[y * w + x] = cov_sum * 0.25;
+            world_y[y * w + x] = max_wy;
         }
     }
 
-    let dist_out = edt_2d(pw, ph, &mask, true);
-    let dist_in = edt_2d(pw, ph, &mask, false);
     let dilated_y = dilate_octagon_8(w, h, &world_y);
 
-    let mut sdf_bytes = Vec::with_capacity(pw * ph * 2);
     let mut bc5_bytes = Vec::with_capacity(pw * ph * 4);
     for py in 0..ph {
         for px in 0..pw {
-            let i = py * pw + px;
-            let signed_px = if mask[i] { dist_in[i] } else { -dist_out[i] };
-            let sdf_norm = (0.5 + 0.5 * (signed_px / 16.0)).clamp(0.0, 1.0);
-            let sdf_u16 = (sdf_norm * 65535.0).round() as u16;
-            sdf_bytes.extend_from_slice(&sdf_u16.to_le_bytes());
-
-            let wy_u16 = if px >= pad && px < pad + w && py >= pad && py < pad + h {
-                dilated_y[(py - pad) * w + (px - pad)]
+            let (cov_u16, wy_u16) = if px >= pad && px < pad + w && py >= pad && py < pad + h {
+                let i = (py - pad) * w + (px - pad);
+                ((raw_cov[i].clamp(0.0, 1.0) * 65535.0).round() as u16, dilated_y[i])
             } else {
-                0
+                (0, 0)
             };
-            bc5_bytes.extend_from_slice(&sdf_u16.to_le_bytes());
+            bc5_bytes.extend_from_slice(&cov_u16.to_le_bytes());
             bc5_bytes.extend_from_slice(&wy_u16.to_le_bytes());
         }
-    }
-
-    let sdf_ktx2 = encode_ktx2_bytes(
-        &sdf_bytes,
-        pw as u32,
-        ph as u32,
-        (pw * 2) as u32,
-        ctt::Format::R16_UNORM,
-        "bc4",
-        *zstd,
-    )?;
-    fs::write(out_dir.join(format!("sun_sdf_16bit_{sun_rel}.ktx2")), &sdf_ktx2)?;
-    if *sun_rel == 0 {
-        fs::write(out_dir.join("sun_sdf_16bit.ktx2"), sdf_ktx2)?;
     }
 
     let caster_ktx2 = encode_ktx2_bytes(
@@ -2205,7 +2195,12 @@ fn run_baker(args: CliArgs) {
         } else {
             pass.view.rotation()
         };
-        let fit = compute_ortho_fit(&model.points, view_rot, args.resolution, args.scale);
+        let pass_res = if pass.sun_rel.is_some() {
+            args.sun_resolution.unwrap_or(args.resolution)
+        } else {
+            args.resolution
+        };
+        let fit = compute_ortho_fit(&model.points, view_rot, pass_res, args.scale);
 
         let distance = model.radius * 4.0 + 10.0;
         let center_vz = view_rot.inverse().rotate_vec3(model.center)[2];
@@ -2437,12 +2432,16 @@ fn run_baker(args: CliArgs) {
             RenderMode::Foliage => unreachable!(),
         };
 
+        let ss = if pass.sun_rel.is_some() { 2u32 } else { 1u32 };
+        let render_w = fit.width * ss;
+        let render_h = fit.height * ss;
+
         let color_img = Image::new(
             &mem,
             &ImageCreateInfo {
                 image_type: ImageType::Dim2d,
                 format: color_fmt,
-                extent: [fit.width, fit.height, 1],
+                extent: [render_w, render_h, 1],
                 usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::TRANSFER_SRC,
                 ..Default::default()
             },
@@ -2456,7 +2455,7 @@ fn run_baker(args: CliArgs) {
             &ImageCreateInfo {
                 image_type: ImageType::Dim2d,
                 format: Format::D32_SFLOAT,
-                extent: [fit.width, fit.height, 1],
+                extent: [render_w, render_h, 1],
                 usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT,
                 ..Default::default()
             },
@@ -2466,7 +2465,7 @@ fn run_baker(args: CliArgs) {
         let depth_view = ImageView::new_default(&depth_img).unwrap();
 
         let pixel_bytes = if is_rgba16f { 8usize } else { 4usize };
-        let readback_len = (fit.width as usize) * (fit.height as usize) * pixel_bytes;
+        let readback_len = (render_w as usize) * (render_h as usize) * pixel_bytes;
         let readback_buf = Buffer::new_slice::<u8>(
             &mem,
             &BufferCreateInfo {
@@ -2509,7 +2508,7 @@ fn run_baker(args: CliArgs) {
                 0,
                 [Viewport {
                     offset: [0.0, 0.0],
-                    extent: [fit.width as f32, fit.height as f32],
+                    extent: [render_w as f32, render_h as f32],
                     min_depth: 0.0,
                     max_depth: 1.0,
                 }]
@@ -2519,6 +2518,9 @@ fn run_baker(args: CliArgs) {
             .unwrap();
 
         for prim in &model.primitives {
+            if pass.sun_rel.is_some() && !prim.casts_shadow {
+                continue;
+            }
             let pipe = &pipes[usize::from(prim.double_sided)];
             builder
                 .bind_pipeline_graphics(pipe.clone())
@@ -2674,7 +2676,7 @@ mod tests {
         let albedo = image::open(tmp_dir.join("tile-0,45-albedo.png"))
             .unwrap()
             .to_rgba8();
-        assert_eq!(albedo.dimensions(), (544, 516));
+        assert_eq!(albedo.dimensions(), (560, 518));
         let opaque_count = albedo.pixels().filter(|p| p[3] > 0).count();
         assert!(opaque_count > 100_000, "albedo too empty: {opaque_count}");
 

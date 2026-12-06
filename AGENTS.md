@@ -11,11 +11,14 @@
 - **Use `./scripts/optimize_impostors.py`** when generating low-poly impostors rather than raw `glb-opt`.
 - **Verify visual changes cheaply first, then spot-check**: Use `./scripts/compare_modes.py` to render two modes, check mean brightness and pixel diffs first, and inspect the reduced-resolution `preview.png` sparingly (don't rely solely on `shadowed` vs `diffuse-only` pixel diffs).
 - **Propose missing tools or scripts early**: If a task would be noticeably faster or more reliable with a dedicated tool, MCP server (e.g., semantic code navigation), or helper script that is unavailable or misconfigured, proactively ask the user or propose adding it rather than falling back to repetitive manual searches.
+- **Ask if you need to inspect `.ktx2` files**: `ctt` CLI does not export PNGs directly; if you need to inspect or decode a baked `.ktx2` texture (e.g., to isolate baking vs runtime issues), let the user know rather than writing ad-hoc decoders.
 - **Ask for clarification immediately when ambiguous**: If a request is ambiguous, uses shorthand, or lacks context, ask the user right away without running tools, searching files, or guessing.
 - **Ask before changing agreed design decisions**: If an implementation constraint makes an agreed approach impractical (e.g. switching types, APIs, or conventions from what was discussed), ask the user before deviating.
 - **Document hints**: When the user gives a `[hint]` (architecture, repo boundary, or domain convention), document it in `AGENTS.md` or the relevant `specs/` file so it persists across sessions.
 - **Isolate one pipeline layer at a time**: When debugging a composite rendering mode, test each pass or layer independently (e.g., lighting/shadow modes or standalone 3D/SDF modes) before inspecting composite frames.
 - **Avoid tweaking magic constants to mask rendering bugs**: Diagnose the structural cause of a visual/projection bug rather than tuning ad-hoc bias, gate, or scale constants.
+- **Never hardcode irrational constants in code**: Compute irrational values from expressions (e.g., `3.0f32.sqrt()`, `sqrt(3.0)`, `FRAC_PI_3`) rather than literal decimal approximations.
+- **Prefer precomputed high-quality solutions to runtime approximations**: When a visual artifact stems from a coarse or lossy runtime/bake representation, solve it with higher-quality precomputation (e.g., supersampled coverage) rather than runtime sampling hacks.
 - **Debugging signs, Y-flips, and rotations**:
   - Test with `--debug-world` (single off-center pillar) using a non-30°-multiple `--yaw` and non-zero `--pan`, comparing against `--renderer 3d --3d-shadow map`.
   - When a bug is ambiguous or hard to isolate with existing flags/assets, proactively propose or ask for better diagnostic inputs or tooling (e.g., simpler debug geometry or missing CLI overrides) before looping.

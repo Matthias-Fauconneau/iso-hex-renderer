@@ -15,7 +15,7 @@ use renderer::{
         Mesh3dUniforms, GLB_TO_WORLD_SCALE,
     },
     build_sdf_shadow_uv, HexRenderer, HexTileInstance, HexTileUniforms, ScatterTile,
-    ScatterUniforms, ShadowCasterInstance, ShadowUniforms,
+    ScatterUniforms, ShadowCasterInstance, ShadowUniforms, TileMeta,
 };
 use ui::{
     int2, run_with_gpu, size,
@@ -163,13 +163,15 @@ impl YawTransition {
 enum Shadow3dMode {
     Map,
     Sdf,
+    Proj,
 }
 
 impl Shadow3dMode {
     fn toggle(self) -> Self {
         match self {
             Self::Map => Self::Sdf,
-            Self::Sdf => Self::Map,
+            Self::Sdf => Self::Proj,
+            Self::Proj => Self::Map,
         }
     }
 
@@ -177,6 +179,7 @@ impl Shadow3dMode {
         match self {
             Self::Map => "map",
             Self::Sdf => "sdf",
+            Self::Proj => "proj",
         }
     }
 
@@ -184,7 +187,8 @@ impl Shadow3dMode {
         match s {
             "map" | "depth" => Ok(Self::Map),
             "sdf" => Ok(Self::Sdf),
-            _ => Err(format!("Invalid --3d-shadow '{s}'. Expected one of: map, sdf")),
+            "proj" => Ok(Self::Proj),
+            _ => Err(format!("Invalid --3d-shadow '{s}'. Expected one of: map, sdf, proj")),
         }
     }
 }
@@ -346,7 +350,7 @@ impl App {
         } else {
             build_river_grid(DEFAULT_WORLD_RADIUS)
         };
-        // Sun at 13 deg zenith angle (77 deg elevation), matching bake.fish --light (180 + yaw, 90 - 13)
+        // Sun at 13 deg zenith angle (77 deg elevation) for natural world, 45 deg for debug_tile
         let expected_elev = (90.0f32 - 13.0f32).to_radians();
         assert!(
             (renderer.sun_elev - expected_elev).abs() < 1e-3,
@@ -354,8 +358,12 @@ impl App {
             renderer.sun_elev.to_degrees(),
             expected_elev.to_degrees()
         );
-        let elev = renderer.sun_elev;
-        let sun_dir = normalize3([0.0, elev.sin(), -elev.cos()]);
+        let elev = if debug_world {
+            renderer.debug_sun_elev
+        } else {
+            renderer.sun_elev
+        };
+        let sun_dir = normalize3([0.0, elev.sin(), elev.cos()]);
 
         let nearest_step = (initial_yaw_deg / 60.0).round() as isize;
         let snapped_deg = (nearest_step as f32) * 60.0;
@@ -388,12 +396,118 @@ impl App {
         })
     }
 
+    fn build_proj_mesh_cells(
+        renderer: &mut HexRenderer,
+        cells: &[HexCell],
+        context: &Context,
+        commands: &mut Commands,
+        yaw_a_idx: usize,
+        yaw_b_idx: usize,
+        use_proj: bool,
+    ) -> Result<Vec<Mesh3dCell>> {
+        let sqrt3 = 3.0f32.sqrt();
+        let mut mesh_cells = Vec::with_capacity(cells.len());
+        for c in cells {
+            let (
+                tex_a_albedo,
+                tex_a_height,
+                tex_a_shadow,
+                rect_a,
+                tex_b_albedo,
+                tex_b_height,
+                tex_b_shadow,
+                rect_b,
+            ) = if use_proj {
+                let sun_rel = c.yaw_index % 6;
+                let a = renderer.ensure_sprite_textures(
+                    context,
+                    commands,
+                    c.variant_index,
+                    (c.yaw_index + yaw_a_idx) % 6,
+                    sun_rel,
+                )?;
+                let b = renderer.ensure_sprite_textures(
+                    context,
+                    commands,
+                    c.variant_index,
+                    (c.yaw_index + yaw_b_idx) % 6,
+                    sun_rel,
+                )?;
+                let ppw_a = a.meta.base_resolution.max(1) as f32 / sqrt3;
+                let ppw_b = b.meta.base_resolution.max(1) as f32 / sqrt3;
+                (
+                    a.albedo_id,
+                    a.height_id,
+                    a.shadow_id,
+                    [
+                        a.meta.width as f32 / ppw_a,
+                        a.meta.height as f32 / ppw_a,
+                        a.meta.center_offset_px[0] / ppw_a,
+                        a.meta.center_offset_px[1] / ppw_a,
+                    ],
+                    b.albedo_id,
+                    b.height_id,
+                    b.shadow_id,
+                    [
+                        b.meta.width as f32 / ppw_b,
+                        b.meta.height as f32 / ppw_b,
+                        b.meta.center_offset_px[0] / ppw_b,
+                        b.meta.center_offset_px[1] / ppw_b,
+                    ],
+                )
+            } else {
+                (0, 0, 0, [1.0, 1.0, 0.0, 0.0], 0, 0, 0, [1.0, 1.0, 0.0, 0.0])
+            };
+            mesh_cells.push(Mesh3dCell {
+                variant_index: c.variant_index,
+                world_pos: c.world_pos,
+                yaw_index: c.yaw_index,
+                proj_tex_ids: [tex_a_albedo, tex_b_albedo],
+                proj_rect_a: rect_a,
+                proj_rect_b: rect_b,
+                proj_height_ids: [tex_a_height, tex_b_height],
+                proj_shadow_ids: [tex_a_shadow, tex_b_shadow],
+            });
+        }
+        Ok(mesh_cells)
+    }
+
+    fn make_shadow_caster(
+        caster_pos: [f32; 3],
+        caster_height: f32,
+        sdf_tex_id: u32,
+        sun_meta: &TileMeta,
+        yaw_radians: f32,
+        sin_sun_elev: f32,
+    ) -> ShadowCasterInstance {
+        let sun_base_res = sun_meta.base_resolution.max(1) as f32;
+        let sun_world_scale = 3.0f32.sqrt() / sun_base_res;
+        // Sun-view vertical axis is foreshortened by sin(sun_elev); unscale to world Z on Y=0.
+        let sun_z_scale = sun_world_scale / sin_sun_elev.max(1e-4);
+        ShadowCasterInstance {
+            caster_pos,
+            caster_height,
+            quad_size: [
+                (sun_meta.width + 40) as f32 * sun_world_scale,
+                (sun_meta.height + 40) as f32 * sun_z_scale,
+            ],
+            center_offset: [
+                sun_meta.center_offset_px[0] * sun_world_scale,
+                sun_meta.center_offset_px[1] * sun_z_scale,
+            ],
+            sdf_tex_id,
+            receiver_h_tex_id: u32::MAX,
+            yaw_radians,
+        }
+    }
+
     fn build_shadow_casters(
         renderer: &mut HexRenderer,
         cells: &[HexCell],
         context: &Context,
         commands: &mut Commands,
         view_angle: f32,
+        sin_sun_elev: f32,
     ) -> Result<Vec<ShadowCasterInstance>> {
         let sqrt3 = 3.0f32.sqrt();
         let (sin_v, cos_v) = view_angle.sin_cos();
@@ -406,24 +520,14 @@ impl App {
             let sun_rel = cell.yaw_index % 6;
             let (sdf_tex_id, sun_meta) =
                 renderer.ensure_sdf(context, commands, cell.variant_index, sun_rel)?;
-            let yaw_radians = view_angle;
-            let sun_base_res = sun_meta.base_resolution.max(1) as f32;
-            let sun_world_scale = sqrt3 / sun_base_res;
-            casters.push(ShadowCasterInstance {
-                caster_pos: [wx, cell.world_pos[1], wz],
-                caster_height: cell.caster_height,
-                quad_size: [
-                    (sun_meta.width + 40) as f32 * sun_world_scale,
-                    (sun_meta.height + 40) as f32 * sun_world_scale,
-                ],
-                center_offset: [
-                    sun_meta.center_offset_px[0] * sun_world_scale,
-                    sun_meta.center_offset_px[1] * sun_world_scale,
-                ],
+            casters.push(Self::make_shadow_caster(
+                [wx, cell.world_pos[1], wz],
+                cell.caster_height,
                 sdf_tex_id,
-                receiver_h_tex_id: u32::MAX,
-                yaw_radians,
-            });
+                &sun_meta,
+                view_angle,
+                sin_sun_elev,
+            ));
         }
         Ok(casters)
     }
@@ -564,7 +668,8 @@ impl Widget for App {
             );
             let (shadow_view_proj, shadow_size) =
                 build_sun_shadow_view_proj(sun_dir_3d, view_proj, [width, height]);
-            let use_sdf = self.shadow_3d_mode == Shadow3dMode::Sdf
+            let use_proj_shadow = self.shadow_3d_mode == Shadow3dMode::Proj;
+            let use_sdf = (self.shadow_3d_mode == Shadow3dMode::Sdf || use_proj_shadow)
                 && self.lighting_mode.has_shadows();
             let sdf_shadow_buf = if use_sdf {
                 let casters = Self::build_shadow_casters(
@@ -573,6 +678,7 @@ impl Widget for App {
                     context,
                     commands,
                     view_angle,
+                    self.sun_dir[1],
                 )?;
                 Some(self.renderer.render_sdf_shadows(
                     context,
@@ -584,6 +690,25 @@ impl Widget for App {
             } else {
                 None
             };
+            let (proj_a, proj_b, proj_blend, use_proj_sprites) = if use_proj_shadow {
+                let step_pos = view_angle / FRAC_PI_3;
+                let k = step_pos.floor();
+                let blend = (step_pos - k).clamp(0.0, 1.0);
+                let a = (k as i32).rem_euclid(6) as usize;
+                let b = (a + 1) % 6;
+                let mode = if self.renderer_mode == RendererMode::Impostor3d
+                    && self.impostor_shading != ImpostorShadingMode::Mesh
+                {
+                    self.impostor_shading as u32
+                } else {
+                    3
+                };
+                (a, b, blend, mode)
+            } else {
+                (0, 0, 0.0, 0)
+            };
+            let proj_angle_a = -(proj_a as f32) * FRAC_PI_3;
+            let proj_angle_b = -(proj_b as f32) * FRAC_PI_3;
             let uniforms = Mesh3dUniforms {
                 view_proj,
                 shadow_view_proj,
@@ -600,25 +725,22 @@ impl Widget for App {
                 use_sdf_shadow: u32::from(use_sdf),
                 sdf_rot_sin_cos: [sin_v, cos_v],
                 _pad2: [0.0, 0.0],
-                proj_sin_cos_a: [0.0, 1.0],
-                proj_sin_cos_b: [0.0, 1.0],
+                proj_sin_cos_a: [proj_angle_a.sin(), proj_angle_a.cos()],
+                proj_sin_cos_b: [proj_angle_b.sin(), proj_angle_b.cos()],
                 proj_pitch_sc: [sin, cos],
-                proj_blend: 0.0,
-                use_proj_sprites: 0,
+                proj_blend,
+                use_proj_sprites,
             };
-            let mesh_cells: Vec<Mesh3dCell> = self
-                .cells
-                .iter()
-                .map(|c| Mesh3dCell {
-                    variant_index: c.variant_index,
-                    world_pos: c.world_pos,
-                    yaw_index: c.yaw_index,
-                    proj_tex_ids: [0, 0],
-                    proj_rect_a: [1.0, 1.0, 0.0, 0.0],
-                    proj_rect_b: [1.0, 1.0, 0.0, 0.0],
-                    proj_height_ids: [0, 0],
-                })
-                .collect();
+            let mesh_cells = Self::build_proj_mesh_cells(
+                &mut self.renderer,
+                &self.cells,
+                context,
+                commands,
+                proj_a,
+                proj_b,
+                use_proj_sprites != 0,
+            )?;
+            let proj_tex_descs = (use_proj_sprites != 0).then(|| self.renderer.texture_descriptors());
             let mesh3d = match self.renderer_mode {
                 RendererMode::Mesh3d => self.mesh3d_renderer.as_ref().unwrap(),
                 RendererMode::Impostor3d => self.impostor_renderer.as_ref().unwrap(),
@@ -633,7 +755,7 @@ impl Widget for App {
                 &mesh_cells,
                 u64::from(self.debug_world),
                 sdf_shadow_buf.as_ref(),
-                None,
+                proj_tex_descs.as_deref(),
             );
         }
 
@@ -681,6 +803,7 @@ impl Widget for App {
                     context,
                     commands,
                     view_angle,
+                    self.sun_dir[1],
                 )?;
                 Some(self.renderer.render_sdf_shadows(
                     context,
@@ -716,57 +839,16 @@ impl Widget for App {
                 proj_blend: transition_blend,
                 use_proj_sprites: self.impostor_shading as u32,
             };
-            let sqrt3 = 3.0f32.sqrt();
             let use_proj = self.impostor_shading != ImpostorShadingMode::Mesh;
-            let mut mesh_cells = Vec::with_capacity(self.cells.len());
-            for c in &self.cells {
-                let (tex_a_albedo, tex_a_height, rect_a, tex_b_albedo, tex_b_height, rect_b) =
-                    if use_proj {
-                        let a = self.renderer.ensure_proj_textures(
-                            context,
-                            commands,
-                            c.variant_index,
-                            (c.yaw_index + yaw_a_idx) % 6,
-                        )?;
-                        let b = self.renderer.ensure_proj_textures(
-                            context,
-                            commands,
-                            c.variant_index,
-                            (c.yaw_index + yaw_b_idx) % 6,
-                        )?;
-                        let ppw_a = a.meta.base_resolution.max(1) as f32 / sqrt3;
-                        let ppw_b = b.meta.base_resolution.max(1) as f32 / sqrt3;
-                        (
-                            a.albedo_id,
-                            a.height_id,
-                            [
-                                a.meta.width as f32 / ppw_a,
-                                a.meta.height as f32 / ppw_a,
-                                a.meta.center_offset_px[0] / ppw_a,
-                                a.meta.center_offset_px[1] / ppw_a,
-                            ],
-                            b.albedo_id,
-                            b.height_id,
-                            [
-                                b.meta.width as f32 / ppw_b,
-                                b.meta.height as f32 / ppw_b,
-                                b.meta.center_offset_px[0] / ppw_b,
-                                b.meta.center_offset_px[1] / ppw_b,
-                            ],
-                        )
-                    } else {
-                        (0, 0, [1.0, 1.0, 0.0, 0.0], 0, 0, [1.0, 1.0, 0.0, 0.0])
-                    };
-                mesh_cells.push(Mesh3dCell {
-                    variant_index: c.variant_index,
-                    world_pos: c.world_pos,
-                    yaw_index: c.yaw_index,
-                    proj_tex_ids: [tex_a_albedo, tex_b_albedo],
-                    proj_rect_a: rect_a,
-                    proj_rect_b: rect_b,
-                    proj_height_ids: [tex_a_height, tex_b_height],
-                });
-            }
+            let mesh_cells = Self::build_proj_mesh_cells(
+                &mut self.renderer,
+                &self.cells,
+                context,
+                commands,
+                yaw_a_idx,
+                yaw_b_idx,
+                use_proj,
+            )?;
             let impostor = self.impostor_renderer.as_ref().unwrap();
             let proj_tex_descs = use_proj.then(|| self.renderer.texture_descriptors());
             impostor.render(
@@ -824,23 +906,14 @@ impl Widget for App {
                     let (sdf_tex_id, sun_meta) =
                         self.renderer
                             .ensure_sdf(context, commands, cell.variant_index, sun_rel)?;
-                    let sun_base_res = sun_meta.base_resolution.max(1) as f32;
-                    let sun_world_scale = sqrt3 / sun_base_res;
-                    shadow_casters.push(ShadowCasterInstance {
-                        caster_pos: view_world_pos,
-                        caster_height: cell.caster_height,
-                        quad_size: [
-                            (sun_meta.width + 40) as f32 * sun_world_scale,
-                            (sun_meta.height + 40) as f32 * sun_world_scale,
-                        ],
-                        center_offset: [
-                            sun_meta.center_offset_px[0] * sun_world_scale,
-                            sun_meta.center_offset_px[1] * sun_world_scale,
-                        ],
+                    shadow_casters.push(Self::make_shadow_caster(
+                        view_world_pos,
+                        cell.caster_height,
                         sdf_tex_id,
-                        receiver_h_tex_id: u32::MAX,
-                        yaw_radians: view_angle,
-                    });
+                        &sun_meta,
+                        view_angle,
+                        self.sun_dir[1],
+                    ));
                 }
 
                 if use_a {
@@ -1005,6 +1078,9 @@ impl Widget for App {
                 lighting_mode: self.lighting_mode as u32,
                 ground_ambient: [0.28, 0.24, 0.18],
                 supersample: u32::from(self.supersample),
+                px_per_world,
+                sin_pitch: sin,
+                _pad: [0.0; 2],
             };
 
             let mut tiles = Vec::with_capacity(self.cells.len());
@@ -1026,23 +1102,14 @@ impl Widget for App {
                 )?;
 
                 let yaw_radians = (cell.yaw_index as f32) * FRAC_PI_3 + view_angle;
-                let sun_base_res = sun_meta.base_resolution.max(1) as f32;
-                let sun_world_scale = sqrt3 / sun_base_res;
-                shadow_casters.push(ShadowCasterInstance {
-                    caster_pos: view_world_pos,
-                    caster_height: cell.caster_height,
-                    quad_size: [
-                        (sun_meta.width + 40) as f32 * sun_world_scale,
-                        (sun_meta.height + 40) as f32 * sun_world_scale,
-                    ],
-                    center_offset: [
-                        sun_meta.center_offset_px[0] * sun_world_scale,
-                        sun_meta.center_offset_px[1] * sun_world_scale,
-                    ],
+                shadow_casters.push(Self::make_shadow_caster(
+                    view_world_pos,
+                    cell.caster_height,
                     sdf_tex_id,
-                    receiver_h_tex_id: u32::MAX,
-                    yaw_radians: view_angle,
-                });
+                    &sun_meta,
+                    view_angle,
+                    self.sun_dir[1],
+                ));
 
                 let meta_scale = tile_px / tex.meta.base_resolution.max(1) as f32;
                 let sprite_w = tex.meta.width as f32 * meta_scale;
@@ -1209,6 +1276,12 @@ impl Widget for App {
                         } else {
                             build_river_grid(DEFAULT_WORLD_RADIUS)
                         };
+                        let elev = if self.debug_world {
+                            self.renderer.debug_sun_elev
+                        } else {
+                            self.renderer.sun_elev
+                        };
+                        self.sun_dir = normalize3([0.0, elev.sin(), elev.cos()]);
                     }
                     _ => return Ok(false),
                 }
@@ -1460,7 +1533,7 @@ fn main() -> Result {
                        -l, --list-tiles                  List used tile variants after resolving the grid and exit\n  \
                            --mode <MODE>                 Lighting mode: albedo, diffuse-only, shadowed, shadow-debug (default: shadowed)\n  \
                            --renderer <MODE>             Renderer: sprite, scatter, 3d, impostor (default: sprite)\n  \
-                           --3d-shadow <MODE>            3D renderer shadow mode: map, sdf (default: map)\n  \
+                           --3d-shadow <MODE>            3D renderer shadow mode: map, sdf, proj (default: map)\n  \
                            --impostor-shading <MODE>     Impostor shading: mesh, proj-checked, proj (default: proj-checked)\n  \
                            --yaw <DEG>                   Initial view yaw in degrees (default: 0)\n  \
                            --debug-world                 Load the debug colored primitive world instead of mangroves\n  \
@@ -1475,7 +1548,7 @@ fn main() -> Result {
                        q / e / Right-drag                Rotate view yaw\n  \
                        + / - / Scroll                    Zoom\n  \
                        m                                 Cycle lighting mode\n  \
-                       g                                 Toggle 3D shadow mode (map / sdf)\n  \
+                       g                                 Cycle 3D shadow mode (map / sdf / proj)\n  \
                        p                                 Cycle impostor shading (mesh / proj-checked / proj)\n  \
                        r                                 Cycle renderer (sprite / scatter / 3d / impostor)\n  \
                        f                                 Toggle 2x2 supersampling\n  \
@@ -1510,7 +1583,7 @@ fn main() -> Result {
             "--3d-shadow" => {
                 let val = args
                     .next()
-                    .ok_or("Missing value for --3d-shadow (expected: map, sdf)")?;
+                    .ok_or("Missing value for --3d-shadow (expected: map, sdf, proj)")?;
                 shadow_3d_mode = Shadow3dMode::parse(&val)?;
             }
             _ if arg.starts_with("--3d-shadow=") => {

@@ -37,18 +37,20 @@ Quick reference for axis signs, Y-flips, rotations, and shadow/projection transf
 
 ## 4. Sun Direction & SDF Shadow Buffer
 
-- **Base sun** (`77°` elevation / `13°` zenith, North `-Z`):
-  - Unified `sun_dir`: `[0, sin(77°), -cos(77°)]`
+- **Base sun** (`77°` elevation / `13°` zenith, South `+Z`):
+  - Unified `sun_dir`: `[0, sin(77°), cos(77°)]`
   - View-rotated: `sun_view = [sun_dir.x * cos_v - sun_dir.z * sin_v, sun_dir.y, sun_dir.x * sin_v + sun_dir.z * cos_v]`
 - **Shadow buffer window (`world_to_shadow_uv`)**:
   - Camera center in view-space XZ: `cam_wx = cam_off_px[0] / px_per_world`, `cam_wz = cam_off_px[1] / (px_per_world * sin(pitch))`.
   - `world_to_shadow_uv = [inv_x, inv_z, 0.5 - cx * inv_x, 0.5 - cz * inv_z]` (`build_sdf_shadow_uv`, view-dependent bounds & 64px-aligned extent via `snap_shadow_bounds`).
 - **`shaders/shadow_pass.wgsl` Y-flip & bake yaw**:
   - Output clip position: `clip_pos = vec4(shadow_uv.x * 2.0 - 1.0, 1.0 - shadow_uv.y * 2.0, 0.0, 1.0)` so `-wz` (North) writes to the top of `shadow_buffer` (`uv.y = 0`), matching `textureSampleLevel(..., shadow_uv)` in `mesh3d.wgsl`, `scatter.wgsl`, and `hex_tile.wgsl`.
-  - `sun_caster_{sun_rel}.ktx2` (`sun_rel = cell.yaw_index % 6`) is baked at `--sun-view 180,77` (`scripts/bake.fish`) with the camera rotated by `Quat::from_rotation_y(sun_rel * 60°)` so tile yaw is baked under the fixed sun (`ShadowCasterInstance::yaw_radians = view_angle`). Because `quad_size` is non-square, `shadow_pass.wgsl` expands the vertex quad to the rotated AABB and rotates `world_offset` in world space before dividing by `quad_size`:
+  - `sun_caster_{sun_rel}.ktx2` (`sun_rel = cell.yaw_index % 6`) is baked at `--sun-view 0,<sun_elev>` (`scripts/bake.fish`: `77°` for mangrove, `45°` for `debug_tile`) with the camera rotated by `Quat::from_rotation_y(sun_rel * 60°)` so tile yaw is baked under the fixed sun (`ShadowCasterInstance::yaw_radians = view_angle`).
+  - **Sun-view foreshortening unscale (`App::make_shadow_caster`)**: because `baker` renders `sun_caster` from an orthographic camera pitched at `sun_elev`, its vertical (`v`) axis is foreshortened by `sin(sun_elev)` (`screen_y = z_shadow_on_y0 * sin(sun_elev)`). Both `quad_size.y` and `center_offset.y` must be divided by `sin(sun_elev)` (`sun_z_scale = sun_world_scale / sin(sun_elev)`) to map back to world Z on the `Y = 0` plane; omitting this squashes Z anisotropically and shifts shadows differently per tile yaw.
+  - Because `quad_size` is non-square, `shadow_pass.wgsl` expands the vertex quad to the rotated AABB and rotates `world_offset` in world space before dividing by `quad_size`:
     ```wgsl
-    let c = -cos(in.yaw_radians);
-    let s = -sin(in.yaw_radians);
+    let c = cos(in.yaw_radians);
+    let s = sin(in.yaw_radians);
     let local_xy = vec2<f32>(in.world_offset.x * c + in.world_offset.y * s, -in.world_offset.x * s + in.world_offset.y * c);
     let rot_uv = local_xy / in.quad_size + 0.5;
     ```
@@ -64,3 +66,17 @@ Quick reference for axis signs, Y-flips, rotations, and shadow/projection transf
   let uv = (vec2<f32>(rx, -vy) - rect.zw) / rect.xy + 0.5;
   ```
 - Sampled with `Filter::Nearest` (`proj_sampler`) to prevent silhouette and height bleeding.
+
+## 6. Quaternion Conventions (`glam::Quat`)
+
+- **Right-hand rule**: thumb along the positive axis (`+X` East, `+Y` Up, `+Z` South), fingers curl toward `+θ`.
+  - Around `+Y`: `+θ` rotates CCW from above (`+Z` South → `+X` East → `-Z` North → `-X` West).
+  - Around `+X`: `+θ` pitches `+Y` toward `+Z`, so tilting a camera downward uses `-pitch`.
+- **Multiplication order (`A * B`)**:
+  - Right-to-left (world/extrinsic): applies `B` first, then `A` around a fixed world axis (`R_world * R_existing`).
+  - Left-to-right (local/intrinsic): applies `A` first, then `B` around the rotated local axis (`R_existing * R_local`).
+  - Example: `Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-pitch)` yaws around vertical world `+Y`, then pitches around the camera's new horizontal X axis.
+- **Camera pose vs. view transform (`.inverse()`)**:
+  - `(A * B).inverse() == B.inverse() * A.inverse()`.
+  - Rotating a camera by `+θ` moves world geometry by `-θ` in view space.
+  - To rotate a tile around world `+Y` by `-theta` before viewing with `pass.view.rotation()`, multiply `Quat::from_rotation_y(theta)` on the **left** (`Quat::from_rotation_y(theta).mul(pass.view.rotation())`), so its inverse is `pass.view.rotation().inverse() * Quat::from_rotation_y(-theta)`.

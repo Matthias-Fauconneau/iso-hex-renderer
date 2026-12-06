@@ -7,7 +7,12 @@ if set -q _flag_baker[1]
 end
 set -l name (string replace -r '.glb$' '' (basename $argv[1]))
 set -l res 512
-set -l sun 180,(math 90-13) # south, 13° latitude
+set -l light_pitch (math 90-13)
+if test "$name" = debug_tile
+    set light_pitch 45
+end
+# Right-handed world (+X East, +Y Up, +Z South): yaw=0 places camera/light at +Z (South), yaw=180 at -Z (North).
+set -l sun 0,$light_pitch # south (+Z)
 set -l scale 6 # center to side of 3d glb hexagons (allows ulam scripts to keep their own spatial scale, in this case 6 meters)
 set -l assets $root/assets
 set -l glb $assets/3d/$name.glb
@@ -47,13 +52,12 @@ function run
 end
 
 set -l yaws (seq 0 60 300)
-set -l light_pitch (math 90-13)
 echo $light_pitch > $target/sun_elev
 set -l view_args
 set -l light_args
 for yaw in $yaws
     set -a view_args --view $yaw,$pitch
-    set -a light_args --light (math "180 + $yaw"),$light_pitch
+    set -a light_args --light $yaw,$light_pitch
 end
 
 set -l extra_modes
@@ -71,7 +75,7 @@ run $baker_bin $glb --ortho $view_args $light_args \
     $extra_args \
     --output $base.ktx2 --scale "1/2/$scale" --resolution $res \
     --zstd --mipmap-mode albedo --mipmap-count 5 --mipmap-filter lanczos3 \
-    --sun-view $sun --sun-out $target
+    --sun-view $sun --sun-resolution 1024 --sun-out $target
 
 for yaw in $yaws
     set -l view_prefix {$base}-{$yaw},{$pitch}
@@ -86,7 +90,7 @@ for yaw in $yaws
 
     # Per-yaw intra-tile shadow passes for all 6 world-relative sun directions
     for sun_rel in (seq 0 5)
-        set -l light_yaw (math "180 + $sun_rel * 60")
+        set -l light_yaw (math "$sun_rel * 60")
         run mv {$view_prefix}-{$light_yaw},{$light_pitch}-shadow.ktx2 $target/{$yaw}_shadow_{$sun_rel}.ktx2
     end
 end

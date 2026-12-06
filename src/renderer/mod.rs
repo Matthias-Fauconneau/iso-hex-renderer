@@ -175,6 +175,9 @@ pub struct HexTileUniforms {
     pub lighting_mode: u32,
     pub ground_ambient: [f32; 3],
     pub supersample: u32,
+    pub px_per_world: f32,
+    pub sin_pitch: f32,
+    pub _pad: [f32; 2],
 }
 
 #[repr(C)]
@@ -304,7 +307,7 @@ pub struct HexRenderer {
     resolve_pipeline: Arc<GraphicsPipeline>,
     quad_vb: Subbuffer<[QuadCornerVertex]>,
     quad_ib: Subbuffer<[u16]>,
-    linear_sampler: Arc<Sampler>,
+    shadow_sampler: Arc<Sampler>,
     shadow_buffer: RefCell<Arc<ImageView>>,
     dummy_depth: Arc<ImageView>,
     depth_buffer: RefCell<Option<Arc<ImageView>>>,
@@ -314,6 +317,7 @@ pub struct HexRenderer {
     variants: Vec<LazyTileVariant>,
     pub pitch: f32,
     pub sun_elev: f32,
+    pub debug_sun_elev: f32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -768,11 +772,11 @@ impl HexRenderer {
             [0u16, 1, 2, 2, 1, 3],
         )?;
 
-        let linear_sampler = Sampler::new(
+        let shadow_sampler = Sampler::new(
             device,
             &SamplerCreateInfo {
-                mag_filter: Filter::Nearest,
-                min_filter: Filter::Nearest,
+                mag_filter: Filter::Linear,
+                min_filter: Filter::Linear,
                 mipmap_mode: SamplerMipmapMode::Nearest,
                 address_mode: [SamplerAddressMode::ClampToEdge; 3],
                 min_lod: 0.0,
@@ -800,6 +804,7 @@ impl HexRenderer {
         let mut variants = Vec::with_capacity(TILE_VARIANT_DIRS.len());
         let mut pitch = None;
         let mut sun_elev: Option<f32> = None;
+        let mut debug_sun_elev: Option<f32> = None;
 
         for dir_name in TILE_VARIANT_DIRS {
             let asset_dir = asset_root.join(dir_name);
@@ -826,7 +831,9 @@ impl HexRenderer {
                 .parse::<f32>()
                 .map_err(|e| format!("Failed to parse {}: {e}", elev_path.display()))?
                 .to_radians();
-            if let Some(expected) = sun_elev {
+            if dir_name == "debug_tile" {
+                debug_sun_elev = Some(elev_rad);
+            } else if let Some(expected) = sun_elev {
                 assert!(
                     (elev_rad - expected).abs() < 1e-4,
                     "Mismatched sun_elev in {}: {} vs {}",
@@ -841,6 +848,7 @@ impl HexRenderer {
 
         let pitch = pitch.ok_or("No tile variants configured")?;
         let sun_elev = sun_elev.ok_or("No tile variants configured")?;
+        let debug_sun_elev = debug_sun_elev.unwrap_or(sun_elev);
 
         let dummy_depth_img = Image::new(
             &context.memory_allocator,
@@ -875,7 +883,7 @@ impl HexRenderer {
             resolve_pipeline,
             quad_vb,
             quad_ib,
-            linear_sampler,
+            shadow_sampler,
             shadow_buffer,
             dummy_depth,
             depth_buffer: RefCell::new(None),
@@ -885,6 +893,7 @@ impl HexRenderer {
             variants,
             pitch,
             sun_elev,
+            debug_sun_elev,
         })
     }
 
@@ -1194,7 +1203,7 @@ impl HexRenderer {
     ) -> Result {
         let tex_infos = self.texture_descriptors();
         let sampler_info = DescriptorImageInfo {
-            sampler: Some(&self.linear_sampler),
+            sampler: Some(&self.shadow_sampler),
             ..default()
         };
 
@@ -1318,7 +1327,7 @@ impl HexRenderer {
     ) -> Result<Arc<ImageView>> {
         let tex_infos = self.texture_descriptors();
         let sampler_info = DescriptorImageInfo {
-            sampler: Some(&self.linear_sampler),
+            sampler: Some(&self.shadow_sampler),
             ..default()
         };
         self.render_shadow_pass(
@@ -1351,7 +1360,7 @@ impl HexRenderer {
     ) -> Result {
         let tex_infos = self.texture_descriptors();
         let sampler_info = DescriptorImageInfo {
-            sampler: Some(&self.linear_sampler),
+            sampler: Some(&self.shadow_sampler),
             ..default()
         };
 

@@ -39,8 +39,8 @@ fn vertex(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
 
     // Shift quad center along horizontal sun projection based on caster height and sun_meta center_offset
-    let c = -cos(in.yaw_radians);
-    let s = -sin(in.yaw_radians);
+    let c = cos(in.yaw_radians);
+    let s = sin(in.yaw_radians);
     let rot_offset = vec2<f32>(
         in.center_offset.x * c + in.center_offset.y * s,
         -in.center_offset.x * s + in.center_offset.y * c,
@@ -75,8 +75,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec2<f32> {
     }
 
     // Rotate world-space offset into tile-local sun space before normalizing by quad_size
-    let c = -cos(in.yaw_radians);
-    let s = -sin(in.yaw_radians);
+    let c = cos(in.yaw_radians);
+    let s = sin(in.yaw_radians);
     let local_xy = vec2<f32>(
         in.world_offset.x * c + in.world_offset.y * s,
         -in.world_offset.x * s + in.world_offset.y * c,
@@ -86,10 +86,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec2<f32> {
         discard;
     }
 
-    // 1. Sample Sun-View Caster BC5 (R = SDF with 0.5 edge, G = dilated sun-view world Y)
+    // 1. Sample Sun-View Caster BC5 (R = precomputed supersampled coverage, G = dilated sun-view world Y)
     let caster_sample = textureSample(textures[in.sdf_tex_id], linear_sampler, rot_uv);
-    let sdf = caster_sample.r;
-    let caster_top_y = in.caster_base_y + caster_sample.g;
+    let coverage = caster_sample.r;
+    let caster_top_y = in.caster_base_y + caster_sample.g * sqrt(3.0);
 
     // 2. Sample Receiver World Y (0.0 if flat ground plane)
     var receiver_y = 0.0;
@@ -103,9 +103,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec2<f32> {
         discard;
     }
 
-    // 4. Penumbra softens naturally as height_diff increases
-    let penumbra = clamp(height_diff * u.penumbra_scale, 0.008, 0.25);
-    let shadow_alpha = smoothstep(0.5 - penumbra, 0.5 + penumbra, sdf);
+    // 4. Pre-filtered coverage from baker preserves dappled canopy gaps without outward swelling
+    let shadow_alpha = coverage;
 
     return vec2<f32>(shadow_alpha, clamp(caster_top_y * 0.5, 0.0, 1.0));
 }

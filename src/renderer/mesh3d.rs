@@ -82,6 +82,8 @@ pub struct Mesh3dInstance {
     pub proj_rect_b: [f32; 4],
     #[format(R32G32_UINT)]
     pub proj_height_ids: [u32; 2],
+    #[format(R32G32_UINT)]
+    pub proj_shadow_ids: [u32; 2],
 }
 
 #[repr(C)]
@@ -142,6 +144,7 @@ pub struct Mesh3dCell {
     pub proj_rect_a: [f32; 4],
     pub proj_rect_b: [f32; 4],
     pub proj_height_ids: [u32; 2],
+    pub proj_shadow_ids: [u32; 2],
 }
 
 pub struct Mesh3dRenderer {
@@ -1004,6 +1007,7 @@ impl Mesh3dRenderer {
                 proj_rect_a: cell.proj_rect_a,
                 proj_rect_b: cell.proj_rect_b,
                 proj_height_ids: cell.proj_height_ids,
+                proj_shadow_ids: cell.proj_shadow_ids,
             });
             total += 1;
         }

@@ -12,6 +12,9 @@ struct Uniforms {
     lighting_mode: u32,            // 0 = albedo, 1 = diffuse-only, 2 = shadowed, 3 = shadow-debug
     ground_ambient: vec3<f32>,
     supersample: u32,              // 1 = 2x2 supersampling, 0 = single sample
+    px_per_world: f32,
+    sin_pitch: f32,
+    _pad: vec2<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -41,14 +44,21 @@ struct VertexOutput {
     @location(4) @interpolate(flat) normal_tex_id: u32,
     @location(5) @interpolate(flat) height_tex_id: u32,
     @location(6) @interpolate(flat) shadow_tex_id: u32,
+    @location(7) rel_px: vec2<f32>,
 };
 
 @vertex
 fn vertex(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
 
-    let pixel_pos = in.screen_pos + in.corner * in.sprite_size - u.camera_offset;
+    let sprite_world_px = in.screen_pos + in.corner * in.sprite_size;
+    let pixel_pos = sprite_world_px - u.camera_offset;
     let ndc = vec2<f32>(pixel_pos.x * u.view_proj_scale.x, -pixel_pos.y * u.view_proj_scale.y);
+
+    let tile_origin_px = vec2<f32>(
+        u.px_per_world * in.world_pos.x,
+        u.px_per_world * u.sin_pitch * in.world_pos.z + in.world_pos.y * u.y_scale,
+    );
 
     // Depth sorted via isometric painter's order (or refined in fragment using height_tex)
     out.clip_pos = vec4<f32>(ndc, 0.5, 1.0);
@@ -59,6 +69,7 @@ fn vertex(in: VertexInput) -> VertexOutput {
     out.normal_tex_id = in.normal_tex_id;
     out.height_tex_id = in.height_tex_id;
     out.shadow_tex_id = in.shadow_tex_id;
+    out.rel_px = sprite_world_px - tile_origin_px;
 
     return out;
 }
@@ -92,11 +103,13 @@ fn shade_subpixel(
         let intra_shadow = 1.0 - intra_visibility;
 
         let local_y = textureSample(textures[in.height_tex_id], linear_sampler, uv).r;
-        let pixel_world_y = in.world_base.y + local_y;
+        let pixel_world_y = in.world_base.y + local_y * sqrt(3.0);
 
         // Offset shadow lookup along sun ray by pixel height so tall walls self-receive shadows accurately
+        let dx_view = in.rel_px.x / max(u.px_per_world, 1e-4);
+        let dz_view = (in.rel_px.y + local_y * u.y_scale) / (max(u.px_per_world, 1e-4) * max(u.sin_pitch, 1e-4));
         let sun_horiz = u.sun_dir.xz / max(u.sun_dir.y, 0.15);
-        let sample_world_xz = in.world_base.xz + sun_horiz * pixel_world_y;
+        let sample_world_xz = in.world_base.xz + vec2<f32>(dx_view, dz_view) - sun_horiz * pixel_world_y;
         let shadow_uv = sample_world_xz * u.world_to_shadow_uv.xy + u.world_to_shadow_uv.zw;
         let shadow_sample = textureSample(shadow_buffer, linear_sampler, shadow_uv).rg;
         let caster_top_y = shadow_sample.g * 2.0;
