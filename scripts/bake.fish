@@ -76,7 +76,7 @@ run $baker_bin $glb --ortho $view_args $light_args \
     --mode albedo --mode normals --mode world-y --mode shadow $extra_modes \
     $extra_args \
     --output $base.ktx2 --scale "1/2/$scale" --world-y-scale (math "sqrt(3)/($height_scale*2*$scale)") --resolution $res \
-    --zstd --mipmap --mipmap-count 5 --mipmap-filter lanczos3 \
+    --zstd --mipmap --mipmap-count 7 --mipmap-filter lanczos3 \
     --sun-view $sun --sun-resolution 1024 --sun-out $target
 
 for yaw in $yaws

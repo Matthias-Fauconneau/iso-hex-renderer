@@ -74,6 +74,14 @@ pub struct CliConfig {
     #[arg(long = "rotate-half-res")]
     pub rotate_half_res: bool,
 
+    /// Screen tile_px threshold below which scatter uses 2-pass depth-window averaging
+    #[arg(long = "scatter-accum-tile-px", default_value_t = 64.0)]
+    pub scatter_accum_tile_px: f32,
+
+    /// Screen tile_px threshold at or above which non-3D renderers switch to 3D (0 disables)
+    #[arg(long = "3d-tile-px", default_value_t = 1024.0, value_parser = parse_non_negative_f32)]
+    pub close_3d_tile_px: f32,
+
     /// Headless output PNG path
     #[arg(short = 'o', long = "output", default_value = "output.png")]
     pub out_path: PathBuf,
@@ -143,4 +151,14 @@ fn parse_profile_frames(val: &str) -> std::result::Result<usize, String> {
         .parse::<usize>()
         .map_err(|e| format!("Invalid --profile: {e}"))?
         .max(1))
+}
+
+fn parse_non_negative_f32(val: &str) -> std::result::Result<f32, String> {
+    let v = val
+        .parse::<f32>()
+        .map_err(|e| format!("Invalid threshold '{val}': {e}"))?;
+    if !v.is_finite() || v < 0.0 {
+        return Err(format!("Invalid threshold '{val}': must be >= 0"));
+    }
+    Ok(v)
 }

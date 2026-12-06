@@ -230,6 +230,10 @@ pub struct ScatterTile {
 struct ResolveUniforms {
     scatter_size: [u32; 2],
     inv_scale: [f32; 2],
+    mode: u32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
 }
 
 #[derive(Default)]
@@ -302,6 +306,7 @@ pub const TILE_VARIANT_DIRS: [&str; 29] = [
 struct ScatterBuffers {
     extent: [u32; 2],
     buf: Subbuffer<[u32]>,
+    depth_buf: Option<Subbuffer<[u32]>>,
 }
 
 struct CachedCasterShadow {
@@ -321,6 +326,8 @@ pub struct HexRenderer {
     shadow_pipeline: Arc<GraphicsPipeline>,
     hex_pipeline: Arc<GraphicsPipeline>,
     scatter_pipeline: Arc<ComputePipeline>,
+    scatter_depth_pipeline: Arc<ComputePipeline>,
+    scatter_accum_pipeline: Arc<ComputePipeline>,
     resolve_pipeline: Arc<GraphicsPipeline>,
     quad_vb: Subbuffer<[QuadCornerVertex]>,
     quad_ib: Subbuffer<[u16]>,
@@ -652,6 +659,8 @@ impl HexRenderer {
 
         let scatter_module = load_spv_module(device, include_bytes!(concat!(env!("OUT_DIR"), "/scatter.spv")))?;
         let scatter_cs = scatter_module.entry_point("scatter_main").unwrap();
+        let scatter_depth_cs = scatter_module.entry_point("scatter_depth").unwrap();
+        let scatter_accum_cs = scatter_module.entry_point("scatter_accum").unwrap();
         let scatter_set0 = DescriptorSetLayout::new(
             device,
             &DescriptorSetLayoutCreateInfo {
@@ -673,6 +682,16 @@ impl HexRenderer {
                     },
                     DescriptorSetLayoutBinding {
                         binding: 3,
+                        stages: ShaderStages::COMPUTE,
+                        ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
+                    },
+                    DescriptorSetLayoutBinding {
+                        binding: 4,
+                        stages: ShaderStages::COMPUTE,
+                        ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
+                    },
+                    DescriptorSetLayoutBinding {
+                        binding: 5,
                         stages: ShaderStages::COMPUTE,
                         ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
                     },
@@ -722,6 +741,22 @@ impl HexRenderer {
             None,
             &ComputePipelineCreateInfo::new(
                 PipelineShaderStageCreateInfo::new(&scatter_cs),
+                &scatter_layout,
+            ),
+        )?;
+        let scatter_depth_pipeline = ComputePipeline::new(
+            device,
+            None,
+            &ComputePipelineCreateInfo::new(
+                PipelineShaderStageCreateInfo::new(&scatter_depth_cs),
+                &scatter_layout,
+            ),
+        )?;
+        let scatter_accum_pipeline = ComputePipeline::new(
+            device,
+            None,
+            &ComputePipelineCreateInfo::new(
+                PipelineShaderStageCreateInfo::new(&scatter_accum_cs),
                 &scatter_layout,
             ),
         )?;
@@ -938,6 +973,8 @@ impl HexRenderer {
             shadow_pipeline,
             hex_pipeline,
             scatter_pipeline,
+            scatter_depth_pipeline,
+            scatter_accum_pipeline,
             resolve_pipeline,
             quad_vb,
             quad_ib,
@@ -1626,7 +1663,8 @@ impl HexRenderer {
         let sh = sh.max(1);
         let pixel_count = (sw * sh) as u64;
 
-        let scatter_buf = {
+        let use_accum = (uniforms_a.shadow_flags & 4) != 0;
+        let (scatter_buf, accum_depth_buf) = {
             let mut slot = self.scatter_buffers.borrow_mut();
             let needs_new = slot.as_ref().is_none_or(|b| b.extent != [sw, sh]);
             if needs_new {
@@ -1645,9 +1683,28 @@ impl HexRenderer {
                 *slot = Some(ScatterBuffers {
                     extent: [sw, sh],
                     buf,
+                    depth_buf: None,
                 });
             }
-            slot.as_ref().unwrap().buf.clone()
+            let sb = slot.as_mut().unwrap();
+            if use_accum && sb.depth_buf.is_none() {
+                sb.depth_buf = Some(Buffer::new_slice::<u32>(
+                    &context.memory_allocator,
+                    &BufferCreateInfo {
+                        usage: BufferUsage::STORAGE_BUFFER | BufferUsage::TRANSFER_DST,
+                        ..default()
+                    },
+                    &AllocationCreateInfo {
+                        memory_type_filter: MemoryTypeFilter::PREFER_DEVICE,
+                        ..default()
+                    },
+                    pixel_count,
+                )?);
+            }
+            (
+                sb.buf.clone(),
+                sb.depth_buf.clone().unwrap_or_else(|| sb.buf.clone()),
+            )
         };
 
         let depth_view_ref = impostor_depth.unwrap_or(&self.dummy_depth);
@@ -1691,7 +1748,13 @@ impl HexRenderer {
             }
         };
 
-        commands.fill_buffer(scatter_buf.clone(), u32::MAX)?;
+        if use_accum {
+            commands
+                .fill_buffer(accum_depth_buf.clone(), u32::MAX)?
+                .fill_buffer(scatter_buf.clone(), 0u32)?;
+        } else {
+            commands.fill_buffer(scatter_buf.clone(), u32::MAX)?;
+        }
 
         let foliage_buf = {
             let mut slot = self.foliage_points_buf.borrow_mut();
@@ -1733,6 +1796,7 @@ impl HexRenderer {
             let mip = req_mip.min(min_tex_mips.min(min_fol_mips).saturating_sub(1));
             let mut adjusted = *uniforms;
             adjusted.shadow_flags = (adjusted.shadow_flags & 0xFF) | (mip << 8);
+            adjusted.tex_lod = adjusted.tex_lod.min(min_tex_mips.saturating_sub(1) as f32);
 
             let mut packed_tiles = tiles.to_vec();
             let mut running = 0u32;
@@ -1794,6 +1858,22 @@ impl HexRenderer {
                             range: None,
                         },
                     ),
+                    WriteDescriptorSet::buffer(
+                        4,
+                        &DescriptorBufferInfo {
+                            buffer: Some(accum_depth_buf.buffer()),
+                            offset: accum_depth_buf.offset(),
+                            range: None,
+                        },
+                    ),
+                    WriteDescriptorSet::buffer(
+                        5,
+                        &DescriptorBufferInfo {
+                            buffer: Some(scatter_buf.buffer()),
+                            offset: scatter_buf.offset(),
+                            range: None,
+                        },
+                    ),
                 ],
                 &[],
             )?;
@@ -1803,18 +1883,47 @@ impl HexRenderer {
         let pass_a = prepare_pass(uniforms_a, tiles_a)?;
         let pass_b = prepare_pass(uniforms_b, tiles_b)?;
 
-        // Single-pass 64-bit atomicMin scatter for both bracketing yaws
-        for pass in [&pass_a, &pass_b].into_iter().flatten() {
-            commands
-                .bind_pipeline_compute(self.scatter_pipeline.clone())?
-                .bind_descriptor_sets(
-                    PipelineBindPoint::Compute,
-                    self.scatter_pipeline.layout().clone(),
-                    0,
-                    (pass.0.clone(), scatter_set1.clone()),
-                )?;
-            unsafe {
-                commands.dispatch(pass.1)?;
+        if use_accum {
+            for pass in [&pass_a, &pass_b].into_iter().flatten() {
+                commands
+                    .bind_pipeline_compute(self.scatter_depth_pipeline.clone())?
+                    .bind_descriptor_sets(
+                        PipelineBindPoint::Compute,
+                        self.scatter_depth_pipeline.layout().clone(),
+                        0,
+                        (pass.0.clone(), scatter_set1.clone()),
+                    )?;
+                unsafe {
+                    commands.dispatch(pass.1)?;
+                }
+            }
+            for pass in [&pass_a, &pass_b].into_iter().flatten() {
+                commands
+                    .bind_pipeline_compute(self.scatter_accum_pipeline.clone())?
+                    .bind_descriptor_sets(
+                        PipelineBindPoint::Compute,
+                        self.scatter_accum_pipeline.layout().clone(),
+                        0,
+                        (pass.0.clone(), scatter_set1.clone()),
+                    )?;
+                unsafe {
+                    commands.dispatch(pass.1)?;
+                }
+            }
+        } else {
+            // Single-pass 64-bit atomicMin scatter for both bracketing yaws
+            for pass in [&pass_a, &pass_b].into_iter().flatten() {
+                commands
+                    .bind_pipeline_compute(self.scatter_pipeline.clone())?
+                    .bind_descriptor_sets(
+                        PipelineBindPoint::Compute,
+                        self.scatter_pipeline.layout().clone(),
+                        0,
+                        (pass.0.clone(), scatter_set1.clone()),
+                    )?;
+                unsafe {
+                    commands.dispatch(pass.1)?;
+                }
             }
         }
 
@@ -1822,6 +1931,10 @@ impl HexRenderer {
         let resolve_u = ResolveUniforms {
             scatter_size: [sw, sh],
             inv_scale: [sw as f32 / w.max(1) as f32, sh as f32 / h.max(1) as f32],
+            mode: u32::from(use_accum),
+            _pad0: 0,
+            _pad1: 0,
+            _pad2: 0,
         };
         let resolve_u_buf = from_iter(context, BufferUsage::UNIFORM_BUFFER, [resolve_u])?;
         let resolve_layouts = self.resolve_pipeline.layout().set_layouts();

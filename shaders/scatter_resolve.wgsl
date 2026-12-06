@@ -1,6 +1,10 @@
 struct ResolveUniforms {
     scatter_size: vec2<u32>,
     inv_scale: vec2<f32>,
+    mode: u32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
 };
 
 @group(0) @binding(0) var<uniform> u: ResolveUniforms;
@@ -30,6 +34,21 @@ fn sample_buf(px: vec2<i32>) -> vec4<f32> {
         return vec4<f32>(0.0);
     }
     let idx = u32(px.y * w + px.x);
+    if (u.mode != 0u) {
+        let rg = scatter_buf[idx * 2u];
+        let bc = scatter_buf[idx * 2u + 1u];
+        let count = bc & 0xFFFFu;
+        if (count == 0u) {
+            return vec4<f32>(0.0);
+        }
+        let inv = 1.0 / (255.0 * f32(count));
+        let rgb = vec3<f32>(
+            f32(rg >> 16u) * inv,
+            f32(rg & 0xFFFFu) * inv,
+            f32(bc >> 16u) * inv,
+        );
+        return vec4<f32>(srgb_to_linear(rgb), 1.0);
+    }
     if (scatter_buf[idx * 2u + 1u] == 0xFFFFFFFFu) {
         return vec4<f32>(0.0);
     }

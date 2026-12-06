@@ -60,6 +60,18 @@ fn normalize3(v: [f32; 3]) -> [f32; 3] {
     [v[0] / len, v[1] / len, v[2] / len]
 }
 
+fn resolve_effective_renderer_mode(
+    base_mode: RendererMode,
+    tile_px: f32,
+    close_3d_tile_px: f32,
+) -> RendererMode {
+    if close_3d_tile_px > 0.0 && tile_px >= close_3d_tile_px {
+        RendererMode::Mesh3d
+    } else {
+        base_mode
+    }
+}
+
 pub struct App {
     renderer: HexRenderer,
     mesh3d_renderer: Option<Mesh3dRenderer>,
@@ -72,6 +84,8 @@ pub struct App {
     /// Camera pan stored in base (yaw = 0, zoom = 1.0) screen-pixel space.
     pub camera_offset: [f32; 2],
     pub rotate_half_res: bool,
+    pub scatter_accum_tile_px: f32,
+    pub close_3d_tile_px: f32,
     pub zoom: f32,
     view_yaw_index: usize,
     free_yaw: f32,
@@ -153,6 +167,8 @@ impl App {
             debug_world,
             camera_offset: [0.0, 0.0],
             rotate_half_res: false,
+            scatter_accum_tile_px: 64.0,
+            close_3d_tile_px: 1024.0,
             // Initial camera zoom must stay 1.0; frame the grid by adjusting BASE_TILE_PX instead.
             zoom: 1.0,
             view_yaw_index,
@@ -165,6 +181,59 @@ impl App {
             sun_dir,
             lighting_mode,
         })
+    }
+
+    pub(super) fn effective_renderer_mode(&self, tile_px: f32) -> RendererMode {
+        resolve_effective_renderer_mode(self.renderer_mode, tile_px, self.close_3d_tile_px)
+    }
+
+    fn tile_px_for_height(&self, height: f32) -> f32 {
+        let viewport_scale = (height.max(1.0) / REF_HEIGHT).max(1e-3);
+        REF_TILE_PX * viewport_scale * self.zoom
+    }
+
+    fn apply_zoom(
+        &mut self,
+        factor: f32,
+        viewport_height: f32,
+        prev_free_yaw: bool,
+        cur_angle: f32,
+        now: Instant,
+    ) {
+        self.zoom = (self.zoom * factor);//.clamp(0.25, 4.0);
+        let new_free_yaw = self
+            .effective_renderer_mode(self.tile_px_for_height(viewport_height))
+            .has_free_yaw();
+        self.sync_yaw_mode(prev_free_yaw, new_free_yaw, cur_angle, now);
+    }
+
+    fn sync_yaw_mode(
+        &mut self,
+        prev_free_yaw: bool,
+        new_free_yaw: bool,
+        cur_angle: f32,
+        now: Instant,
+    ) {
+        if !prev_free_yaw && new_free_yaw {
+            self.free_yaw = match &self.yaw_transition {
+                Some(tr) => tr.to_angle,
+                None => cur_angle,
+            };
+        } else if prev_free_yaw && !new_free_yaw {
+            let nearest_step = (cur_angle / FRAC_PI_3).round() as isize;
+            self.view_yaw_index = nearest_step.rem_euclid(6) as usize;
+            let to_angle = (nearest_step as f32) * FRAC_PI_3;
+            if !self.rotating && (cur_angle - to_angle).abs() > 1e-4 {
+                self.yaw_transition = Some(YawTransition {
+                    from_angle: cur_angle,
+                    to_angle,
+                    start_time: now,
+                    duration: Duration::from_millis(180),
+                });
+            } else {
+                self.yaw_transition = None;
+            }
+        }
     }
 
     pub(super) fn build_proj_mesh_cells(
@@ -312,26 +381,26 @@ impl App {
         self.drag_angle = angle;
     }
 
-    fn current_view_angle(&self, now: Instant) -> f32 {
+    pub(super) fn current_view_angle(&self, now: Instant, has_free_yaw: bool) -> f32 {
         if self.rotating {
             self.drag_angle
         } else {
             match &self.yaw_transition {
                 Some(tr) => tr.current_angle(now),
-                None if self.renderer_mode.has_free_yaw() => self.free_yaw,
+                None if has_free_yaw => self.free_yaw,
                 None => (self.view_yaw_index as f32) * FRAC_PI_3,
             }
         }
     }
 
-    fn rotate_view_yaw(&mut self, delta_steps: isize) {
+    fn rotate_view_yaw(&mut self, delta_steps: isize, has_free_yaw: bool) {
         if delta_steps == 0 {
             return;
         }
         let now = Instant::now();
-        let from_angle = self.current_view_angle(now);
+        let from_angle = self.current_view_angle(now, has_free_yaw);
         self.rotating = false;
-        if self.renderer_mode.has_free_yaw() {
+        if has_free_yaw {
             let base_target = match &self.yaw_transition {
                 Some(tr) => tr.to_angle,
                 None => self.free_yaw,
@@ -383,7 +452,10 @@ impl Widget for App {
     ) -> Result<bool> {
         let viewport_scale = (size.y as f32 / REF_HEIGHT).max(1e-3);
         let sin_pitch = self.renderer.pitch.sin();
-        let view_angle = self.current_view_angle(Instant::now());
+        let now = Instant::now();
+        let tile_px = self.tile_px_for_height(size.y as f32);
+        let has_free_yaw = self.effective_renderer_mode(tile_px).has_free_yaw();
+        let view_angle = self.current_view_angle(now, has_free_yaw);
         match *event {
             Event::Idle => {
                 if let Some(tr) = &self.yaw_transition {
@@ -415,7 +487,7 @@ impl Widget for App {
             } => {
                 let now = Instant::now();
                 if state != 0 {
-                    self.drag_angle = self.current_view_angle(now);
+                    self.drag_angle = self.current_view_angle(now, has_free_yaw);
                     self.yaw_transition = None;
                     self.rotating = true;
                     self.last_pointer = Some(position);
@@ -424,7 +496,7 @@ impl Widget for App {
                 } else if self.rotating {
                     self.rotating = false;
                     self.last_pointer = if self.dragging { Some(position) } else { None };
-                    if self.renderer_mode.has_free_yaw() {
+                    if has_free_yaw {
                         self.free_yaw = self.drag_angle;
                         self.yaw_transition = None;
                     } else {
@@ -464,7 +536,7 @@ impl Widget for App {
             }
             Event::Scroll(delta) => {
                 let factor = if delta < 0 { 1.1 } else { 1.0 / 1.1 };
-                self.zoom = (self.zoom * factor).clamp(0.25, 4.0);
+                self.apply_zoom(factor, size.y as f32, has_free_yaw, view_angle, now);
                 Ok(true)
             }
             Event::Key(ch) => {
@@ -475,10 +547,14 @@ impl Widget for App {
                     's' => pan_screen = Some([0.0, -step]),
                     'a' => pan_screen = Some([-step, 0.0]),
                     'd' => pan_screen = Some([step, 0.0]),
-                    '=' | '+' => self.zoom = (self.zoom * 1.05).clamp(0.25, 4.0),
-                    '-' => self.zoom = (self.zoom / 1.05).clamp(0.25, 4.0),
-                    'q' | 'Q' => self.rotate_view_yaw(-1),
-                    'e' | 'E' => self.rotate_view_yaw(1),
+                    '=' | '+' => {
+                        self.apply_zoom(1.05, size.y as f32, has_free_yaw, view_angle, now);
+                    }
+                    '-' => {
+                        self.apply_zoom(1.0 / 1.05, size.y as f32, has_free_yaw, view_angle, now);
+                    }
+                    'q' | 'Q' => self.rotate_view_yaw(-1, has_free_yaw),
+                    'e' | 'E' => self.rotate_view_yaw(1, has_free_yaw),
                     'm' => {
                         self.lighting_mode = self.lighting_mode.next();
                     }
@@ -491,18 +567,14 @@ impl Widget for App {
                         println!("Impostor shading: {}", self.impostor_shading.as_str());
                     }
                     'r' => {
-                        let now = Instant::now();
-                        let cur_angle = self.current_view_angle(now);
                         let next_mode = self.renderer_mode.next();
-                        if next_mode.has_free_yaw() {
-                            self.free_yaw = cur_angle;
-                        } else if self.renderer_mode.has_free_yaw() {
-                            let nearest_step = (cur_angle / FRAC_PI_3).round() as isize;
-                            self.view_yaw_index = nearest_step.rem_euclid(6) as usize;
-                        }
                         self.rotating = false;
                         self.yaw_transition = None;
                         self.renderer_mode = next_mode;
+                        let new_free_yaw = self
+                            .effective_renderer_mode(self.tile_px_for_height(size.y as f32))
+                            .has_free_yaw();
+                        self.sync_yaw_mode(has_free_yaw, new_free_yaw, view_angle, now);
                         println!("Renderer: {}", self.renderer_mode.as_str());
                     }
                     't' => {
@@ -591,5 +663,26 @@ mod tests {
             vp[0][1] * world_3d[0] + vp[1][1] * world_3d[1] + vp[2][1] * world_3d[2] + vp[3][1];
         assert!((clip_x - expected_ndc_x).abs() < 1e-5);
         assert!((clip_y - expected_clip_y).abs() < 1e-5);
+    }
+
+    #[test]
+    fn close_zoom_switches_non_3d_modes_to_3d() {
+        for mode in [
+            RendererMode::Sprite,
+            RendererMode::Scatter,
+            RendererMode::Impostor3d,
+            RendererMode::Mesh3d,
+        ] {
+            assert_eq!(resolve_effective_renderer_mode(mode, 511.9, 512.0), mode);
+            assert_eq!(
+                resolve_effective_renderer_mode(mode, 512.0, 512.0),
+                RendererMode::Mesh3d
+            );
+            assert_eq!(
+                resolve_effective_renderer_mode(mode, 800.0, 512.0),
+                RendererMode::Mesh3d
+            );
+            assert_eq!(resolve_effective_renderer_mode(mode, 800.0, 0.0), mode);
+        }
     }
 }

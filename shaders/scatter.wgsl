@@ -42,6 +42,8 @@ struct ScatterTile {
 @group(0) @binding(1) var<storage, read> tiles: array<ScatterTile>;
 @group(0) @binding(2) var<storage, read_write> scatter_buf: array<atomic<u64>>;
 @group(0) @binding(3) var<storage, read> foliage_points: array<u32>;
+@group(0) @binding(4) var<storage, read_write> depth_buf: array<atomic<u32>>;
+@group(0) @binding(5) var<storage, read_write> accum_buf: array<atomic<u32>>;
 
 @group(1) @binding(0) var textures: binding_array<texture_2d<f32>, 2048>;
 @group(1) @binding(1) var linear_sampler: sampler;
@@ -166,20 +168,8 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     return pow(clamped, vec3<f32>(1.0 / 2.2));
 }
 
-@compute @workgroup_size(64, 1, 1)
-fn scatter_main(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let p = project_texel(gid);
-    if (!p.valid) {
-        return;
-    }
-    let idx = u32(p.pixel.y) * u.viewport_size.x + u32(p.pixel.x);
-    let depth64 = u64(p.depth_u32);
-    if (depth64 > (atomicLoad(&scatter_buf[idx]) >> 32u)) {
-        return;
-    }
-
+fn shade_projected_texel(p: ProjectedTexel) -> vec3<f32> {
     let tile = tiles[p.tile_idx];
-    let mip_f = f32((u.shadow_flags >> 8u) & 0xFFu);
     var lit_rgb = p.albedo.rgb;
     if (u.lighting_mode != 0u) {
         let v_xy = textureSampleLevel(textures[tile.tex_ids.y], linear_sampler, p.uv, u.tex_lod).rg * 2.0 - 1.0;
@@ -227,8 +217,53 @@ fn scatter_main(@builtin(global_invocation_id) gid: vec3<u32>) {
             lit_rgb = p.albedo.rgb * (direct + ambient);
         }
     }
+    return linear_to_srgb(lit_rgb);
+}
 
-    let srgb = linear_to_srgb(lit_rgb);
+@compute @workgroup_size(64, 1, 1)
+fn scatter_depth(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let p = project_texel(gid);
+    if (!p.valid) {
+        return;
+    }
+    let idx = u32(p.pixel.y) * u.viewport_size.x + u32(p.pixel.x);
+    atomicMin(&depth_buf[idx], p.depth_u32);
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn scatter_accum(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let p = project_texel(gid);
+    if (!p.valid) {
+        return;
+    }
+    let idx = u32(p.pixel.y) * u.viewport_size.x + u32(p.pixel.x);
+    let min_d = atomicLoad(&depth_buf[idx]);
+    // Accumulate foliage points within ~0.05 world-Y units of the frontmost depth.
+    if ((p.depth_u32 >> 11u) > (min_d >> 11u) + 10485u) {
+        return;
+    }
+
+    let srgb = shade_projected_texel(p);
+    let r_u8 = u32(clamp(round(srgb.r * 255.0), 0.0, 255.0));
+    let g_u8 = u32(clamp(round(srgb.g * 255.0), 0.0, 255.0));
+    let b_u8 = u32(clamp(round(srgb.b * 255.0), 0.0, 255.0));
+    atomicAdd(&accum_buf[idx * 2u], (r_u8 << 16u) | g_u8);
+    atomicAdd(&accum_buf[idx * 2u + 1u], (b_u8 << 16u) | 1u);
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn scatter_main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let p = project_texel(gid);
+    if (!p.valid) {
+        return;
+    }
+    let idx = u32(p.pixel.y) * u.viewport_size.x + u32(p.pixel.x);
+    let depth64 = u64(p.depth_u32);
+    if (depth64 > (atomicLoad(&scatter_buf[idx]) >> 32u)) {
+        return;
+    }
+
+    let srgb = shade_projected_texel(p);
     let color_u32 = pack4x8unorm(vec4<f32>(srgb, p.albedo.a));
     let packed = (depth64 << 32u) | u64(color_u32);
     atomicMin(&scatter_buf[idx], packed);

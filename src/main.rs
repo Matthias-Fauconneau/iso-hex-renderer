@@ -42,6 +42,8 @@ fn main() -> Result {
                 app.zoom = cfg.zoom;
                 app.camera_offset = cfg.pan;
                 app.rotate_half_res = cfg.rotate_half_res;
+                app.scatter_accum_tile_px = cfg.scatter_accum_tile_px;
+                app.close_3d_tile_px = cfg.close_3d_tile_px;
                 Ok(Box::new(app))
             }),
         )

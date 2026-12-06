@@ -56,11 +56,12 @@ impl App {
         let height = (size.y as f32).max(1.0);
         let viewport_scale = height / REF_HEIGHT;
         let tile_px = REF_TILE_PX * viewport_scale * self.zoom;
+        let effective_mode = self.effective_renderer_mode(tile_px);
         let pitch = self.renderer.pitch;
         let sin = pitch.sin();
         let cos = pitch.cos();
         let now = Instant::now();
-        let view_angle = self.current_view_angle(now);
+        let view_angle = self.current_view_angle(now, effective_mode.has_free_yaw());
         let screen_camera_offset = rotate_iso(self.camera_offset, view_angle, sin);
 
         let is_rotating = self.rotating || self.yaw_transition.is_some();
@@ -133,11 +134,11 @@ impl App {
             delta_b,
         };
 
-        if self.renderer_mode.is_3d() {
-            return self.paint_3d(context, commands, target, &frame);
+        if effective_mode.is_3d() {
+            return self.paint_3d(context, commands, target, &frame, effective_mode);
         }
 
-        if self.renderer_mode == RendererMode::Scatter || is_rotating {
+        if effective_mode == RendererMode::Scatter || is_rotating {
             self.paint_scatter(context, commands, target, &frame)
         } else {
             self.paint_sprites(context, commands, target, &frame)
@@ -150,8 +151,9 @@ impl App {
         commands: &mut Commands,
         target: Arc<ImageView>,
         frame: &FrameParams,
+        effective_mode: RendererMode,
     ) -> Result {
-        match self.renderer_mode {
+        match effective_mode {
             RendererMode::Mesh3d if self.mesh3d_renderer.is_none() => {
                 self.mesh3d_renderer = Some(Mesh3dRenderer::new(
                     context,
@@ -257,7 +259,7 @@ impl App {
             let blend = (step_pos - k).clamp(0.0, 1.0);
             let a = (k as i32).rem_euclid(6) as usize;
             let b = (a + 1) % 6;
-            let mode = if self.renderer_mode == RendererMode::Impostor3d
+            let mode = if effective_mode == RendererMode::Impostor3d
                 && self.impostor_shading != ImpostorShadingMode::Mesh
             {
                 self.impostor_shading as u32
@@ -306,7 +308,7 @@ impl App {
             use_proj_sprites != 0,
         )?;
         let proj_tex_descs = (use_proj_sprites != 0).then(|| self.renderer.textures());
-        let mesh3d = match self.renderer_mode {
+        let mesh3d = match effective_mode {
             RendererMode::Mesh3d => self.mesh3d_renderer.as_ref().unwrap(),
             RendererMode::Impostor3d => self.impostor_renderer.as_ref().unwrap(),
             _ => unreachable!(),
@@ -483,11 +485,15 @@ impl App {
             2
         } else if frame.tile_px >= 32.0 {
             3
-        } else {
+        } else if frame.tile_px >= 16.0 {
             4
+        } else if frame.tile_px >= 8.0 {
+            5
+        } else {
+            6
         };
         let mip_level = if is_rotating && self.rotate_half_res {
-            (base_mip + 1).min(4)
+            (base_mip + 1).min(6)
         } else {
             base_mip
         };
@@ -652,8 +658,10 @@ impl App {
             }
         }
 
+        let use_accum = scatter_tile_px < self.scatter_accum_tile_px;
         let shadow_flags = (u32::from(use_caster) & 1)
             | ((u32::from(use_intra) & 1) << 1)
+            | ((u32::from(use_accum) & 1) << 2)
             | (mip_level << 8);
         let (sin_srel, cos_srel) = (shadow_ref_angle - frame.view_angle).sin_cos();
         let make_uniforms = |delta: f32, view_tie: u32, tile_count: u32| ScatterUniforms {
@@ -677,7 +685,7 @@ impl App {
             shadow_flags,
             caster_rot_sin_cos: [sin_srel, cos_srel],
             height_scale: self.renderer.height_scale,
-            tex_lod: (512.0 / scatter_tile_px.max(1.0)).log2().clamp(0.0, 4.0),
+            tex_lod: (512.0 / scatter_tile_px.max(1.0)).log2().clamp(0.0, 6.0),
         };
 
         let tie_a = if frame.transition_blend < 0.5 { 0 } else { 1 };
