@@ -990,15 +990,20 @@ fn dilate_receiver_edges(
 
 /// Dilate RGB from opaque/non-transparent (`alpha > 0`) pixels into transparent (`alpha == 0`)
 /// pixels over `passes` 8-connected iterations, leaving `alpha` and non-transparent pixels intact.
-/// Prevents BC7 4x4 block compression, mipmaps, and bilinear filtering from bleeding clear-color RGB.
-fn dilate_rgba_rgb(w: usize, h: usize, rgba: &mut [u8], passes: usize) {
+fn dilate_masked_u32(
+    w: usize,
+    h: usize,
+    data: &mut [u32],
+    channels: usize,
+    filled: &mut [bool],
+    passes: usize,
+) {
     let n = w * h;
-    if n == 0 || rgba.len() < n * 4 {
+    if n == 0 || channels == 0 || data.len() < n * channels || filled.len() < n {
         return;
     }
-    let mut filled: Vec<bool> = (0..n).map(|i| rgba[i * 4 + 3] > 0).collect();
-    let mut next_rgba = rgba.to_vec();
-    let mut next_filled = filled.clone();
+    let mut next_data = data.to_vec();
+    let mut next_filled = filled.to_vec();
 
     for _ in 0..passes {
         let mut changed = false;
@@ -1012,22 +1017,23 @@ fn dilate_rgba_rgb(w: usize, h: usize, rgba: &mut [u8], passes: usize) {
                 }
                 let x0 = x.saturating_sub(1);
                 let x1 = (x + 1).min(w - 1);
-                let (mut sr, mut sg, mut sb, mut count) = (0u32, 0u32, 0u32, 0u32);
+                let mut sums = [0u64; 4];
+                let mut count = 0u64;
                 for ny in y0..=y1 {
                     for nx in x0..=x1 {
                         let nidx = ny * w + nx;
                         if filled[nidx] {
-                            sr += rgba[nidx * 4] as u32;
-                            sg += rgba[nidx * 4 + 1] as u32;
-                            sb += rgba[nidx * 4 + 2] as u32;
+                            for c in 0..channels {
+                                sums[c] += data[nidx * channels + c] as u64;
+                            }
                             count += 1;
                         }
                     }
                 }
                 if count > 0 {
-                    next_rgba[idx * 4] = (sr / count) as u8;
-                    next_rgba[idx * 4 + 1] = (sg / count) as u8;
-                    next_rgba[idx * 4 + 2] = (sb / count) as u8;
+                    for c in 0..channels {
+                        next_data[idx * channels + c] = (sums[c] / count) as u32;
+                    }
                     next_filled[idx] = true;
                     changed = true;
                 }
@@ -1036,8 +1042,50 @@ fn dilate_rgba_rgb(w: usize, h: usize, rgba: &mut [u8], passes: usize) {
         if !changed {
             break;
         }
-        rgba.copy_from_slice(&next_rgba);
+        data.copy_from_slice(&next_data);
         filled.copy_from_slice(&next_filled);
+    }
+}
+
+/// Prevents BC7/BC4 4x4 block compression, mipmaps, and bilinear filtering from bleeding clear-color RGB.
+fn dilate_rgba_rgb(w: usize, h: usize, rgba: &mut [u8], passes: usize) {
+    let n = w * h;
+    if n == 0 || rgba.len() < n * 4 {
+        return;
+    }
+    let mut filled: Vec<bool> = (0..n).map(|i| rgba[i * 4 + 3] > 0).collect();
+    let mut rgb = Vec::with_capacity(n * 3);
+    for px in rgba.chunks_exact(4) {
+        rgb.extend_from_slice(&[px[0] as u32, px[1] as u32, px[2] as u32]);
+    }
+    dilate_masked_u32(w, h, &mut rgb, 3, &mut filled, passes);
+    for (px, c) in rgba.chunks_exact_mut(4).zip(rgb.chunks_exact(3)) {
+        px[0] = c[0] as u8;
+        px[1] = c[1] as u8;
+        px[2] = c[2] as u8;
+    }
+}
+
+/// Dilates R16G16B16A16_UNORM RGB channels into transparent (`a == 0`) pixels without modifying alpha.
+fn dilate_rgba16_rgb(w: usize, h: usize, rgba16_bytes: &mut [u8], passes: usize) {
+    let n = w * h;
+    if n == 0 || rgba16_bytes.len() < n * 8 {
+        return;
+    }
+    let mut filled = Vec::with_capacity(n);
+    let mut rgb = Vec::with_capacity(n * 3);
+    for px in rgba16_bytes.chunks_exact(8) {
+        let a = u16::from_le_bytes([px[6], px[7]]);
+        filled.push(a > 0);
+        rgb.push(u16::from_le_bytes([px[0], px[1]]) as u32);
+        rgb.push(u16::from_le_bytes([px[2], px[3]]) as u32);
+        rgb.push(u16::from_le_bytes([px[4], px[5]]) as u32);
+    }
+    dilate_masked_u32(w, h, &mut rgb, 3, &mut filled, passes);
+    for (px, c) in rgba16_bytes.chunks_exact_mut(8).zip(rgb.chunks_exact(3)) {
+        px[0..2].copy_from_slice(&(c[0] as u16).to_le_bytes());
+        px[2..4].copy_from_slice(&(c[1] as u16).to_le_bytes());
+        px[4..6].copy_from_slice(&(c[2] as u16).to_le_bytes());
     }
 }
 
@@ -1586,6 +1634,9 @@ fn save_ktx2(
             for chunk in raw_bytes.chunks_exact(2) {
                 bytes.extend_from_slice(&f16_bytes_to_u16(chunk).to_le_bytes());
             }
+            if mode == RenderMode::Normals {
+                dilate_rgba16_rgb(width as usize, height as usize, &mut bytes, 8);
+            }
             (
                 bytes,
                 ctt::Format::R16G16B16A16_UNORM,
@@ -1597,7 +1648,7 @@ fn save_ktx2(
     } else {
         let is_srgb = mode == RenderMode::Albedo;
         let mut bytes = raw_bytes.to_vec();
-        if mode == RenderMode::Albedo {
+        if matches!(mode, RenderMode::Albedo | RenderMode::Shadow) {
             dilate_rgba_rgb(width as usize, height as usize, &mut bytes, 8);
         }
         (
@@ -3748,5 +3799,23 @@ mod tests {
         assert!(mips[1].0.chunks_exact(4).all(|px| px[3] >= 128));
         // Mip 2 (1x1): scaled to >= 128 as well.
         assert!(mips[2].0[3] >= 128);
+    }
+
+    #[test]
+    fn dilate_rgba16_rgb_pads_transparent_without_touching_alpha() {
+        // 3x3 RGBA16_UNORM with center pixel opaque (normal = 32768, 49152, 65535, a = 65535).
+        let mut bytes = vec![0u8; 3 * 3 * 8];
+        let c = (1 * 3 + 1) * 8;
+        bytes[c..c + 2].copy_from_slice(&32768u16.to_le_bytes());
+        bytes[c + 2..c + 4].copy_from_slice(&49152u16.to_le_bytes());
+        bytes[c + 4..c + 6].copy_from_slice(&65535u16.to_le_bytes());
+        bytes[c + 6..c + 8].copy_from_slice(&65535u16.to_le_bytes());
+
+        dilate_rgba16_rgb(3, 3, &mut bytes, 1);
+        // Corner (0,0) gets center RGB while alpha stays 0.
+        assert_eq!(u16::from_le_bytes([bytes[0], bytes[1]]), 32768);
+        assert_eq!(u16::from_le_bytes([bytes[2], bytes[3]]), 49152);
+        assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), 65535);
+        assert_eq!(u16::from_le_bytes([bytes[6], bytes[7]]), 0);
     }
 }
