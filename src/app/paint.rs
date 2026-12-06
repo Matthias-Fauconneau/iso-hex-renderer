@@ -14,7 +14,7 @@ use crate::{
             GLB_TO_WORLD_SCALE,
         },
         build_caster_shadow_uv, HexTileInstance, HexTileUniforms, ScatterTile, ScatterUniforms,
-        ShadowUniforms,
+        ShadowUniforms, FEATURE_VARIANT_START,
     },
     world::HexCell,
 };
@@ -541,14 +541,14 @@ impl App {
 
         let need_scatter_casters = false;
         for cell in &self.cells {
-            let wx0 = sqrt3 * (cell.q as f32 + cell.r as f32 * 0.5);
-            let wz0 = -1.5 * cell.r as f32;
+            let wx0 = cell.world_pos[0];
+            let wz0 = cell.world_pos[2];
             let wx = wx0 * frame.cos_v - wz0 * frame.sin_v;
             let wz = wx0 * frame.sin_v + wz0 * frame.cos_v;
             let wy = cell.world_pos[1];
             let view_world_pos = [wx, wy, wz];
             let sx = (frame.tile_px / sqrt3) * wx * sx_scale;
-            let sy = ((row_dy / 1.5) * wz + wy * frame.y_scale) * sy_scale;
+            let sy = ((row_dy / 1.5) * wz - wy * frame.y_scale) * sy_scale;
             let yaw_a = (cell.yaw_index + frame.yaw_a_idx) % 6;
             let yaw_b = (cell.yaw_index + frame.yaw_b_idx) % 6;
             let sun_rel = cell.yaw_index % 6;
@@ -758,7 +758,7 @@ impl App {
             let wy = cell.world_pos[1];
             let view_world_pos = [wx, wy, wz];
             let sx = (frame.tile_px / sqrt3) * wx;
-            let sy = (row_dy / 1.5) * wz + wy * frame.y_scale;
+            let sy = (row_dy / 1.5) * wz - wy * frame.y_scale;
             let sun_rel = cell.yaw_index % 6;
             let (caster_tex_id, sun_meta) =
                 self.renderer
@@ -813,19 +813,25 @@ impl App {
 }
 
 fn sorted_view_cells(cells: &[HexCell], sin_v: f32, cos_v: f32) -> Vec<(f32, f32, &HexCell)> {
-    let sqrt3 = 3.0f32.sqrt();
     let mut view_cells: Vec<(f32, f32, &HexCell)> = cells
         .iter()
         .map(|cell| {
-            let wx0 = sqrt3 * (cell.q as f32 + cell.r as f32 * 0.5);
-            let wz0 = -1.5 * cell.r as f32;
+            let wx0 = cell.world_pos[0];
+            let wz0 = cell.world_pos[2];
             let wx = wx0 * cos_v - wz0 * sin_v;
             let wz = wx0 * sin_v + wz0 * cos_v;
             (wx, wz, cell)
         })
         .collect();
-    // Painter's order in view space: top-to-bottom on screen (-wz is North/up, so draw lowest wz first)
-    view_cells.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.total_cmp(&b.0)));
+    // Painter's order in view space: terrain tiles first, then feature overlays, top-to-bottom (-wz is North/up).
+    view_cells.sort_by(|a, b| {
+        let a_feat = a.2.variant_index >= FEATURE_VARIANT_START;
+        let b_feat = b.2.variant_index >= FEATURE_VARIANT_START;
+        a_feat
+            .cmp(&b_feat)
+            .then_with(|| a.1.total_cmp(&b.1))
+            .then_with(|| a.0.total_cmp(&b.0))
+    });
     view_cells
 }
 

@@ -58,7 +58,7 @@ fn vertex(in: VertexInput) -> VertexOutput {
 
     let tile_origin_px = vec2<f32>(
         u.px_per_world * in.world_pos.x,
-        u.px_per_world * u.sin_pitch * in.world_pos.z + in.world_pos.y * u.y_scale,
+        u.px_per_world * u.sin_pitch * in.world_pos.z - in.world_pos.y * u.y_scale,
     );
 
     // Depth sorted via isometric painter's order (or refined in fragment using height_tex)

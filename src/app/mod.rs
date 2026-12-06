@@ -412,12 +412,11 @@ impl App {
         view_angle: f32,
         sin_sun_elev: f32,
     ) -> Result<Vec<ShadowCasterInstance>> {
-        let sqrt3 = 3.0f32.sqrt();
         let (sin_v, cos_v) = view_angle.sin_cos();
         let mut casters = Vec::with_capacity(cells.len());
         for cell in cells {
-            let wx0 = sqrt3 * (cell.q as f32 + cell.r as f32 * 0.5);
-            let wz0 = -1.5 * cell.r as f32;
+            let wx0 = cell.world_pos[0];
+            let wz0 = cell.world_pos[2];
             let wx = wx0 * cos_v - wz0 * sin_v;
             let wz = wx0 * sin_v + wz0 * cos_v;
             let sun_rel = cell.yaw_index % 6;
