@@ -270,7 +270,23 @@ pub fn run(args: E2eArgs, repo_root: &Path) -> Result<(), String> {
     }
 
     if !args.skip_assets {
-        println!("== Tier 2: baked asset invariants ==");
+        println!("== Tier 2: asset & baked invariants ==");
+        for rel in ["assets/source", "assets/3d", "assets/impostors"] {
+            let dir = repo_root.join(rel);
+            if dir.is_dir() {
+                match crate::assert_seamless::assert_directory_seamless(&dir, 0.005, 0.03, 0.005)
+                {
+                    Ok(rep) if rep.tiles_checked > 0 => {
+                        println!("[PASS] seamless {rel} ({} tiles)", rep.tiles_checked);
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        eprintln!("[FAIL] seamless {rel}: {e}");
+                        failures.push(e);
+                    }
+                }
+            }
+        }
         match check_baked_assets(repo_root) {
             Ok(n) => println!("[PASS] baked assets ({n} KTX2/FOL1 files verified at 7 mips)"),
             Err(e) => {

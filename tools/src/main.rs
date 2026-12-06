@@ -1,5 +1,8 @@
+mod align;
+mod assert_seamless;
 mod compare;
 mod e2e;
+mod glb;
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -18,6 +21,10 @@ enum Commands {
     Compare(compare::CompareArgs),
     /// Run end-to-end unit, asset, and headless parity checks
     E2e(e2e::E2eArgs),
+    /// Align GLB meshes uniformly along Y so global min Y == 0
+    Align(align::AlignArgs),
+    /// Assert hexagonal mangrove tile GLBs are geometrically seamless
+    AssertSeamless(assert_seamless::AssertSeamlessArgs),
 }
 
 fn find_repo_root() -> Result<PathBuf, String> {
@@ -43,6 +50,8 @@ fn main() -> ExitCode {
     let res = match cli.command {
         Commands::Compare(args) => compare::run(args, &repo_root),
         Commands::E2e(args) => e2e::run(args, &repo_root),
+        Commands::Align(args) => align::run(args, &repo_root),
+        Commands::AssertSeamless(args) => assert_seamless::run(args, &repo_root),
     };
 
     if let Err(e) = res {
