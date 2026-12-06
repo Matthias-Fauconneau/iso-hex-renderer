@@ -348,7 +348,7 @@ impl App {
             use_proj_sprites != 0,
         )?;
         let biome_view = self.renderer.biome_map_view().clone();
-        let proj_tex_descs = Some(self.renderer.textures());
+        let proj_tex_descs = Some((self.renderer.textures(), self.renderer.textures_gen()));
         let (decal_buf, decal_idx_buf) = self.renderer.decal_buffers();
         let scene_key = self.scene_key();
         let mesh3d = match effective_mode {
@@ -510,7 +510,7 @@ impl App {
         )?;
         let scene_key = self.scene_key();
         let biome_view = self.renderer.biome_map_view().clone();
-        let proj_tex_descs = Some(self.renderer.textures());
+        let proj_tex_descs = Some((self.renderer.textures(), self.renderer.textures_gen()));
         let (decal_buf, decal_idx_buf) = self.renderer.decal_buffers();
         let impostor = self.impostor_renderer.as_mut().unwrap();
         impostor.render(

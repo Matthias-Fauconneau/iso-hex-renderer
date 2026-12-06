@@ -162,7 +162,7 @@ struct CachedSet1 {
     shadow_view_ptr: usize,
     caster_view_ptr: usize,
     biome_view_ptr: usize,
-    proj_tex_count: Option<usize>,
+    proj_tex_gen: Option<u64>,
     decal_buf_ptr: usize,
     decal_idx_ptr: usize,
     ds: Arc<DescriptorSet>,
@@ -1242,7 +1242,7 @@ impl Mesh3dRenderer {
         cells: &[Mesh3dCell],
         scene_key: u64,
         caster_shadow_buf: Option<&Arc<ImageView>>,
-        proj_textures: Option<&[Arc<ImageView>]>,
+        proj_textures: Option<(&[Arc<ImageView>], u64)>,
         biome_map_view: Option<&Arc<ImageView>>,
         decal_buf: &Subbuffer<[GroundDecal]>,
         decal_index_buf: &Subbuffer<[u32]>,
@@ -1407,7 +1407,7 @@ impl Mesh3dRenderer {
         let shadow_view_ptr = Arc::as_ptr(&shadow_view) as usize;
         let caster_view_ptr = Arc::as_ptr(caster_buf_view) as usize;
         let biome_view_ptr = Arc::as_ptr(biome_buf_view) as usize;
-        let proj_tex_count = proj_textures.map(|t| t.len());
+        let proj_tex_gen = proj_textures.map(|(_, g)| g);
         let decal_buf_ptr = Arc::as_ptr(decal_buf.buffer()) as usize;
         let decal_idx_ptr = Arc::as_ptr(decal_index_buf.buffer()) as usize;
 
@@ -1417,7 +1417,7 @@ impl Mesh3dRenderer {
                 c.shadow_view_ptr == shadow_view_ptr
                     && c.caster_view_ptr == caster_view_ptr
                     && c.biome_view_ptr == biome_view_ptr
-                    && c.proj_tex_count == proj_tex_count
+                    && c.proj_tex_gen == proj_tex_gen
                     && c.decal_buf_ptr == decal_buf_ptr
                     && c.decal_idx_ptr == decal_idx_ptr
             });
@@ -1425,7 +1425,7 @@ impl Mesh3dRenderer {
                 slot.as_ref().unwrap().ds.clone()
             } else {
                 let proj_infos: Vec<DescriptorImageInfo<'_>> = match proj_textures {
-                    Some(textures) => {
+                    Some((textures, _)) => {
                         let fallback = &textures[0];
                         (0..2048usize)
                             .map(|i| DescriptorImageInfo {
@@ -1519,7 +1519,7 @@ impl Mesh3dRenderer {
                     shadow_view_ptr,
                     caster_view_ptr,
                     biome_view_ptr,
-                    proj_tex_count,
+                    proj_tex_gen,
                     decal_buf_ptr,
                     decal_idx_ptr,
                     ds: ds.clone(),

@@ -271,6 +271,135 @@ struct LazyTileVariant {
     yaws: [LazyYawTextures; 6],
 }
 
+impl LazyTileVariant {
+    fn clear_evicted_ids(&mut self, evicted: &[bool]) {
+        for slot in &mut self.caster_tex_ids {
+            if let Some(id) = *slot {
+                if evicted.get(id as usize).copied().unwrap_or(false) {
+                    *slot = None;
+                }
+            }
+        }
+        for yaw in &mut self.yaws {
+            for slot in [
+                &mut yaw.albedo_id,
+                &mut yaw.normal_id,
+                &mut yaw.height_id,
+                &mut yaw.biome_mask_id,
+            ] {
+                if let Some(id) = *slot {
+                    if evicted.get(id as usize).copied().unwrap_or(false) {
+                        *slot = None;
+                    }
+                }
+            }
+            for slot in &mut yaw.shadow_ids {
+                if let Some(id) = *slot {
+                    if evicted.get(id as usize).copied().unwrap_or(false) {
+                        *slot = None;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Tracks bindless texture slot usage and evicts the least-recently-used
+/// non-pinned slots when the descriptor array reaches capacity.
+struct TextureSlotTracker {
+    pinned_count: usize,
+    capacity: usize,
+    last_used: Vec<u64>,
+    free_slots: Vec<u32>,
+    access_seq: u64,
+    generation: u64,
+}
+
+impl TextureSlotTracker {
+    fn new(pinned_count: usize, capacity: usize) -> Self {
+        Self {
+            pinned_count,
+            capacity,
+            last_used: vec![0; pinned_count],
+            free_slots: Vec::new(),
+            access_seq: 0,
+            generation: 0,
+        }
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    fn bump_generation(&mut self) {
+        self.generation += 1;
+    }
+
+    fn touch(&mut self, id: u32) {
+        let idx = id as usize;
+        if idx >= self.pinned_count && idx < self.last_used.len() {
+            self.access_seq += 1;
+            self.last_used[idx] = self.access_seq;
+        }
+    }
+
+    /// Allocate a slot for a newly loaded texture, running LRU GC if at capacity.
+    /// Returns `(slot_id, is_new_push, evicted_any)`.
+    fn alloc_slot(
+        &mut self,
+        variants: &mut [LazyTileVariant],
+        mut on_evict: impl FnMut(u32),
+    ) -> (u32, bool, bool) {
+        if let Some(id) = self.free_slots.pop() {
+            self.access_seq += 1;
+            self.last_used[id as usize] = self.access_seq;
+            self.generation += 1;
+            return (id, false, false);
+        }
+        if self.last_used.len() < self.capacity {
+            let id = self.last_used.len() as u32;
+            self.access_seq += 1;
+            self.last_used.push(self.access_seq);
+            self.generation += 1;
+            return (id, true, false);
+        }
+        self.evict_lru(variants, &mut on_evict);
+        let id = self
+            .free_slots
+            .pop()
+            .expect("LRU GC must free at least one bindless texture slot");
+        self.access_seq += 1;
+        self.last_used[id as usize] = self.access_seq;
+        self.generation += 1;
+        (id, false, true)
+    }
+
+    fn evict_lru(&mut self, variants: &mut [LazyTileVariant], on_evict: &mut impl FnMut(u32)) {
+        let mut candidates: Vec<(u64, u32)> = (self.pinned_count..self.last_used.len())
+            .map(|i| (self.last_used[i], i as u32))
+            .collect();
+        assert!(
+            !candidates.is_empty(),
+            "Cannot GC bindless textures: no non-pinned slots exist (capacity={}, pinned={})",
+            self.capacity,
+            self.pinned_count
+        );
+        let evict_count = (self.capacity / 4).max(1).min(candidates.len());
+        candidates.select_nth_unstable_by_key(evict_count - 1, |&(seq, _)| seq);
+        let mut evicted = vec![false; self.last_used.len()];
+        for &(_, id) in &candidates[..evict_count] {
+            evicted[id as usize] = true;
+            self.last_used[id as usize] = 0;
+            self.free_slots.push(id);
+            on_evict(id);
+        }
+        for variant in variants {
+            variant.clear_evicted_ids(&evicted);
+        }
+        self.generation += 1;
+    }
+}
+
 pub struct ResolvedProjTextures {
     pub albedo_id: u32,
     pub height_id: u32,
@@ -410,15 +539,16 @@ pub struct HexRenderer {
     dummy_depth: Arc<ImageView>,
     depth_buffer: RefCell<Option<Arc<ImageView>>>,
     scatter_buffers: RefCell<Option<ScatterBuffers>>,
-    cached_shadow_set1: RefCell<Option<(usize, Arc<DescriptorSet>)>>,
-    cached_hex_set1: RefCell<Option<((usize, usize), Arc<DescriptorSet>)>>,
-    cached_scatter_set1: RefCell<Option<((usize, usize, usize), Arc<DescriptorSet>)>>,
+    cached_shadow_set1: RefCell<Option<(u64, Arc<DescriptorSet>)>>,
+    cached_hex_set1: RefCell<Option<((u64, usize), Arc<DescriptorSet>)>>,
+    cached_scatter_set1: RefCell<Option<((u64, usize, usize), Arc<DescriptorSet>)>>,
     cached_caster_shadow: RefCell<Option<CachedCasterShadow>>,
     foliage_points_cpu: Vec<u32>,
     foliage_points_buf: RefCell<Option<Subbuffer<[u32]>>>,
     foliage_buf_dirty: std::cell::Cell<bool>,
     asset_root: PathBuf,
     textures: Vec<Arc<ImageView>>,
+    slot_tracker: TextureSlotTracker,
     biome_map_tex_id: u32,
     world_to_biome_uv: [f32; 4],
     limestone_decal_tex_ids: Vec<u32>,
@@ -1120,6 +1250,7 @@ impl HexRenderer {
             foliage_points_buf: RefCell::new(None),
             foliage_buf_dirty: std::cell::Cell::new(true),
             asset_root: asset_root.to_path_buf(),
+            slot_tracker: TextureSlotTracker::new(textures.len(), MAX_BINDLESS_TEXTURES as usize),
             textures,
             biome_map_tex_id,
             world_to_biome_uv: [0.0, 0.0, 0.5, 0.5],
@@ -1135,26 +1266,30 @@ impl HexRenderer {
         })
     }
 
-    fn ensure_cached_texture(
-        textures: &mut Vec<Arc<ImageView>>,
-        slot: &mut Option<u32>,
+    fn load_and_cache_texture(
+        &mut self,
         context: &Context,
         commands: &mut Commands,
         path: &Path,
         fallback_format: Format,
         fallback_bytes: &[u8],
     ) -> Result<u32> {
-        if let Some(id) = *slot {
-            return Ok(id);
-        }
         let view = load_texture_or_fallback(context, commands, path, fallback_format, fallback_bytes)?;
-        let id = textures.len() as u32;
-        assert!(
-            (id as usize) < MAX_BINDLESS_TEXTURES as usize,
-            "Exceeded MAX_BINDLESS_TEXTURES ({MAX_BINDLESS_TEXTURES})"
-        );
-        textures.push(view);
-        *slot = Some(id);
+        let fallback = self.textures[0].clone();
+        let textures = &mut self.textures;
+        let (id, is_new, evicted_any) = self.slot_tracker.alloc_slot(&mut self.variants, |evicted_id| {
+            textures[evicted_id as usize] = fallback.clone();
+        });
+        if is_new {
+            textures.push(view);
+        } else {
+            textures[id as usize] = view;
+        }
+        if evicted_any {
+            *self.cached_shadow_set1.borrow_mut() = None;
+            *self.cached_hex_set1.borrow_mut() = None;
+            *self.cached_scatter_set1.borrow_mut() = None;
+        }
         Ok(id)
     }
 
@@ -1166,14 +1301,15 @@ impl HexRenderer {
         sun_rel: usize,
     ) -> Result<(u32, TileMeta)> {
         let sun_rel = sun_rel % 6;
-        let variant = &mut self.variants[variant_idx];
-        if let (Some(meta), Some(caster_tex_id)) =
-            (variant.sun_metas[sun_rel], variant.caster_tex_ids[sun_rel])
-        {
+        if let (Some(meta), Some(caster_tex_id)) = (
+            self.variants[variant_idx].sun_metas[sun_rel],
+            self.variants[variant_idx].caster_tex_ids[sun_rel],
+        ) {
+            self.slot_tracker.touch(caster_tex_id);
             return Ok((caster_tex_id, meta));
         }
         let asset_dir = self.asset_root.join(TILE_VARIANT_DIRS[variant_idx]);
-        let sun_meta = match variant.sun_metas[sun_rel] {
+        let sun_meta = match self.variants[variant_idx].sun_metas[sun_rel] {
             Some(meta) => meta,
             None => {
                 let per_rel_meta = asset_dir.join(format!("sun_meta_{sun_rel}.json"));
@@ -1183,11 +1319,12 @@ impl HexRenderer {
                     asset_dir.join("sun_meta.json")
                 };
                 let meta = load_tile_meta_or_default(&meta_path);
-                variant.sun_metas[sun_rel] = Some(meta);
+                self.variants[variant_idx].sun_metas[sun_rel] = Some(meta);
                 meta
             }
         };
-        let caster_tex_id = if let Some(id) = variant.caster_tex_ids[sun_rel] {
+        let caster_tex_id = if let Some(id) = self.variants[variant_idx].caster_tex_ids[sun_rel] {
+            self.slot_tracker.touch(id);
             id
         } else {
             let per_rel_caster = asset_dir.join(format!("sun_caster_{sun_rel}.ktx2"));
@@ -1199,15 +1336,15 @@ impl HexRenderer {
             } else {
                 asset_dir.join("sun_sdf_16bit.ktx2")
             };
-            Self::ensure_cached_texture(
-                &mut self.textures,
-                &mut variant.caster_tex_ids[sun_rel],
+            let id = self.load_and_cache_texture(
                 context,
                 commands,
                 &sun_tex_path,
                 Format::R8G8_UNORM,
                 &[0, 0],
-            )?
+            )?;
+            self.variants[variant_idx].caster_tex_ids[sun_rel] = Some(id);
+            id
         };
         Ok((caster_tex_id, sun_meta))
     }
@@ -1235,10 +1372,13 @@ impl HexRenderer {
         variant_idx: usize,
         yaw_idx: usize,
     ) -> Result<ResolvedProjTextures> {
-        let yaw_state = &self.variants[variant_idx].yaws[yaw_idx];
-        if let (Some(albedo_id), Some(height_id), Some(meta)) =
-            (yaw_state.albedo_id, yaw_state.height_id, yaw_state.meta)
-        {
+        if let (Some(albedo_id), Some(height_id), Some(meta)) = (
+            self.variants[variant_idx].yaws[yaw_idx].albedo_id,
+            self.variants[variant_idx].yaws[yaw_idx].height_id,
+            self.variants[variant_idx].yaws[yaw_idx].meta,
+        ) {
+            self.slot_tracker.touch(albedo_id);
+            self.slot_tracker.touch(height_id);
             return Ok(ResolvedProjTextures {
                 albedo_id,
                 height_id,
@@ -1248,32 +1388,33 @@ impl HexRenderer {
         let meta = self.ensure_yaw_meta(variant_idx, yaw_idx);
         let yaw = yaw_idx * 60;
         let asset_dir = self.asset_root.join(TILE_VARIANT_DIRS[variant_idx]);
-        let yaw_state = &mut self.variants[variant_idx].yaws[yaw_idx];
-        let albedo_id = if let Some(id) = yaw_state.albedo_id {
+        let albedo_id = if let Some(id) = self.variants[variant_idx].yaws[yaw_idx].albedo_id {
+            self.slot_tracker.touch(id);
             id
         } else {
-            Self::ensure_cached_texture(
-                &mut self.textures,
-                &mut yaw_state.albedo_id,
+            let id = self.load_and_cache_texture(
                 context,
                 commands,
                 &asset_dir.join(format!("{yaw}_albedo.ktx2")),
                 Format::R8G8B8A8_SRGB,
                 &[76, 130, 88, 255],
-            )?
+            )?;
+            self.variants[variant_idx].yaws[yaw_idx].albedo_id = Some(id);
+            id
         };
-        let height_id = if let Some(id) = yaw_state.height_id {
+        let height_id = if let Some(id) = self.variants[variant_idx].yaws[yaw_idx].height_id {
+            self.slot_tracker.touch(id);
             id
         } else {
-            Self::ensure_cached_texture(
-                &mut self.textures,
-                &mut yaw_state.height_id,
+            let id = self.load_and_cache_texture(
                 context,
                 commands,
                 &asset_dir.join(format!("{yaw}_height.ktx2")),
                 Format::R8_UNORM,
                 &[0],
-            )?
+            )?;
+            self.variants[variant_idx].yaws[yaw_idx].height_id = Some(id);
+            id
         };
         Ok(ResolvedProjTextures {
             albedo_id,
@@ -1290,7 +1431,6 @@ impl HexRenderer {
         yaw_idx: usize,
         sun_rel: usize,
     ) -> Result<ResolvedTileTextures> {
-        let yaw_state = &self.variants[variant_idx].yaws[yaw_idx];
         if let (
             Some(albedo_id),
             Some(normal_id),
@@ -1300,14 +1440,19 @@ impl HexRenderer {
             Some(meta),
             Some(_),
         ) = (
-            yaw_state.albedo_id,
-            yaw_state.normal_id,
-            yaw_state.height_id,
-            yaw_state.shadow_ids[sun_rel],
-            yaw_state.biome_mask_id,
-            yaw_state.meta,
-            yaw_state.foliage_mips.as_ref(),
+            self.variants[variant_idx].yaws[yaw_idx].albedo_id,
+            self.variants[variant_idx].yaws[yaw_idx].normal_id,
+            self.variants[variant_idx].yaws[yaw_idx].height_id,
+            self.variants[variant_idx].yaws[yaw_idx].shadow_ids[sun_rel],
+            self.variants[variant_idx].yaws[yaw_idx].biome_mask_id,
+            self.variants[variant_idx].yaws[yaw_idx].meta,
+            self.variants[variant_idx].yaws[yaw_idx].foliage_mips.as_ref(),
         ) {
+            self.slot_tracker.touch(albedo_id);
+            self.slot_tracker.touch(normal_id);
+            self.slot_tracker.touch(height_id);
+            self.slot_tracker.touch(shadow_id);
+            self.slot_tracker.touch(biome_mask_id);
             return Ok(ResolvedTileTextures {
                 albedo_id,
                 normal_id,
@@ -1320,58 +1465,60 @@ impl HexRenderer {
         let proj = self.ensure_proj_textures(context, commands, variant_idx, yaw_idx)?;
         let yaw = yaw_idx * 60;
         let asset_dir = self.asset_root.join(TILE_VARIANT_DIRS[variant_idx]);
-        let yaw_state = &mut self.variants[variant_idx].yaws[yaw_idx];
-        let normal_id = if let Some(id) = yaw_state.normal_id {
+        let normal_id = if let Some(id) = self.variants[variant_idx].yaws[yaw_idx].normal_id {
+            self.slot_tracker.touch(id);
             id
         } else {
-            Self::ensure_cached_texture(
-                &mut self.textures,
-                &mut yaw_state.normal_id,
+            let id = self.load_and_cache_texture(
                 context,
                 commands,
                 &asset_dir.join(format!("{yaw}_normal.ktx2")),
                 Format::R8G8_UNORM,
                 &[128, 128],
-            )?
+            )?;
+            self.variants[variant_idx].yaws[yaw_idx].normal_id = Some(id);
+            id
         };
-        let shadow_id = if let Some(id) = yaw_state.shadow_ids[sun_rel] {
+        let shadow_id = if let Some(id) = self.variants[variant_idx].yaws[yaw_idx].shadow_ids[sun_rel] {
+            self.slot_tracker.touch(id);
             id
         } else {
             let path = asset_dir.join(format!("{yaw}_shadow_{sun_rel}.ktx2"));
             let legacy_shadow = asset_dir.join(format!("{yaw}_shadow.ktx2"));
             let shadow_path = if path.exists() { &path } else { &legacy_shadow };
-            Self::ensure_cached_texture(
-                &mut self.textures,
-                &mut yaw_state.shadow_ids[sun_rel],
+            let id = self.load_and_cache_texture(
                 context,
                 commands,
                 shadow_path,
                 Format::R8_UNORM,
                 &[255],
-            )?
+            )?;
+            self.variants[variant_idx].yaws[yaw_idx].shadow_ids[sun_rel] = Some(id);
+            id
         };
-        let biome_mask_id = if let Some(id) = yaw_state.biome_mask_id {
+        let biome_mask_id = if let Some(id) = self.variants[variant_idx].yaws[yaw_idx].biome_mask_id {
+            self.slot_tracker.touch(id);
             id
         } else {
             let mask_path = asset_dir.join(format!("{yaw}_biome_mask.ktx2"));
-            Self::ensure_cached_texture(
-                &mut self.textures,
-                &mut yaw_state.biome_mask_id,
+            let id = self.load_and_cache_texture(
                 context,
                 commands,
                 &mask_path,
                 Format::R8_UNORM,
                 &[0],
-            )?
+            )?;
+            self.variants[variant_idx].yaws[yaw_idx].biome_mask_id = Some(id);
+            id
         };
-        if yaw_state.foliage_mips.is_none() {
+        if self.variants[variant_idx].yaws[yaw_idx].foliage_mips.is_none() {
             let bin_path = asset_dir.join(format!("{yaw}_foliage.bin"));
             let mips = if bin_path.exists() {
                 parse_foliage_bin(&std::fs::read(&bin_path)?, &mut self.foliage_points_cpu)?
             } else {
                 Vec::new()
             };
-            yaw_state.foliage_mips = Some(mips);
+            self.variants[variant_idx].yaws[yaw_idx].foliage_mips = Some(mips);
             self.foliage_buf_dirty.set(true);
         }
         Ok(ResolvedTileTextures {
@@ -1386,6 +1533,10 @@ impl HexRenderer {
 
     pub fn textures(&self) -> &[Arc<ImageView>] {
         &self.textures
+    }
+
+    pub fn textures_gen(&self) -> u64 {
+        self.slot_tracker.generation()
     }
 
     pub fn biome_map_tex_id(&self) -> u32 {
@@ -1412,6 +1563,7 @@ impl HexRenderer {
         let view = upload_2d_texture(context, commands, Format::R8_UNORM, width, height, data)?;
         self.textures[self.biome_map_tex_id as usize] = view;
         self.world_to_biome_uv = world_to_biome_uv;
+        self.slot_tracker.bump_generation();
         *self.cached_hex_set1.borrow_mut() = None;
         *self.cached_scatter_set1.borrow_mut() = None;
         Ok(())
@@ -1519,11 +1671,11 @@ impl HexRenderer {
             &[WriteDescriptorSet::buffer(0, &shadow_u_info)],
             &[],
         )?;
-        let tex_count = self.textures.len();
+        let tex_gen = self.slot_tracker.generation();
         let shadow_set1 = {
             let mut slot = self.cached_shadow_set1.borrow_mut();
-            if let Some((cached_count, ds)) = slot.as_ref().filter(|(c, _)| *c == tex_count) {
-                let _ = cached_count;
+            if let Some((cached_gen, ds)) = slot.as_ref().filter(|(g, _)| *g == tex_gen) {
+                let _ = cached_gen;
                 ds.clone()
             } else {
                 let tex_infos = self.texture_descriptors();
@@ -1540,7 +1692,7 @@ impl HexRenderer {
                     ],
                     &[],
                 )?;
-                *slot = Some((tex_count, ds.clone()));
+                *slot = Some((tex_gen, ds.clone()));
                 ds
             }
         };
@@ -1654,7 +1806,7 @@ impl HexRenderer {
             &[WriteDescriptorSet::buffer(0, &hex_u_info)],
             &[],
         )?;
-        let hex_key = (self.textures.len(), Arc::as_ptr(&shadow_view) as usize);
+        let hex_key = (self.slot_tracker.generation(), Arc::as_ptr(&shadow_view) as usize);
         let hex_set1 = {
             let mut slot = self.cached_hex_set1.borrow_mut();
             if let Some((_, ds)) = slot.as_ref().filter(|(k, _)| *k == hex_key) {
@@ -1945,7 +2097,7 @@ impl HexRenderer {
         let depth_view_ref = impostor_depth.unwrap_or(&self.dummy_depth);
         let scatter_layouts = self.scatter_pipeline.layout().set_layouts();
         let scatter_key = (
-            self.textures.len(),
+            self.slot_tracker.generation(),
             Arc::as_ptr(&shadow_view) as usize,
             Arc::as_ptr(depth_view_ref) as usize,
         );
@@ -2261,5 +2413,65 @@ mod tests {
             build_caster_shadow_uv(1920.0, 1080.0, ppw_1x * 4.0, sin, cos, [0.0, 0.0]);
         assert!(uv_4x[0] > uv_1x[0] * 2.0);
         assert!(size_4x[0] >= 1024);
+    }
+
+    #[test]
+    fn texture_slot_tracker_gcs_lru_without_exceeding_capacity() {
+        let pinned = 6;
+        let capacity = 14; // 8 non-pinned slots
+        let mut tracker = TextureSlotTracker::new(pinned, capacity);
+        let mut variants = vec![LazyTileVariant::default(), LazyTileVariant::default()];
+
+        // Fill all 8 non-pinned slots (IDs 6..14).
+        let mut allocated = Vec::new();
+        for i in 0..8 {
+            let (id, is_new, evicted) = tracker.alloc_slot(&mut variants, |_| {});
+            assert!(is_new);
+            assert!(!evicted);
+            assert_eq!(id as usize, pinned + i);
+            allocated.push(id);
+        }
+        variants[0].caster_tex_ids[0] = Some(allocated[0]); // oldest
+        variants[0].yaws[0].albedo_id = Some(allocated[1]); // second oldest
+        variants[0].yaws[0].normal_id = Some(allocated[2]); // third oldest
+        variants[1].yaws[2].shadow_ids[3] = Some(allocated[3]); // will be touched
+
+        // Touch the oldest slot (allocated[0]) and allocated[3] so they survive GC.
+        tracker.touch(allocated[0]);
+        tracker.touch(allocated[3]);
+        // Touch pinned slot should be a no-op.
+        tracker.touch(0);
+
+        let gen_before_gc = tracker.generation();
+        let mut evicted_ids = Vec::new();
+        let (reused_id, is_new, evicted) = tracker.alloc_slot(&mut variants, |id| {
+            evicted_ids.push(id);
+        });
+
+        assert!(!is_new);
+        assert!(evicted);
+        assert!(tracker.generation() > gen_before_gc);
+        // capacity / 4 = 3 slots evicted: allocated[1], allocated[2], allocated[4].
+        assert_eq!(evicted_ids.len(), 3);
+        assert!(!evicted_ids.contains(&allocated[0]));
+        assert!(!evicted_ids.contains(&allocated[3]));
+        assert!(evicted_ids.iter().all(|&id| (id as usize) >= pinned));
+        assert!(evicted_ids.contains(&reused_id));
+
+        // Touched slots remain cached; evicted slots were cleared.
+        assert_eq!(variants[0].caster_tex_ids[0], Some(allocated[0]));
+        assert_eq!(variants[0].yaws[0].albedo_id, None);
+        assert_eq!(variants[0].yaws[0].normal_id, None);
+        assert_eq!(variants[1].yaws[2].shadow_ids[3], Some(allocated[3]));
+
+        // Next 2 allocations reuse the remaining 2 freed slots without triggering GC.
+        for _ in 0..2 {
+            let (id, is_new, evicted) = tracker.alloc_slot(&mut variants, |_| {
+                panic!("unexpected GC while free slots remain");
+            });
+            assert!(!is_new);
+            assert!(!evicted);
+            assert!(evicted_ids.contains(&id));
+        }
     }
 }
