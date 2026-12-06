@@ -147,6 +147,14 @@ pub struct Mesh3dCell {
     pub proj_shadow_ids: [u32; 2],
 }
 
+struct CachedSet1 {
+    shadow_view_ptr: usize,
+    caster_view_ptr: usize,
+    use_proj: bool,
+    proj_ptrs: Vec<usize>,
+    ds: Arc<DescriptorSet>,
+}
+
 pub struct Mesh3dRenderer {
     shadow_cull_none: Arc<GraphicsPipeline>,
     main_cull_back: Arc<GraphicsPipeline>,
@@ -160,6 +168,7 @@ pub struct Mesh3dRenderer {
     white_view: Arc<ImageView>,
     depth_buffer: RefCell<Option<Arc<ImageView>>>,
     cached_shadow_key: RefCell<Option<([[f32; 4]; 4], [u32; 2], u64)>>,
+    cached_set1: RefCell<Option<CachedSet1>>,
     variants: Vec<Mesh3dVariant>,
 }
 
@@ -968,6 +977,7 @@ impl Mesh3dRenderer {
             white_view,
             depth_buffer: RefCell::new(None),
             cached_shadow_key: RefCell::new(None),
+            cached_set1: RefCell::new(None),
             variants,
         })
     }
@@ -1117,6 +1127,12 @@ impl Mesh3dRenderer {
                 uniforms.shadow_view_proj,
             )?;
             if let Some(inst_vb) = &shadow_instance_vb {
+                commands.bind_descriptor_sets(
+                    PipelineBindPoint::Graphics,
+                    self.pipeline_layout.clone(),
+                    0,
+                    set0.clone(),
+                )?;
                 let mut current_cull: Option<bool> = None;
                 for &(variant_idx, first_inst, inst_count) in &shadow_ranges {
                     for prim in &self.variants[variant_idx].primitives {
@@ -1126,12 +1142,6 @@ impl Mesh3dRenderer {
                         }
                         let slice = inst_vb.clone().slice(first_inst as u64..(first_inst + inst_count) as u64);
                         commands
-                            .bind_descriptor_sets(
-                                PipelineBindPoint::Graphics,
-                                self.pipeline_layout.clone(),
-                                0,
-                                set0.clone(),
-                            )?
                             .bind_descriptor_sets(
                                 PipelineBindPoint::Graphics,
                                 self.pipeline_layout.clone(),
@@ -1172,61 +1182,106 @@ impl Mesh3dRenderer {
         };
 
         let caster_buf_view = caster_shadow_buf.unwrap_or(&self.dummy_caster_shadow);
-        let fallback_proj: Vec<DescriptorImageInfo<'_>> = if proj_textures.is_none() {
-            vec![
-                DescriptorImageInfo {
-                    image_view: Some(&self.white_view),
-                    ..default()
+        let shadow_view_ptr = Arc::as_ptr(&shadow_view) as usize;
+        let caster_view_ptr = Arc::as_ptr(caster_buf_view) as usize;
+        let use_proj = proj_textures.is_some();
+
+        let shadow_set1 = {
+            let mut slot = self.cached_set1.borrow_mut();
+            let cache_hit = slot.as_ref().is_some_and(|c| {
+                c.shadow_view_ptr == shadow_view_ptr
+                    && c.caster_view_ptr == caster_view_ptr
+                    && c.use_proj == use_proj
+                    && match proj_textures {
+                        None => true,
+                        Some(infos) => {
+                            infos.len() == c.proj_ptrs.len()
+                                && infos.iter().zip(&c.proj_ptrs).all(|(info, &p)| {
+                                    info.image_view
+                                        .map_or(0, |v| std::ptr::from_ref(v) as usize)
+                                        == p
+                                })
+                        }
+                    }
+            });
+            if cache_hit {
+                slot.as_ref().unwrap().ds.clone()
+            } else {
+                let fallback_proj: Vec<DescriptorImageInfo<'_>> = if !use_proj {
+                    vec![
+                        DescriptorImageInfo {
+                            image_view: Some(&self.white_view),
+                            ..default()
+                        };
+                        2048
+                    ]
+                } else {
+                    Vec::new()
                 };
-                2048
-            ]
-        } else {
-            Vec::new()
+                let proj_infos = proj_textures.unwrap_or(&fallback_proj);
+                let ds = DescriptorSet::new(
+                    &context.descriptor_set_allocator,
+                    &self.pipeline_layout.set_layouts()[1],
+                    &[
+                        WriteDescriptorSet::image(
+                            0,
+                            &DescriptorImageInfo {
+                                image_view: Some(&shadow_view),
+                                ..default()
+                            },
+                        ),
+                        WriteDescriptorSet::image(
+                            1,
+                            &DescriptorImageInfo {
+                                sampler: Some(&self.shadow_sampler),
+                                ..default()
+                            },
+                        ),
+                        WriteDescriptorSet::image(
+                            2,
+                            &DescriptorImageInfo {
+                                image_view: Some(caster_buf_view),
+                                ..default()
+                            },
+                        ),
+                        WriteDescriptorSet::image(
+                            3,
+                            &DescriptorImageInfo {
+                                sampler: Some(&self.caster_shadow_sampler),
+                                ..default()
+                            },
+                        ),
+                        WriteDescriptorSet::image_array(4, 0, proj_infos),
+                        WriteDescriptorSet::image(
+                            5,
+                            &DescriptorImageInfo {
+                                sampler: Some(&self.proj_sampler),
+                                ..default()
+                            },
+                        ),
+                    ],
+                    &[],
+                )?;
+                let proj_ptrs = match proj_textures {
+                    Some(infos) => infos
+                        .iter()
+                        .map(|info| {
+                            info.image_view
+                                .map_or(0, |v| std::ptr::from_ref(v) as usize)
+                        })
+                        .collect(),
+                    None => Vec::new(),
+                };
+                *slot = Some(CachedSet1 {
+                    shadow_view_ptr,
+                    caster_view_ptr,
+                    use_proj,
+                    proj_ptrs,
+                    ds: ds.clone(),
+                });
+                ds
+            }
         };
-        let proj_infos = proj_textures.unwrap_or(&fallback_proj);
-        let shadow_set1 = DescriptorSet::new(
-            &context.descriptor_set_allocator,
-            &self.pipeline_layout.set_layouts()[1],
-            &[
-                WriteDescriptorSet::image(
-                    0,
-                    &DescriptorImageInfo {
-                        image_view: Some(&shadow_view),
-                        ..default()
-                    },
-                ),
-                WriteDescriptorSet::image(
-                    1,
-                    &DescriptorImageInfo {
-                        sampler: Some(&self.shadow_sampler),
-                        ..default()
-                    },
-                ),
-                WriteDescriptorSet::image(
-                    2,
-                    &DescriptorImageInfo {
-                        image_view: Some(caster_buf_view),
-                        ..default()
-                    },
-                ),
-                WriteDescriptorSet::image(
-                    3,
-                    &DescriptorImageInfo {
-                        sampler: Some(&self.caster_shadow_sampler),
-                        ..default()
-                    },
-                ),
-                WriteDescriptorSet::image_array(4, 0, proj_infos),
-                WriteDescriptorSet::image(
-                    5,
-                    &DescriptorImageInfo {
-                        sampler: Some(&self.proj_sampler),
-                        ..default()
-                    },
-                ),
-            ],
-            &[],
-        )?;
 
         commands
             .begin_rendering(RenderingInfo {
@@ -1255,6 +1310,12 @@ impl Mesh3dRenderer {
             )?;
 
         if let Some(inst_vb) = &main_instance_vb {
+            commands.bind_descriptor_sets(
+                PipelineBindPoint::Graphics,
+                self.pipeline_layout.clone(),
+                0,
+                (set0.clone(), shadow_set1.clone()),
+            )?;
             let mut current_cull: Option<bool> = None;
             for &(variant_idx, first_inst, inst_count) in &main_ranges {
                 for prim in &self.variants[variant_idx].primitives {
@@ -1272,8 +1333,8 @@ impl Mesh3dRenderer {
                         .bind_descriptor_sets(
                             PipelineBindPoint::Graphics,
                             self.pipeline_layout.clone(),
-                            0,
-                            (set0.clone(), shadow_set1.clone(), prim.mat_ds.clone()),
+                            2,
+                            prim.mat_ds.clone(),
                         )?
                         .bind_vertex_buffers(0, (prim.vb.clone(), slice))?
                         .bind_index_buffer(IndexBuffer::U32(prim.ib.clone()))?;
