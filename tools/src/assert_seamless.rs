@@ -207,7 +207,14 @@ fn discover_tiles(directory: &Path) -> Vec<TileSpec> {
     specs
 }
 
-fn load_receiver_tris(path: &Path) -> Result<(Vec<Tri>, Vec<Tri>), String> {
+struct ReceiverMesh {
+    ground: Vec<Tri>,
+    water: Vec<Tri>,
+    ground_verts: Vec<([f64; 3], [f32; 3])>,
+    skirt_verts: Vec<[f64; 3]>,
+}
+
+fn load_receiver_mesh(path: &Path) -> Result<ReceiverMesh, String> {
     let doc = GlbDoc::read(path)?;
     let empty = Vec::new();
     let mats = doc
@@ -223,6 +230,8 @@ fn load_receiver_tris(path: &Path) -> Result<(Vec<Tri>, Vec<Tri>), String> {
 
     let mut ground = Vec::new();
     let mut water = Vec::new();
+    let mut ground_verts = Vec::new();
+    let mut skirt_verts = Vec::new();
 
     for mesh in meshes {
         let Some(prims) = mesh.get("primitives").and_then(|v| v.as_array()) else {
@@ -235,18 +244,35 @@ fn load_receiver_tris(path: &Path) -> Result<(Vec<Tri>, Vec<Tri>), String> {
                 .and_then(|i| mats.get(i as usize))
                 .and_then(|m| m.get("name"))
                 .and_then(|n| n.as_str());
-            let target = match mat_name {
-                Some("receiver_ground") => &mut ground,
-                Some("receiver_water") => &mut water,
+            let kind = match mat_name {
+                Some("receiver_ground") => 0,
+                Some("receiver_water") => 1,
+                Some("receiver_skirt") => 2,
                 _ => continue,
             };
-            let pos_acc = prim
-                .get("attributes")
+            let attrs = prim.get("attributes");
+            let pos_acc = attrs
                 .and_then(|a| a.get("POSITION"))
                 .and_then(|v| v.as_u64())
                 .ok_or_else(|| format!("{}: primitive missing POSITION", path.display()))?
                 as usize;
             let verts = doc.read_vec3_f32(pos_acc)?;
+            if kind == 2 {
+                for v in &verts {
+                    skirt_verts.push([v[0] as f64, v[1] as f64, v[2] as f64]);
+                }
+                continue;
+            }
+            if kind == 0 {
+                if let Some(col_acc) = attrs.and_then(|a| a.get("COLOR_0")).and_then(|v| v.as_u64())
+                {
+                    let cols = doc.read_color0_rgb(col_acc as usize)?;
+                    for (v, c) in verts.iter().zip(cols.iter()) {
+                        ground_verts.push(([v[0] as f64, v[1] as f64, v[2] as f64], *c));
+                    }
+                }
+            }
+            let target = if kind == 0 { &mut ground } else { &mut water };
             let idxs = if let Some(idx_acc) = prim.get("indices").and_then(|v| v.as_u64()) {
                 doc.read_indices(idx_acc as usize)?
             } else {
@@ -264,7 +290,12 @@ fn load_receiver_tris(path: &Path) -> Result<(Vec<Tri>, Vec<Tri>), String> {
             }
         }
     }
-    Ok((ground, water))
+    Ok(ReceiverMesh {
+        ground,
+        water,
+        ground_verts,
+        skirt_verts,
+    })
 }
 
 fn extract_edge_segments(
@@ -454,6 +485,8 @@ pub fn assert_directory_seamless(
     let mut river_water_spans: Vec<(String, usize, f64, f64)> = Vec::new();
     let mut water_ys: Vec<f64> = Vec::new();
     let mut water_edges = 0usize;
+    let mut skirt_checks: Vec<(String, Vec<[f64; 3]>)> = Vec::new();
+    let mut land_edge_colors: Vec<(String, usize, [f32; 3])> = Vec::new();
 
     for spec in &specs {
         let name = spec
@@ -462,7 +495,12 @@ pub fn assert_directory_seamless(
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_string();
-        let (g_tris, w_tris) = load_receiver_tris(&spec.path)?;
+        let mesh = load_receiver_mesh(&spec.path)?;
+        let g_tris = mesh.ground;
+        let w_tris = mesh.water;
+        if !mesh.skirt_verts.is_empty() {
+            skirt_checks.push((name.clone(), mesh.skirt_verts));
+        }
 
         check_overhang(&g_tris, "receiver_ground", &name, boundary_eps, &mut errors);
         check_overhang(&w_tris, "receiver_water", &name, boundary_eps, &mut errors);
@@ -527,6 +565,28 @@ pub fn assert_directory_seamless(
                 }
             } else if !is_river && !is_coast_water {
                 land_profiles.push((name.clone(), e, g_vals));
+                if !mesh.ground_verts.is_empty() {
+                    let (nx, nz, tx, tz) = edge_vector(e);
+                    let (mut sr, mut sg, mut sb, mut cnt) = (0.0f64, 0.0f64, 0.0f64, 0usize);
+                    for &(pos, col) in &mesh.ground_verts {
+                        let d = (pos[0] * nx + pos[2] * nz - APOTHEM).abs();
+                        let t = (pos[0] * tx + pos[2] * tz).abs();
+                        if d <= 0.02 && t <= h_inner {
+                            sr += col[0] as f64;
+                            sg += col[1] as f64;
+                            sb += col[2] as f64;
+                            cnt += 1;
+                        }
+                    }
+                    if cnt > 0 {
+                        let inv = 1.0 / cnt as f64;
+                        land_edge_colors.push((
+                            name.clone(),
+                            e,
+                            [(sr * inv) as f32, (sg * inv) as f32, (sb * inv) as f32],
+                        ));
+                    }
+                }
                 if !w_segs.is_empty() {
                     errors.push(format!(
                         "{name} edge {e}: unexpected receiver_water on land edge"
@@ -618,6 +678,44 @@ pub fn assert_directory_seamless(
     }
 
     let land_y = land_profiles.first().map(|p| p.2[0]);
+
+    if let Some(ly) = land_y {
+        for (name, verts) in &skirt_checks {
+            let max_rim_y = verts
+                .iter()
+                .filter(|v| {
+                    let max_proj = (0..6)
+                        .map(|e| {
+                            let (nx, nz, _, _) = edge_vector(e);
+                            v[0] * nx + v[2] * nz
+                        })
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    max_proj >= APOTHEM - 0.02
+                })
+                .map(|v| v[1])
+                .fold(f64::NEG_INFINITY, f64::max);
+            if max_rim_y > ly - 0.001 {
+                errors.push(format!(
+                    "{name}: receiver_skirt rim vertex (y={max_rim_y:.4}) z-fights receiver_ground (land_y={ly:.4})"
+                ));
+            }
+        }
+    }
+
+    if let Some((ref_name, ref_e, ref_col)) = land_edge_colors.first() {
+        let color_tol = 0.02f32;
+        for (name, e, col) in &land_edge_colors {
+            let diff = (col[0] - ref_col[0])
+                .abs()
+                .max((col[1] - ref_col[1]).abs())
+                .max((col[2] - ref_col[2]).abs());
+            if diff > color_tol {
+                errors.push(format!(
+                    "{name} edge {e}: land rim color mismatch vs {ref_name} edge {ref_e} (max_diff={diff:.4} > {color_tol})"
+                ));
+            }
+        }
+    }
 
     let mut max_river_diff = 0.0f64;
     if let Some((ref_name, ref_e, ref_river)) = river_profiles.first() {

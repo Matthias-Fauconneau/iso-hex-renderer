@@ -214,6 +214,53 @@ impl GlbDoc {
         Ok(out)
     }
 
+    pub fn read_color0_rgb(&self, acc_idx: usize) -> Result<Vec<[f32; 3]>, String> {
+        let accessors = self.json["accessors"]
+            .as_array()
+            .ok_or("missing accessors")?;
+        let bvs = self.json["bufferViews"]
+            .as_array()
+            .ok_or("missing bufferViews")?;
+        let acc = &accessors[acc_idx];
+        let bv = &bvs[acc["bufferView"].as_u64().ok_or("missing bufferView")? as usize];
+        let count = acc["count"].as_u64().ok_or("missing count")? as usize;
+        let ct = acc["componentType"].as_u64().ok_or("missing componentType")?;
+        let ty = acc["type"].as_str().ok_or("missing accessor type")?;
+        let comps = match ty {
+            "VEC3" => 3usize,
+            "VEC4" => 4usize,
+            _ => return Err(format!("unsupported COLOR_0 type {ty}")),
+        };
+        let comp_size = match ct {
+            5121 => 1usize, // UNSIGNED_BYTE
+            5123 => 2usize, // UNSIGNED_SHORT
+            5126 => 4usize, // FLOAT
+            _ => return Err(format!("unsupported COLOR_0 componentType {ct}")),
+        };
+        let stride = bv
+            .get("byteStride")
+            .and_then(|v| v.as_u64())
+            .unwrap_or((comps * comp_size) as u64) as usize;
+        let off = bv.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize
+            + acc.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+
+        let mut out = Vec::with_capacity(count);
+        for i in 0..count {
+            let base = off + i * stride;
+            let read_c = |c: usize| -> f32 {
+                let p = base + c * comp_size;
+                match ct {
+                    5121 => self.bin[p] as f32 / 255.0,
+                    5123 => u16::from_le_bytes(self.bin[p..p + 2].try_into().unwrap()) as f32 / 65535.0,
+                    5126 => f32::from_le_bytes(self.bin[p..p + 4].try_into().unwrap()),
+                    _ => 0.0,
+                }
+            };
+            out.push([read_c(0), read_c(1), read_c(2)]);
+        }
+        Ok(out)
+    }
+
     pub fn read_indices(&self, acc_idx: usize) -> Result<Vec<u32>, String> {
         let accessors = self.json["accessors"]
             .as_array()

@@ -106,6 +106,15 @@ function _is_up_to_date -a glb impostor_glb target baker_bin --no-scope-shadowin
     return 0
 end
 
+if not set -q _flag_features[1]
+    set -l asset_tools_bin $root/target/release/asset-tools
+    if test -x $asset_tools_bin
+        run $asset_tools_bin assert-seamless $assets/3d
+    else
+        run cargo run --quiet --manifest-path $root/tools/Cargo.toml -- assert-seamless $assets/3d
+    end
+end
+
 set -l view_args
 for yaw in $yaws
     set -a view_args --view $yaw,$pitch
