@@ -1,6 +1,6 @@
 # Impostor, Scatter, & Sun-Caster Shadow Pipeline
 
-Architecture and invariants for low-poly impostors, scatter composition, projective sprite shading, and sun-caster shadow baking. For coordinate conventions and sign math, see [coordinates.md](coordinates.md).
+Architecture and invariants for low-poly impostors, scatter composition, projective sprite shading, and sun-caster shadow baking. For coordinate conventions and sign math, see [coordinates.md](coordinates.md); for the end-to-end asset & baking pipeline, see [baking.md](baking.md).
 
 - **No runtime raymarching**: Runtime shaders must never raymarch; all shadows and lighting use pre-baked passes and analytical/buffer lookups.
 

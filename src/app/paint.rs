@@ -544,7 +544,7 @@ impl App {
         let uniforms_b = make_uniforms(frame.delta_b, tie_b, tiles_b.len() as u32);
 
         let yaw_misalignment = 1.0 - (2.0 * frame.transition_blend - 1.0).abs();
-        let pinhole_radius = if yaw_misalignment < 0.02 {
+        let pinhole_radius = if !self.pinhole_resolve || yaw_misalignment < 0.02 {
             0
         } else if yaw_misalignment < 0.6 {
             1

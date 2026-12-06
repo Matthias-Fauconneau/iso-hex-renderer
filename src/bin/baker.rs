@@ -2940,7 +2940,7 @@ mod tests {
 
     #[test]
     fn tile_00_none_renders_non_empty_correctly_oriented_passes() {
-        let model_path = Path::new("assets/source/tile_00_none.glb");
+        let model_path = Path::new("assets/3d/tile_00_none.glb");
         if !model_path.exists() {
             return;
         }

@@ -70,6 +70,7 @@ pub struct App {
     cells: Vec<HexCell>,
     debug_world: bool,
     supersample: bool,
+    pinhole_resolve: bool,
     /// Camera pan stored in base (yaw = 0, zoom = 1.0) screen-pixel space.
     pub camera_offset: [f32; 2],
     pub zoom: f32,
@@ -96,6 +97,7 @@ impl App {
         initial_yaw_deg: f32,
         debug_world: bool,
         supersample: bool,
+        pinhole_resolve: bool,
     ) -> Result<Self> {
         let props = context.device.physical_device().properties();
         println!("Using GPU: {} ({:?})", props.device_name, props.device_type);
@@ -153,6 +155,7 @@ impl App {
             cells,
             debug_world,
             supersample,
+            pinhole_resolve,
             camera_offset: [0.0, 0.0],
             // Initial camera zoom must stay 1.0; frame the grid by adjusting BASE_TILE_PX instead.
             zoom: 1.0,
@@ -502,6 +505,13 @@ impl Widget for App {
                         println!(
                             "2x2 supersampling: {}",
                             if self.supersample { "on" } else { "off" }
+                        );
+                    }
+                    'h' => {
+                        self.pinhole_resolve = !self.pinhole_resolve;
+                        println!(
+                            "Pinhole resolve: {}",
+                            if self.pinhole_resolve { "on" } else { "off" }
                         );
                     }
                     't' => {

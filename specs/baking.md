@@ -1,0 +1,104 @@
+# Offline Asset & Baking Pipeline
+
+Centralized specification for the asset preparation and offline baking pipeline: `ulam` source meshes → Y-alignment → light 3D optimization → impostor optimization → `baker` multi-pass `.ktx2` & metadata generation. For runtime composition and coordinate math, see [rendering.md](rendering.md) and [coordinates.md](coordinates.md).
+
+## 1. Pipeline Stages & Directory Layout
+
+```text
+ulam/*.ulam
+  │  (ulam compiler)
+  ▼
+assets/source/<tile>.glb          # Original unoptimized full-detail meshes (6m hex apothem)
+  │
+  ├──► ./scripts/align_glb_y.py   # Shifts lowest vertex to Y = 0 (prevents world-Y clamping)
+  │
+  ├──► ./scripts/optimize_3d.py   # Light low-error glb-opt pass (--ratio 0.1 --error 0.001)
+  │      └─► assets/3d/<tile>.glb # Close-up 3D meshes (--renderer 3d) & input to downstream stages
+  │
+  ├──► ./scripts/optimize_impostors.py
+  │      └─► assets/impostors/<tile>.glb   # Low-poly terrain/trunk impostors
+  │
+  └──► ./scripts/bake.fish (invokes target/release/baker on assets/3d/<tile>.glb)
+         └─► assets/baked/<tile>/          # Compressed .ktx2 sprites, sun casters, & metadata
+```
+
+## 2. Source Mesh Conventions (`assets/source/*.glb`)
+
+- **Generated with `ulam`**: All `.glb` geometry is synthesized from `.ulam` scripts in `ulam/` (never hand-patch `.glb` binaries).
+- **Metric scale**: Pointy-top hexes have center-to-side apothem `6.0` (`--scale "1/2/6"` in `scripts/bake.fish`).
+- **Receiver-only materials**: Ground, mud, and water primitives are tagged `material(..., name: "receiver_*")`:
+  - `baker` marks them `!prim.casts_shadow` and excludes them from `--sun-out` sun-caster passes.
+  - `dilate_receiver_edges` expands color/data and full alpha from `receiver_*` pixels into adjacent transparent pixels so ground/water tile seams stay watertight without fattening foliage/trunk silhouettes.
+- **Y = 0 floor**: Always run `./scripts/align_glb_y.py` after generating `.glb` files so the lowest vertex starts at `Y = 0` and world-Y baking does not clamp negative values.
+
+## 3. Light 3D Optimization (`scripts/optimize_3d.py`)
+
+- **Purpose**: Produces `assets/3d/<tile>.glb` from `assets/source/<tile>.glb` for close-up `--renderer 3d` rendering and consistent downstream impostor/sprite baking.
+- **Error-driven simplification**: Runs `glb-opt --ratio 0.1 --error 0.001 --preserve-colors` so `meshoptimizer` simplifies redundant triangles within a tight normalized geometric error (`0.001`) without hitting `glb-opt`'s default `0.5` ratio cap, then prunes any 0-triangle primitives/0-count accessors.
+
+## 4. Impostor Optimization (`scripts/optimize_impostors.py`)
+
+- **Input**: Reads `assets/3d/*.glb` and outputs `assets/impostors/*.glb`.
+- **Area trimming**: Trims triangles with area `< --min-area` (`0.01`) rather than uniform `glb-opt --ratio` decimation, preserving coarse terrain/water primitives while removing fine foliage.
+- **Connected-border preservation**: Small triangles within `--border-eps` (`0.1`) of the hex apothem (`6.0`) are kept only if their connected component contains at least one `area >= min_area` triangle inside the core (`hex_dist < apothem - border_eps`).
+- **Compaction**: Runs `glb-opt --ratio 1.0` for vertex cache/fetch compaction and repacks the glTF 2.0 `BIN` chunk (pruning empty primitives/0-count accessors).
+
+## 5. Baker Invocation (`scripts/bake.fish` & `src/bin/baker.rs`)
+
+Always use `./scripts/bake.fish <assets/3d/tile.glb>` (which uses `target/release/baker` by default; pass `--baker` to override or `-n` for dry-run):
+
+- **Views**: 6 orthographic camera yaws `0, 60, 120, 180, 240, 300` at `pitch = 45°`, `--resolution 512`, `--scale "1/2/6"`.
+- **Lights (intra-tile shadows)**: 6 world-relative sun directions `0..300` at `sun_elev = 77°` (`90 - 13`, or `45°` for `debug_tile`).
+- **Sun-caster pass (`--sun-out`)**: `--sun-view 0,<sun_elev>` at `--sun-resolution 1024` across all 6 `sun_rel` tile rotations (`0..5`).
+- **Foliage pass (`--mode foliage`)**: Enabled automatically when `assets/impostors/<tile>.glb` exists, passing `--impostor <IMPOSTOR.GLB>`.
+- **Compression & mipmaps**: `--zstd` (Zstandard supercompression), `--mipmap-mode albedo --mipmap-count 5 --mipmap-filter lanczos3` for view passes (`sun_caster` always generates its own mip chain independently).
+
+## 6. Baked Output Layout (`assets/baked/<tile>/`)
+
+### Metadata Files
+
+| File | Contents | Validation |
+| :--- | :--- | :--- |
+| `pitch` | Camera pitch in degrees (`45`) | Asserted uniform across all variants at runtime |
+| `sun_elev` | Sun elevation in degrees (`77`, or `45` for `debug_tile`) | Asserted uniform across variants and matching runtime sun |
+| `{yaw}_meta.json` | `width`, `height`, `base_resolution`, `center_offset_px` | Used for orthographic sprite quad sizing/offsetting |
+| `sun_meta_{0..5}.json` | Same fields for each `sun_rel` (`sun_meta.json` is `sun_rel = 0` alias) | Used for sun-caster quad sizing/offsetting |
+
+### KTX2 Textures (All Zstd-Compressed)
+
+| File | Format | Color Space | Mipmaps | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `{yaw}_albedo.ktx2` | `BC7` (`intel_bc7`) | sRGB | 5 levels (`lanczos3`) | Unlit diffuse RGBA; `dilate_rgba_rgb` (8px) + `dilate_receiver_edges` prevent clear-color bleeding |
+| `{yaw}_normal.ktx2` | `BC5` (`R8G8_UNORM`) | Linear | None | 2-channel world-space `(n.x, n.z)` normal (`n.y` reconstructed in shader) |
+| `{yaw}_height.ktx2` | `BC4` (`R8_UNORM`) | Linear | None | Scaled local `world_y` (`0` where `alpha == 0`) |
+| `{yaw}_foliage.ktx2` | `BC4` (`R8_UNORM`) | Linear | None | Binary mask (`255` where full mesh is strictly in front of or absent from impostor, `0` otherwise) |
+| `{yaw}_shadow_{0..5}.ktx2` | `BC4` (`R8_UNORM`) | Linear | None | Intra-tile visibility (`intra_vis`) per relative sun direction `sun_rel` |
+| `sun_caster_{0..5}.ktx2` | `BC5` (`R8G8_UNORM`) | Linear | Full chain (`1x1`) | 2×2 supersampled coverage (`R`) + 8px octagon-dilated `world_y` (`G`), 20px border pad; `sun_caster.ktx2` is `sun_rel = 0` alias |
+
+## 7. Sun-Caster Coverage & Mipmap Generation
+
+- **Supersampling**: `save_sun_caster` renders at `2×` resolution (`2048×2048` nominal before ortho-fit) and averages 2×2 subsamples into `raw_cov` (`R`) while taking the max `world_y` of covered (`a > 32767`) subsamples (`G`).
+- **Dilation & padding**: `dilate_octagon_8` dilates `world_y` (`G`) over an 8-pixel octagon (`|dx| <= 8, |dy| <= 8, |dx| + |dy| <= 11`), then pads all 4 sides by `20` texels.
+- **Mipmaps (`build_sun_caster_mips`)**: Generates every mip level down to `1×1`:
+  - **`R` (coverage)**: 2×2 box filter (`cov_sum / count` in `f32`) to conserve shadow density across zoom levels without ringing.
+  - **`G` (`world_y`)**: Conservative 2×2 `max` so uncovered child texels (`0`) never pull down `caster_top_y` in the runtime height gate.
+- **Runtime sampling**: `shadow_pass.wgsl` samples `sun_caster` with `linear_sampler` (`Filter::Linear` + `SamplerMipmapMode::Linear` trilinear filtering).
+
+## 8. Common Commands
+
+```fish
+# 1. Align Y=0 on newly generated source .glb files
+./scripts/align_glb_y.py
+
+# 2. Light low-error glb-opt pass (assets/source -> assets/3d)
+./scripts/optimize_3d.py
+
+# 3. Rebuild low-poly impostors (assets/3d -> assets/impostors)
+./scripts/optimize_impostors.py
+
+# 4. Build release baker and re-bake all 3D tiles
+cargo build --release --bin baker
+for f in assets/3d/*.glb
+    ./scripts/bake.fish $f
+end
+```
