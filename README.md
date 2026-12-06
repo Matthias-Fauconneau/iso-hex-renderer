@@ -69,3 +69,15 @@ cargo run --release -- --interactive --lighting shadowed
 - `q` / `e` / Right-drag: Rotate view yaw (-60° / +60° / drag & snap)
 - `+` / `-` / Scroll: Zoom
 - `m`: Cycle lighting mode (`albedo` → `diffuse-only` → `shadowed`)
+
+## License
+
+Copyright (c) 2026 Matthias Fauconneau. All rights reserved.
+
+The source code in this repository is published for demonstration, research
+evaluation, and portfolio review only. No license is granted to copy,
+redistribute, modify, or embed this software into commercial or third-party
+projects without prior written permission.
+
+For licensing inquiries or research collaborations, reach out directly at:
+**matthias.fauconneau@gmail.com**
