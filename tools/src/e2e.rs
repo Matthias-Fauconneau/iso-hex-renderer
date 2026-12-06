@@ -376,6 +376,65 @@ fn check_upright_and_culling(bin_path: &Path, args: &E2eArgs) -> Result<(), Stri
     Ok(())
 }
 
+fn check_waterworld_closeup_3d(bin_path: &Path, args: &E2eArgs) -> Result<(), String> {
+    let case_dir = args.out_dir.join("waterworld_closeup_3d");
+    std::fs::create_dir_all(&case_dir)
+        .map_err(|e| format!("Failed to create {}: {e}", case_dir.display()))?;
+    let out_path = case_dir.join("3d_waterworld_z6.png");
+
+    run_render(
+        bin_path,
+        &split_args("--renderer 3d --3d-shadow map --water-world --zoom 6"),
+        &[],
+        &args.resolution,
+        &out_path,
+        true,
+    )?;
+
+    let img = load_rgb(&out_path)?;
+    let (w, h) = img.dimensions();
+    // At zoom=6, the radius=1 waterworld covers the frame and its 4 inner tile
+    // triple-junctions lie well inside this central ROI.
+    let x0 = ((w as f64) * 0.10).round() as u32;
+    let x1 = ((w as f64) * 0.90).round() as u32;
+    let y0 = ((h as f64) * 0.15).round() as u32;
+    let y1 = ((h as f64) * 0.85).round() as u32;
+
+    let mut hole_pixels = 0usize;
+    let mut first_hole: Option<(u32, u32, [u8; 3])> = None;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = img.get_pixel(x, y);
+            let (r, g, b) = (p[0], p[1], p[2]);
+            // Background clear color is linear [0.04, 0.06, 0.08] (~[56, 69, 80] sRGB).
+            if (r as i32 - 56).abs() <= 6
+                && (g as i32 - 69).abs() <= 6
+                && (b as i32 - 80).abs() <= 6
+            {
+                hole_pixels += 1;
+                if first_hole.is_none() {
+                    first_hole = Some((x, y, [r, g, b]));
+                }
+            }
+        }
+    }
+
+    if hole_pixels > 0 {
+        let (hx, hy, rgb) = first_hole.unwrap();
+        return Err(format!(
+            "waterworld_closeup_3d failed: detected {hole_pixels} background/hole pixels in central ROI \
+             (first at ({hx},{hy}) rgb={rgb:?}; image: {})",
+            out_path.display()
+        ));
+    }
+
+    if !args.keep_artifacts {
+        let _ = std::fs::remove_dir_all(&case_dir);
+    }
+    println!("[PASS] waterworld_closeup_3d (0 hole pixels)");
+    Ok(())
+}
+
 pub fn run(args: E2eArgs, repo_root: &Path) -> Result<(), String> {
     let mut failures: Vec<String> = Vec::new();
 
@@ -440,6 +499,13 @@ pub fn run(args: E2eArgs, repo_root: &Path) -> Result<(), String> {
 
         if filter.is_none_or(|f| "upright_and_culling".contains(f)) {
             if let Err(e) = check_upright_and_culling(&bin_path, &args) {
+                eprintln!("[FAIL] {e}");
+                failures.push(e);
+            }
+        }
+
+        if filter.is_none_or(|f| "waterworld_closeup_3d".contains(f)) {
+            if let Err(e) = check_waterworld_closeup_3d(&bin_path, &args) {
                 eprintln!("[FAIL] {e}");
                 failures.push(e);
             }

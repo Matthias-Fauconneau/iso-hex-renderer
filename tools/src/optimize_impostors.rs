@@ -227,7 +227,7 @@ fn trim_small_triangles(
                 .unwrap_or(0) as usize;
             src_tris += idx_count / 3;
 
-            if min_area <= 0.0 {
+            if min_area <= 0.0 || mat_name.starts_with("receiver_") {
                 kept_prims.push(prim);
                 continue;
             }

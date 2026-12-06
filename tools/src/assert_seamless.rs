@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use crate::glb::GlbDoc;
 
 const APOTHEM: f64 = 6.0;
-const EDGE_MARGIN: f64 = 0.20;
+const EDGE_MARGIN: f64 = 0.02;
 const SAMPLE_COUNT: usize = 65;
 
 const CANONICAL_MASKS: [u8; 14] = [
@@ -256,6 +256,84 @@ fn sample_profile(segs: &[(f64, f64, f64, f64)], h_inner: f64) -> Option<Vec<f64
     Some(ys)
 }
 
+fn point_in_tri_xz(px: f64, pz: f64, tri: &Tri, eps: f64) -> bool {
+    let (ax, az) = (tri[0][0], tri[0][2]);
+    let (bx, bz) = (tri[1][0], tri[1][2]);
+    let (cx, cz) = (tri[2][0], tri[2][2]);
+
+    let d1 = (px - bx) * (az - bz) - (ax - bx) * (pz - bz);
+    let d2 = (px - cx) * (bz - cz) - (bx - cx) * (pz - cz);
+    let d3 = (px - ax) * (cz - az) - (cx - ax) * (pz - az);
+
+    let area2 = ((bx - ax) * (cz - az) - (cx - ax) * (bz - az)).abs();
+    if area2 <= 1e-10 {
+        return false;
+    }
+    let scale = eps * area2.sqrt();
+    let has_neg = d1 < -scale || d2 < -scale || d3 < -scale;
+    let has_pos = d1 > scale || d2 > scale || d3 > scale;
+    !(has_neg && has_pos)
+}
+
+fn check_interior_coverage(
+    tris: &[Tri],
+    mat_name: &str,
+    tile_name: &str,
+    margin: f64,
+    errors: &mut Vec<String>,
+) {
+    if tris.is_empty() {
+        return;
+    }
+    let max_a = APOTHEM - margin;
+    let max_z = (APOTHEM - margin) * 2.0 / 3.0f64.sqrt();
+    let sqrt3_2 = 3.0f64.sqrt() * 0.5;
+    let boxes: Vec<(f64, f64, f64, f64, &Tri)> = tris
+        .iter()
+        .map(|t| {
+            let min_x = t[0][0].min(t[1][0]).min(t[2][0]);
+            let max_x = t[0][0].max(t[1][0]).max(t[2][0]);
+            let min_z = t[0][2].min(t[1][2]).min(t[2][2]);
+            let max_z = t[0][2].max(t[1][2]).max(t[2][2]);
+            (min_x, max_x, min_z, max_z, t)
+        })
+        .collect();
+
+    let grid = 33usize;
+    let mut uncovered = 0usize;
+    let mut first_hole: Option<(f64, f64)> = None;
+
+    for iz in 0..grid {
+        let pz = -max_z + (2.0 * max_z) * (iz as f64) / ((grid - 1) as f64);
+        for ix in 0..grid {
+            let px = -max_a + (2.0 * max_a) * (ix as f64) / ((grid - 1) as f64);
+            let hex_d = px.abs().max(px.abs() * 0.5 + pz.abs() * sqrt3_2);
+            if hex_d > max_a {
+                continue;
+            }
+            let covered = boxes.iter().any(|&(min_x, max_x, min_z, max_z, tri)| {
+                px >= min_x - 1e-4
+                    && px <= max_x + 1e-4
+                    && pz >= min_z - 1e-4
+                    && pz <= max_z + 1e-4
+                    && point_in_tri_xz(px, pz, tri, 1e-4)
+            });
+            if !covered {
+                uncovered += 1;
+                if first_hole.is_none() {
+                    first_hole = Some((px, pz));
+                }
+            }
+        }
+    }
+
+    if let Some((hx, hz)) = first_hole {
+        errors.push(format!(
+            "{tile_name} ({mat_name}): {uncovered} interior hole sample(s) (first at x={hx:.3}, z={hz:.3})"
+        ));
+    }
+}
+
 fn check_overhang(
     tris: &[Tri],
     mat_name: &str,
@@ -305,7 +383,6 @@ pub fn assert_directory_seamless(
 
     let hl = half_len();
     let h_inner = hl - EDGE_MARGIN;
-    let h_water_inner = hl - 0.55;
 
     let mut errors: Vec<String> = Vec::new();
     let mut land_profiles: Vec<(String, usize, Vec<f64>)> = Vec::new();
@@ -334,7 +411,7 @@ pub fn assert_directory_seamless(
             }
             for e in 0..6 {
                 let w_segs = extract_edge_segments(&w_tris, e, boundary_eps);
-                let Some(w_prof) = sample_profile(&w_segs, h_water_inner) else {
+                let Some(w_prof) = sample_profile(&w_segs, h_inner) else {
                     errors.push(format!(
                         "{name} edge {e}: gap in receiver_water boundary coverage"
                     ));
@@ -343,6 +420,7 @@ pub fn assert_directory_seamless(
                 water_edges += 1;
                 water_ys.extend(w_prof);
             }
+            check_interior_coverage(&w_tris, "receiver_water", &name, EDGE_MARGIN, &mut errors);
             continue;
         }
 
@@ -350,6 +428,7 @@ pub fn assert_directory_seamless(
             errors.push(format!("{name}: missing receiver_ground geometry"));
             continue;
         }
+        check_interior_coverage(&g_tris, "receiver_ground", &name, EDGE_MARGIN, &mut errors);
 
         for e in 0..6 {
             let g_segs = extract_edge_segments(&g_tris, e, boundary_eps);
@@ -592,5 +671,61 @@ pub fn run(args: AssertSeamlessArgs, repo_root: &Path) -> Result<(), String> {
         Err("Seam check failed".to_string())
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_hex_fan(scale: f64, skip_tri: Option<usize>) -> Vec<Tri> {
+        let r = 2.0 * half_len() * scale;
+        let mut tris = Vec::new();
+        for i in 0..6 {
+            if skip_tri == Some(i) {
+                continue;
+            }
+            let a0 = (i as f64) * FRAC_PI_3 + FRAC_PI_3 * 0.5;
+            let a1 = ((i + 1) as f64) * FRAC_PI_3 + FRAC_PI_3 * 0.5;
+            tris.push([
+                [0.0, 0.0, 0.0],
+                [r * a0.cos(), 0.0, r * a0.sin()],
+                [r * a1.cos(), 0.0, r * a1.sin()],
+            ]);
+        }
+        tris
+    }
+
+    #[test]
+    fn complete_hex_passes_edge_and_interior_checks() {
+        let tris = make_hex_fan(1.0, None);
+        let h_inner = half_len() - EDGE_MARGIN;
+        for e in 0..6 {
+            let segs = extract_edge_segments(&tris, e, 0.01);
+            assert!(
+                sample_profile(&segs, h_inner).is_some(),
+                "edge {e} should have full coverage"
+            );
+        }
+        let mut errors = Vec::new();
+        check_interior_coverage(&tris, "receiver_water", "test", EDGE_MARGIN, &mut errors);
+        assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+    }
+
+    #[test]
+    fn truncated_corner_fails_edge_coverage() {
+        // Simulate square-to-hex corner truncation where edge segment stops short of hl - EDGE_MARGIN
+        let hl = half_len();
+        let h_inner = hl - EDGE_MARGIN;
+        let segs = vec![(-(hl - 0.5), 0.0, hl - 0.5, 0.0)];
+        assert!(sample_profile(&segs, h_inner).is_none());
+    }
+
+    #[test]
+    fn missing_triangle_fails_interior_coverage() {
+        let tris = make_hex_fan(1.0, Some(0));
+        let mut errors = Vec::new();
+        check_interior_coverage(&tris, "receiver_water", "test", EDGE_MARGIN, &mut errors);
+        assert!(!errors.is_empty(), "expected interior hole to be detected");
     }
 }
