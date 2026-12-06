@@ -190,6 +190,18 @@ fn discover_tiles(directory: &Path) -> Vec<TileSpec> {
         ("db_21_birdsfoot_delta", 42, 0),
         ("db_22_bend120", 5, 0),
         ("db_23_half_plane_nick_both", 7, 27),
+        ("db_24_half_plane_bevel_left", 7, 7),
+        ("db_25_half_plane_bevel_right", 7, 35),
+        ("db_26_half_plane_bevel_both", 7, 39),
+        ("db_27_concave_bay_bevel_left", 3, 3),
+        ("db_28_concave_bay_bevel_right", 3, 33),
+        ("db_29_concave_bay_bevel_both", 3, 35),
+        ("db_30_convex_coast_bevel_left", 15, 15),
+        ("db_31_convex_coast_bevel_right", 15, 39),
+        ("db_32_convex_coast_bevel_both", 15, 47),
+        ("db_33_water_pocket_bevel_left", 1, 1),
+        ("db_34_water_pocket_bevel_right", 1, 32),
+        ("db_35_water_pocket_bevel_both", 1, 33),
     ] {
         let db_path = directory.join(format!("{dname}.glb"));
         if db_path.is_file() {
