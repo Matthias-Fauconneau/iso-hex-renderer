@@ -13,8 +13,6 @@ Interactive controls:
   g                                 Cycle 3D shadow mode (map / caster / proj)
   p                                 Cycle impostor shading (mesh / proj-checked / proj)
   r                                 Cycle renderer (sprite / scatter / 3d / impostor)
-  f                                 Toggle 2x2 supersampling
-  h                                 Toggle scatter pinhole resolve
   t                                 Toggle debug primitive world";
 
 #[derive(Parser, Debug)]
@@ -51,14 +49,6 @@ pub struct CliConfig {
     /// Load the debug colored primitive world instead of mangroves
     #[arg(long)]
     pub debug_world: bool,
-
-    /// Disable 2x2 supersampling in the standard renderer
-    #[arg(long = "no-supersample", action = clap::ArgAction::SetFalse)]
-    pub supersample: bool,
-
-    /// Skip scatter pinhole resolve (forces pinhole_radius = 0)
-    #[arg(long = "no-pinhole", action = clap::ArgAction::SetFalse)]
-    pub pinhole_resolve: bool,
 
     /// Headless output resolution (WxH)
     #[arg(short = 'r', long, default_value = "1280x720", value_parser = parse_resolution)]

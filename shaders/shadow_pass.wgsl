@@ -42,8 +42,8 @@ fn vertex(in: VertexInput) -> VertexOutput {
     let c = cos(in.yaw_radians);
     let s = sin(in.yaw_radians);
     let rot_offset = vec2<f32>(
-        in.center_offset.x * c + in.center_offset.y * s,
-        -in.center_offset.x * s + in.center_offset.y * c,
+        in.center_offset.x * c - in.center_offset.y * s,
+        in.center_offset.x * s + in.center_offset.y * c,
     );
     let projected_center = in.caster_pos.xz + rot_offset;
     let aabb_size = vec2<f32>(

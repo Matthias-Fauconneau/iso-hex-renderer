@@ -11,7 +11,7 @@ struct Uniforms {
     sky_ambient: vec3<f32>,
     lighting_mode: u32,            // 0 = albedo, 1 = diffuse-only, 2 = shadowed, 3 = shadow-debug
     ground_ambient: vec3<f32>,
-    supersample: u32,              // 1 = 2x2 supersampling, 0 = single sample
+    _pad0: u32,
     px_per_world: f32,
     sin_pitch: f32,
     _pad: vec2<f32>,
@@ -145,42 +145,13 @@ struct FragmentOutput {
 
 @fragment
 fn fragment(in: VertexOutput) -> FragmentOutput {
-    let du = dpdx(in.uv) * 0.25;
-    let dv = dpdy(in.uv) * 0.25;
-
     let sun_dir_norm = normalize(u.sun_dir);
     let cos_yaw = cos(in.yaw_radians);
     let sin_yaw = sin(in.yaw_radians);
 
-    var color: vec4<f32>;
-    if (u.supersample == 0u) {
-        let s = shade_subpixel(in, in.uv, sun_dir_norm, cos_yaw, sin_yaw);
-        if (s.a < 0.125) {
-            discard;
-        }
-        color = s;
-    } else {
-        let offsets = array<vec2<f32>, 4>(
-            -du - dv,
-             du - dv,
-            -du + dv,
-             du + dv,
-        );
-
-        var sum_rgb = vec3<f32>(0.0);
-        var sum_a = 0.0;
-        for (var i = 0u; i < 4u; i = i + 1u) {
-            let s = shade_subpixel(in, in.uv + offsets[i], sun_dir_norm, cos_yaw, sin_yaw);
-            if (s.a >= 0.05) {
-                sum_rgb += s.rgb * s.a;
-                sum_a += s.a;
-            }
-        }
-
-        if (sum_a < 0.5) {
-            discard;
-        }
-        color = vec4<f32>(sum_rgb / sum_a, sum_a * 0.25);
+    let color = shade_subpixel(in, in.uv, sun_dir_norm, cos_yaw, sin_yaw);
+    if (color.a < 0.125) {
+        discard;
     }
 
     let local_y = textureSample(textures[in.height_tex_id], linear_sampler, in.uv).r;

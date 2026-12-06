@@ -543,15 +543,6 @@ impl App {
         let uniforms_a = make_uniforms(frame.delta_a, tie_a, tiles_a.len() as u32);
         let uniforms_b = make_uniforms(frame.delta_b, tie_b, tiles_b.len() as u32);
 
-        let yaw_misalignment = 1.0 - (2.0 * frame.transition_blend - 1.0).abs();
-        let pinhole_radius = if !self.pinhole_resolve || yaw_misalignment < 0.02 {
-            0
-        } else if yaw_misalignment < 0.6 {
-            1
-        } else {
-            2
-        };
-
         self.renderer.render_scatter(
             context,
             commands,
@@ -565,7 +556,6 @@ impl App {
             &tiles_b,
             impostor_depth.as_ref(),
             caster_shadow_buf.is_some(),
-            pinhole_radius,
         )
     }
 
@@ -589,7 +579,7 @@ impl App {
             sky_ambient: [0.55, 0.72, 0.95],
             lighting_mode: self.lighting_mode as u32,
             ground_ambient: [0.28, 0.24, 0.18],
-            supersample: u32::from(self.supersample),
+            _pad0: 0,
             px_per_world: frame.px_per_world,
             sin_pitch: frame.sin,
             _pad: [0.0; 2],

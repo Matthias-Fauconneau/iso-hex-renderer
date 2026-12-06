@@ -38,8 +38,6 @@ fn main() -> Result {
                     cfg.impostor_shading,
                     cfg.initial_yaw_deg,
                     cfg.debug_world,
-                    cfg.supersample,
-                    cfg.pinhole_resolve,
                 )?;
                 app.zoom = cfg.zoom;
                 app.camera_offset = cfg.pan;
