@@ -25,7 +25,7 @@ Procedural `.glb` mangrove and river tiles are pre-baked into GPU-compressed `.k
 
 ```text
 ├── assets/
-│   ├── 3d/          # Procedural .glb hex tiles synthesized with ulam
+│   ├── source/      # Procedural .glb hex tiles synthesized with ulam
 │   └── baked/       # Compressed .ktx2 textures per variant and 60° yaw
 ├── scripts/
 │   └── bake.fish
@@ -50,8 +50,8 @@ Procedural `.glb` mangrove and river tiles are pre-baked into GPU-compressed `.k
 
 ### Commands
 ```fish
-# Optional: Re-bake ulam .glb models in assets/3d/ into assets/baked/
-./scripts/bake.fish assets/3d/*
+# Optional: Re-bake ulam .glb models in assets/source/ into assets/baked/
+./scripts/bake.fish assets/source/*
 
 # Render a headless 1280x720 frame to output.png
 cargo run --release -- --mode shadowed

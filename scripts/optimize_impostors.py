@@ -562,7 +562,7 @@ def parse_args(repo_root: Path) -> argparse.Namespace:
         "inputs",
         nargs="*",
         type=Path,
-        help="Input .glb files (default: all *.glb in assets/3d/)",
+        help="Input .glb files (default: all *.glb in assets/source/)",
     )
     parser.add_argument(
         "-o",
@@ -661,7 +661,7 @@ def main() -> int:
                 print(f"Error: input file not found: {p}", file=sys.stderr)
             return 1
     else:
-        inputs = sorted((repo_root / "assets" / "3d").glob("*.glb"))
+        inputs = sorted((repo_root / "assets" / "source").glob("*.glb"))
 
     if not inputs:
         print("No .glb files found to optimize.", file=sys.stderr)

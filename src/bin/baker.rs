@@ -1014,11 +1014,9 @@ fn dilate_rgba_rgb(w: usize, h: usize, rgba: &mut [u8], passes: usize) {
     }
 }
 
-fn encode_ktx2_bytes(
-    data: &[u8],
-    width: u32,
-    height: u32,
-    stride: u32,
+fn encode_ktx2_mips(
+    mips: &[(Vec<u8>, u32, u32)],
+    bytes_per_pixel: u32,
     in_format: ctt::Format,
     target_str: &str,
     zstd: bool,
@@ -1038,16 +1036,19 @@ fn encode_ktx2_bytes(
     } else {
         ctt::Container::ktx2()
     };
-    let surface = ctt::SurfaceRef {
-        data,
-        width,
-        height,
-        depth: 1,
-        stride,
-        slice_stride: 0,
-    };
+    let surfaces: Vec<ctt::SurfaceRef<'_>> = mips
+        .iter()
+        .map(|(data, width, height)| ctt::SurfaceRef {
+            data,
+            width: *width,
+            height: *height,
+            depth: 1,
+            stride: (*width) * bytes_per_pixel,
+            slice_stride: 0,
+        })
+        .collect();
     let img = ctt::ImageRef {
-        surfaces: vec![vec![surface]],
+        surfaces: vec![surfaces],
         kind: ctt::TextureKind::Texture2D,
         desc: ctt::FormatDesc {
             format: in_format,
@@ -1068,6 +1069,69 @@ fn encode_ktx2_bytes(
         return Err("ctt did not produce encoded KTX2 bytes".into());
     };
     Ok(bytes)
+}
+
+/// Pack `R16G16_UNORM` sun-caster `(coverage, world_y)` mip levels from level 0 down to 1x1,
+/// using a 2x2 box filter for coverage (R) and conservative 2x2 max for `world_y` (G).
+fn build_sun_caster_mips(
+    w: usize,
+    h: usize,
+    mut cov: Vec<f32>,
+    mut wy: Vec<u16>,
+) -> Vec<(Vec<u8>, u32, u32)> {
+    let pack_level = |c: &[f32], y: &[u16]| -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(c.len() * 4);
+        for (&cf, &yi) in c.iter().zip(y.iter()) {
+            let cu16 = (cf.clamp(0.0, 1.0) * 65535.0).round() as u16;
+            bytes.extend_from_slice(&cu16.to_le_bytes());
+            bytes.extend_from_slice(&yi.to_le_bytes());
+        }
+        bytes
+    };
+
+    let mut mips = Vec::new();
+    let mut mw = w;
+    let mut mh = h;
+    mips.push((pack_level(&cov, &wy), mw as u32, mh as u32));
+
+    while mw > 1 || mh > 1 {
+        let nw = (mw / 2).max(1);
+        let nh = (mh / 2).max(1);
+        let mut next_cov = Vec::with_capacity(nw * nh);
+        let mut next_wy = Vec::with_capacity(nw * nh);
+        for y in 0..nh {
+            for x in 0..nw {
+                let mut cov_sum = 0.0f32;
+                let mut wy_max = 0u16;
+                let mut count = 0u32;
+                for dy in 0..2 {
+                    let sy = y * 2 + dy;
+                    if sy >= mh {
+                        continue;
+                    }
+                    for dx in 0..2 {
+                        let sx = x * 2 + dx;
+                        if sx >= mw {
+                            continue;
+                        }
+                        let idx = sy * mw + sx;
+                        cov_sum += cov[idx];
+                        wy_max = wy_max.max(wy[idx]);
+                        count += 1;
+                    }
+                }
+                next_cov.push(cov_sum / count as f32);
+                next_wy.push(wy_max);
+            }
+        }
+        mips.push((pack_level(&next_cov, &next_wy), nw as u32, nh as u32));
+        cov = next_cov;
+        wy = next_wy;
+        mw = nw;
+        mh = nh;
+    }
+
+    mips
 }
 
 fn save_sun_caster(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -1121,25 +1185,19 @@ fn save_sun_caster(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Sen
 
     let dilated_y = dilate_octagon_8(w, h, &world_y);
 
-    let mut bc5_bytes = Vec::with_capacity(pw * ph * 4);
-    for py in 0..ph {
-        for px in 0..pw {
-            let (cov_u16, wy_u16) = if px >= pad && px < pad + w && py >= pad && py < pad + h {
-                let i = (py - pad) * w + (px - pad);
-                ((raw_cov[i].clamp(0.0, 1.0) * 65535.0).round() as u16, dilated_y[i])
-            } else {
-                (0, 0)
-            };
-            bc5_bytes.extend_from_slice(&cov_u16.to_le_bytes());
-            bc5_bytes.extend_from_slice(&wy_u16.to_le_bytes());
-        }
+    let mut base_cov = vec![0.0f32; pw * ph];
+    let mut base_wy = vec![0u16; pw * ph];
+    for py in 0..h {
+        let dst_row = (py + pad) * pw + pad;
+        let src_row = py * w;
+        base_cov[dst_row..dst_row + w].copy_from_slice(&raw_cov[src_row..src_row + w]);
+        base_wy[dst_row..dst_row + w].copy_from_slice(&dilated_y[src_row..src_row + w]);
     }
 
-    let caster_ktx2 = encode_ktx2_bytes(
-        &bc5_bytes,
-        pw as u32,
-        ph as u32,
-        (pw * 4) as u32,
+    let mips = build_sun_caster_mips(pw, ph, base_cov, base_wy);
+    let caster_ktx2 = encode_ktx2_mips(
+        &mips,
+        4,
         ctt::Format::R16G16_UNORM,
         "bc5",
         *zstd,
@@ -2882,7 +2940,7 @@ mod tests {
 
     #[test]
     fn tile_00_none_renders_non_empty_correctly_oriented_passes() {
-        let model_path = Path::new("assets/3d/tile_00_none.glb");
+        let model_path = Path::new("assets/source/tile_00_none.glb");
         if !model_path.exists() {
             return;
         }
@@ -2995,5 +3053,53 @@ mod tests {
         let actual_min_px_y = fit.center_vy * ppu - 0.5 * fit.height as f32;
         assert!((actual_min_px_x - expected_min_px_x).abs() < 1e-4);
         assert!((actual_min_px_y - expected_min_px_y).abs() < 1e-4);
+    }
+
+    #[test]
+    fn sun_caster_mips_box_filter_coverage_and_encode_ktx2() {
+        // 8x4 test grid: top-left 2x2 has 1 covered texel (cov=1.0, wy=50000) and 3 empty.
+        let w = 8usize;
+        let h = 4usize;
+        let mut cov = vec![0.0f32; w * h];
+        let mut wy = vec![0u16; w * h];
+        cov[0] = 1.0;
+        wy[0] = 50000;
+        // Top-right 2x2 (x in 2..4, y in 0..2) has all 4 texels at 0.5 coverage, wy=30000/40000.
+        for y in 0..2 {
+            for x in 2..4 {
+                cov[y * w + x] = 0.5;
+                wy[y * w + x] = 30000;
+            }
+        }
+        wy[3] = 40000;
+
+        let mips = build_sun_caster_mips(w, h, cov, wy);
+        assert_eq!(mips.len(), 4); // 8x4, 4x2, 2x1, 1x1
+        assert_eq!((mips[0].1, mips[0].2), (8, 4));
+        assert_eq!((mips[1].1, mips[1].2), (4, 2));
+        assert_eq!((mips[2].1, mips[2].2), (2, 1));
+        assert_eq!((mips[3].1, mips[3].2), (1, 1));
+
+        let read_rg = |bytes: &[u8], idx: usize| -> (u16, u16) {
+            let off = idx * 4;
+            (
+                u16::from_le_bytes([bytes[off], bytes[off + 1]]),
+                u16::from_le_bytes([bytes[off + 2], bytes[off + 3]]),
+            )
+        };
+        // Mip 1 (4x2): (0,0) has box avg 0.25 and max wy 50000; (1,0) has box avg 0.5 and max wy 40000.
+        let (c0, y0) = read_rg(&mips[1].0, 0);
+        assert!((c0 as f32 / 65535.0 - 0.25).abs() < 1e-4);
+        assert_eq!(y0, 50000);
+        let (c1, y1) = read_rg(&mips[1].0, 1);
+        assert!((c1 as f32 / 65535.0 - 0.5).abs() < 1e-4);
+        assert_eq!(y1, 40000);
+
+        // Encode into BC5 KTX2 and verify all mip levels round-trip in the KTX2 header.
+        let ktx2_bytes = encode_ktx2_mips(&mips, 4, ctt::Format::R16G16_UNORM, "bc5", true)
+            .expect("encode_ktx2_mips failed");
+        let reader = ktx2::Reader::new(&ktx2_bytes).expect("ktx2::Reader failed");
+        assert_eq!(reader.header().level_count, 4);
+        assert_eq!(reader.levels().count(), 4);
     }
 }

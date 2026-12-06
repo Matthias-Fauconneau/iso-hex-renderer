@@ -144,7 +144,7 @@ def apply_target_offset(path: Path, target_offset: float) -> tuple[float, float,
 def resolve_targets(inputs: list[str]) -> list[Path]:
     """Expand file/directory arguments into a sorted list of unique GLB paths."""
     if not inputs:
-        patterns = ["assets/3d/dense_*.glb", "assets/3d/tile_*.glb", "ulam/mangrove/*.glb"]
+        patterns = ["assets/source/dense_*.glb", "assets/source/tile_*.glb", "ulam/mangrove/*.glb"]
         paths = [Path(p) for pat in patterns for p in glob.glob(pat)]
         return sorted(set(paths))
 
@@ -170,7 +170,7 @@ def main() -> int:
     parser.add_argument(
         "paths",
         nargs="*",
-        help="GLB files, directories, or globs (defaults to assets/3d/{dense,tile}_*.glb and ulam/mangrove/*.glb)",
+        help="GLB files, directories, or globs (defaults to assets/source/{dense,tile}_*.glb and ulam/mangrove/*.glb)",
     )
     parser.add_argument(
         "-n",

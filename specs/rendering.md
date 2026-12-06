@@ -39,4 +39,4 @@ Architecture and invariants for low-poly impostors, scatter composition, project
 - `{yaw}_height.ktx2`: BC4 (`R8_UNORM`), scaled `local_y`.
 - `{yaw}_foliage.ktx2`: BC4 (`R8_UNORM`), binary foliage mask (`255` where full mesh is in front of or absent from the impostor, `0` otherwise).
 - `{yaw}_shadow_{sun_rel}.ktx2`: BC4 (`R8_UNORM`), 6 per camera yaw (one per relative sun direction), intra-tile visibility (`intra_vis`).
-- `sun_caster_{0..5}.ktx2` / `sun_meta_{0..5}.json`: per-`sun_rel` (`cell.yaw_index % 6`) sun-view 2×2 supersampled fractional coverage (`R`) + dilated `world_y` (`G`), baked at `--sun-resolution 1024` for inter-tile shadows (`sun_caster.ktx2` / `sun_meta.json` kept as `sun_rel = 0` aliases).
+- `sun_caster_{0..5}.ktx2` / `sun_meta_{0..5}.json`: per-`sun_rel` (`cell.yaw_index % 6`) sun-view 2×2 supersampled fractional coverage (`R`) + dilated `world_y` (`G`), baked at `--sun-resolution 1024` with a full mipmap chain (2×2 box filter for `R` coverage, conservative 2×2 max for `G` `world_y`) for inter-tile shadows (`sun_caster.ktx2` / `sun_meta.json` kept as `sun_rel = 0` aliases).

@@ -15,7 +15,7 @@ end
 set -l sun 0,$light_pitch # south (+Z)
 set -l scale 6 # center to side of 3d glb hexagons (allows ulam scripts to keep their own spatial scale, in this case 6 meters)
 set -l assets $root/assets
-set -l glb $assets/3d/$name.glb
+set -l glb $assets/source/$name.glb
 set -l impostor_glb $assets/impostors/$name.glb
 set -l target $assets/baked/$name
 set -l runtime_dir /tmp

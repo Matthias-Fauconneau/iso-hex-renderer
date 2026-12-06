@@ -777,7 +777,7 @@ impl HexRenderer {
             &SamplerCreateInfo {
                 mag_filter: Filter::Linear,
                 min_filter: Filter::Linear,
-                mipmap_mode: SamplerMipmapMode::Nearest,
+                mipmap_mode: SamplerMipmapMode::Linear,
                 address_mode: [SamplerAddressMode::ClampToEdge; 3],
                 min_lod: 0.0,
                 max_lod: None,

@@ -806,7 +806,7 @@ fn load_glb_variant(
 
 impl Mesh3dRenderer {
     pub fn new(context: &Context, commands: &mut Commands, asset_root: &Path) -> Result<Self> {
-        Self::new_from_subdir(context, commands, asset_root, "3d")
+        Self::new_from_subdir(context, commands, asset_root, "source")
     }
 
     pub fn new_impostors(
