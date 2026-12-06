@@ -81,11 +81,11 @@ Always use `./scripts/bake.fish <assets/3d/tile.glb>` (which uses `target/releas
 | File | Format | Color Space | Mipmaps | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | `{yaw}_albedo.ktx2` | `BC7` (`intel_bc7`) | sRGB | 7 levels (alpha-box RGB, coverage-preserving alpha) | Unlit diffuse RGBA; `dilate_rgba_rgb` (8px) + `dilate_receiver_edges` (6px) prevent clear-color and alpha bleeding |
-| `{yaw}_normal.ktx2` | `BC5` (`R8G8_UNORM`) | Linear | 7 levels (alpha-box) | 2-channel world-space `(n.x, n.z)` normal (`n.y` reconstructed in shader) |
-| `{yaw}_height.ktx2` | `BC4` (`R8_UNORM`) | Linear | 7 levels (2×2 `max`) | Scaled local `world_y` (`0` where `alpha == 0`) |
+| `{yaw}_normal.ktx2` | `BC5` (`R8G8_UNORM`) | Linear | 7 levels (alpha-box) | 2-channel view-space `(vx, vy)` normal (`vz` reconstructed in shader); `dilate_rgba16_rgb` (8px) prevents dark border normals |
+| `{yaw}_height.ktx2` | `BC4` (`R8_UNORM`) | Linear | 7 levels (2×2 `max`) | Scaled local `world_y` (`0` where `alpha == 0`, undilated so sprite edge depth does not occlude neighboring tiles) |
 | `{yaw}_foliage.bin` | `FOL1` binary | — | 7 levels (2×2 `max`) | Packed `u32` `(x \| (y << 16))` foliage coordinates per mip (`8` + `8*mips` byte header) |
-| `{yaw}_shadow_{0..5}.ktx2` | `BC4` (`R8_UNORM`) | Linear | 7 levels (alpha-box) | Intra-tile visibility (`intra_vis`) per relative sun direction `sun_rel` |
-| `{yaw}_biome_mask.ktx2` | `BC4` (`R8_UNORM`) | Linear | 7 levels (alpha-box) | Baked `biome_weight` mask (`0` on features/grass/water, `1` on unconstrained ground) |
+| `{yaw}_shadow_{0..5}.ktx2` | `BC4` (`R8_UNORM`) | Linear | 7 levels (alpha-box) | Intra-tile visibility (`intra_vis`) per relative sun direction `sun_rel`; `dilate_rgba_rgb` (8px) prevents dark border shadow halos |
+| `{yaw}_biome_mask.ktx2` | `BC4` (`R8_UNORM`) | Linear | 7 levels (alpha-box) | Baked `biome_weight` mask (`0` on features/grass/water, `1` on unconstrained ground; undilated) |
 | `sun_caster_{0..5}.ktx2` | `BC5` (`R8G8_UNORM`) | Linear | Full chain (`1x1`) | 2×2 supersampled coverage (`R`) + 2px disk-dilated `world_y` (`G`), 4px border pad; `sun_caster.ktx2` is `sun_rel = 0` alias |
 
 ## 7. Sun-Caster Coverage & Mipmap Generation
