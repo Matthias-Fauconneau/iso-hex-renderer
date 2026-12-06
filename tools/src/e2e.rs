@@ -172,6 +172,30 @@ const PARITY_CASES: &[ParityCase] = &[
         max_pct_differ: 33.0,
         max_mae: 5.5,
     },
+    ParityCase {
+        name: "acacia_scatter_mesh_vs_sprite_odd_pan_diffuse",
+        a_args: "--renderer scatter --impostor-shading mesh",
+        b_args: "--renderer sprite",
+        common_args: "--pan 0,-701 --zoom 2.0 --lighting diffuse",
+        max_pct_differ: 25.0,
+        max_mae: 4.5,
+    },
+    ParityCase {
+        name: "shrub_sprite_vs_3d_zoom_out",
+        a_args: "--renderer sprite",
+        b_args: "--renderer 3d --3d-shadow map",
+        common_args: "--shrub-world --zoom 0.25",
+        max_pct_differ: 3.0,
+        max_mae: 1.0,
+    },
+    ParityCase {
+        name: "acacia_scatter_mesh_vs_sprite_zoom_out",
+        a_args: "--renderer scatter --impostor-shading mesh",
+        b_args: "--renderer sprite",
+        common_args: "--pan 0,-700 --zoom 0.25",
+        max_pct_differ: 22.0,
+        max_mae: 4.5,
+    },
 ];
 
 fn check_baked_assets(repo_root: &Path) -> Result<usize, String> {
