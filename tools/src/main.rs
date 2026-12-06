@@ -3,6 +3,8 @@ mod assert_seamless;
 mod compare;
 mod e2e;
 mod glb;
+mod optimize_3d;
+mod optimize_impostors;
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -25,6 +27,11 @@ enum Commands {
     Align(align::AlignArgs),
     /// Assert hexagonal mangrove tile GLBs are geometrically seamless
     AssertSeamless(assert_seamless::AssertSeamlessArgs),
+    /// Optimize assets/source/*.glb into assets/3d/*.glb using glb-opt
+    #[command(name = "optimize-3d")]
+    Optimize3d(optimize_3d::Optimize3dArgs),
+    /// Optimize 3D .glb assets into impostors by trimming small triangles and compacting
+    OptimizeImpostors(optimize_impostors::OptimizeImpostorsArgs),
 }
 
 fn find_repo_root() -> Result<PathBuf, String> {
@@ -52,6 +59,8 @@ fn main() -> ExitCode {
         Commands::E2e(args) => e2e::run(args, &repo_root),
         Commands::Align(args) => align::run(args, &repo_root),
         Commands::AssertSeamless(args) => assert_seamless::run(args, &repo_root),
+        Commands::Optimize3d(args) => optimize_3d::run(args, &repo_root),
+        Commands::OptimizeImpostors(args) => optimize_impostors::run(args, &repo_root),
     };
 
     if let Err(e) = res {

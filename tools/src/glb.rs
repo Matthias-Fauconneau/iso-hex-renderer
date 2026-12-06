@@ -1,6 +1,7 @@
-use serde_json::Value;
-use std::collections::BTreeSet;
+use serde_json::{Value, json};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 pub const GLB_MAGIC: u32 = 0x4654_6C67; // "glTF"
 pub const CHUNK_JSON: u32 = 0x4E4F_534A; // "JSON"
@@ -262,4 +263,356 @@ pub fn collect_glb_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
         .collect();
     files.sort();
     Ok(files)
+}
+
+pub fn accessor_elem_size(acc: &Value) -> Result<usize, String> {
+    let ct = acc["componentType"]
+        .as_u64()
+        .ok_or("accessor missing componentType")?;
+    let ty = acc["type"].as_str().ok_or("accessor missing type")?;
+    let cs = component_size(ct).ok_or_else(|| format!("unsupported componentType {ct}"))?;
+    let tc = type_components(ty).ok_or_else(|| format!("unsupported accessor type {ty}"))?;
+    Ok(cs * tc)
+}
+
+pub fn count_glb_triangles(path: &Path) -> Result<usize, String> {
+    let doc = GlbDoc::read(path)?;
+    let empty = Vec::new();
+    let accessors = doc
+        .json
+        .get("accessors")
+        .and_then(|v| v.as_array())
+        .unwrap_or(&empty);
+    let meshes = doc
+        .json
+        .get("meshes")
+        .and_then(|v| v.as_array())
+        .unwrap_or(&empty);
+
+    let mut tris = 0usize;
+    for mesh in meshes {
+        let Some(prims) = mesh.get("primitives").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        for prim in prims {
+            if prim.get("mode").and_then(|v| v.as_u64()).unwrap_or(4) != 4 {
+                continue;
+            }
+            if let Some(idx_acc) = prim.get("indices").and_then(|v| v.as_u64()) {
+                let count = accessors
+                    .get(idx_acc as usize)
+                    .and_then(|a| a.get("count"))
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0) as usize;
+                tris += count / 3;
+            } else if let Some(pos_acc) = prim
+                .get("attributes")
+                .and_then(|a| a.get("POSITION"))
+                .and_then(|v| v.as_u64())
+            {
+                let count = accessors
+                    .get(pos_acc as usize)
+                    .and_then(|a| a.get("count"))
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0) as usize;
+                tris += count / 3;
+            }
+        }
+    }
+    Ok(tris)
+}
+
+fn remap_opt_index(obj: &mut Value, key: &str, remap: &HashMap<usize, usize>) {
+    if let Some(old) = obj.get(key).and_then(|v| v.as_u64()).map(|v| v as usize) {
+        if let Some(&new_idx) = remap.get(&old) {
+            obj[key] = json!(new_idx);
+        }
+    }
+}
+
+pub fn remap_accessors_and_repack_bin(json: &mut Value, bin: &mut Vec<u8>) -> Result<(), String> {
+    let mut referenced_accs: HashSet<usize> = HashSet::new();
+    if let Some(meshes) = json.get("meshes").and_then(|v| v.as_array()) {
+        for mesh in meshes {
+            if let Some(prims) = mesh.get("primitives").and_then(|v| v.as_array()) {
+                for prim in prims {
+                    if let Some(i) = prim.get("indices").and_then(|v| v.as_u64()) {
+                        referenced_accs.insert(i as usize);
+                    }
+                    if let Some(attrs) = prim.get("attributes").and_then(|v| v.as_object()) {
+                        for v in attrs.values() {
+                            if let Some(i) = v.as_u64() {
+                                referenced_accs.insert(i as usize);
+                            }
+                        }
+                    }
+                    if let Some(targets) = prim.get("targets").and_then(|v| v.as_array()) {
+                        for tgt in targets {
+                            if let Some(obj) = tgt.as_object() {
+                                for v in obj.values() {
+                                    if let Some(i) = v.as_u64() {
+                                        referenced_accs.insert(i as usize);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(skins) = json.get("skins").and_then(|v| v.as_array()) {
+        for skin in skins {
+            if let Some(i) = skin.get("inverseBindMatrices").and_then(|v| v.as_u64()) {
+                referenced_accs.insert(i as usize);
+            }
+        }
+    }
+    if let Some(anims) = json.get("animations").and_then(|v| v.as_array()) {
+        for anim in anims {
+            if let Some(samplers) = anim.get("samplers").and_then(|v| v.as_array()) {
+                for s in samplers {
+                    for k in ["input", "output"] {
+                        if let Some(i) = s.get(k).and_then(|v| v.as_u64()) {
+                            referenced_accs.insert(i as usize);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let old_accs = json
+        .get("accessors")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut acc_remap: HashMap<usize, usize> = HashMap::new();
+    let mut new_accs: Vec<Value> = Vec::new();
+    for (old_idx, acc) in old_accs.into_iter().enumerate() {
+        let count = acc.get("count").and_then(|v| v.as_u64()).unwrap_or(0);
+        if referenced_accs.contains(&old_idx) && count > 0 {
+            acc_remap.insert(old_idx, new_accs.len());
+            new_accs.push(acc);
+        }
+    }
+    json["accessors"] = Value::Array(new_accs);
+
+    if let Some(meshes) = json.get_mut("meshes").and_then(|v| v.as_array_mut()) {
+        for mesh in meshes {
+            if let Some(prims) = mesh.get_mut("primitives").and_then(|v| v.as_array_mut()) {
+                for prim in prims {
+                    remap_opt_index(prim, "indices", &acc_remap);
+                    if let Some(attrs) = prim.get_mut("attributes").and_then(|v| v.as_object_mut())
+                    {
+                        for v in attrs.values_mut() {
+                            if let Some(old) = v.as_u64().map(|x| x as usize) {
+                                if let Some(&new_idx) = acc_remap.get(&old) {
+                                    *v = json!(new_idx);
+                                }
+                            }
+                        }
+                    }
+                    if let Some(targets) = prim.get_mut("targets").and_then(|v| v.as_array_mut()) {
+                        for tgt in targets {
+                            if let Some(obj) = tgt.as_object_mut() {
+                                for v in obj.values_mut() {
+                                    if let Some(old) = v.as_u64().map(|x| x as usize) {
+                                        if let Some(&new_idx) = acc_remap.get(&old) {
+                                            *v = json!(new_idx);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(skins) = json.get_mut("skins").and_then(|v| v.as_array_mut()) {
+        for skin in skins {
+            remap_opt_index(skin, "inverseBindMatrices", &acc_remap);
+        }
+    }
+    if let Some(anims) = json.get_mut("animations").and_then(|v| v.as_array_mut()) {
+        for anim in anims {
+            if let Some(samplers) = anim.get_mut("samplers").and_then(|v| v.as_array_mut()) {
+                for s in samplers {
+                    remap_opt_index(s, "input", &acc_remap);
+                    remap_opt_index(s, "output", &acc_remap);
+                }
+            }
+        }
+    }
+
+    let mut referenced_bvs: HashSet<usize> = HashSet::new();
+    if let Some(accs) = json.get("accessors").and_then(|v| v.as_array()) {
+        for acc in accs {
+            if let Some(bv) = acc.get("bufferView").and_then(|v| v.as_u64()) {
+                referenced_bvs.insert(bv as usize);
+            }
+        }
+    }
+    if let Some(imgs) = json.get("images").and_then(|v| v.as_array()) {
+        for img in imgs {
+            if let Some(bv) = img.get("bufferView").and_then(|v| v.as_u64()) {
+                referenced_bvs.insert(bv as usize);
+            }
+        }
+    }
+
+    let old_bvs = json
+        .get("bufferViews")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut bv_remap: HashMap<usize, usize> = HashMap::new();
+    let mut new_bvs: Vec<Value> = Vec::new();
+    let mut new_bin: Vec<u8> = Vec::new();
+    for (old_idx, mut bv) in old_bvs.into_iter().enumerate() {
+        if !referenced_bvs.contains(&old_idx) {
+            continue;
+        }
+        while new_bin.len() % 4 != 0 {
+            new_bin.push(0);
+        }
+        let old_off = bv.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        let len = bv
+            .get("byteLength")
+            .and_then(|v| v.as_u64())
+            .ok_or("bufferView missing byteLength")? as usize;
+        let new_off = new_bin.len();
+        new_bin.extend_from_slice(&bin[old_off..old_off + len]);
+        bv["byteOffset"] = json!(new_off);
+        bv_remap.insert(old_idx, new_bvs.len());
+        new_bvs.push(bv);
+    }
+
+    json["bufferViews"] = Value::Array(new_bvs);
+    if let Some(accs) = json.get_mut("accessors").and_then(|v| v.as_array_mut()) {
+        for acc in accs {
+            remap_opt_index(acc, "bufferView", &bv_remap);
+        }
+    }
+    if let Some(imgs) = json.get_mut("images").and_then(|v| v.as_array_mut()) {
+        for img in imgs {
+            remap_opt_index(img, "bufferView", &bv_remap);
+        }
+    }
+    if let Some(bufs) = json.get_mut("buffers").and_then(|v| v.as_array_mut()) {
+        if let Some(b0) = bufs.first_mut() {
+            b0["byteLength"] = json!(new_bin.len());
+        }
+    }
+    *bin = new_bin;
+    Ok(())
+}
+
+pub fn prune_empty_primitives(path: &Path) -> Result<(), String> {
+    let mut doc = GlbDoc::read(path)?;
+    let has_empty = doc
+        .json
+        .get("accessors")
+        .and_then(|v| v.as_array())
+        .is_some_and(|accs| {
+            accs.iter()
+                .any(|a| a.get("count").and_then(|v| v.as_u64()).unwrap_or(0) == 0)
+        });
+    if !has_empty {
+        return Ok(());
+    }
+
+    let acc_counts: Vec<u64> = doc
+        .json
+        .get("accessors")
+        .and_then(|v| v.as_array())
+        .map(|accs| {
+            accs.iter()
+                .map(|a| a.get("count").and_then(|v| v.as_u64()).unwrap_or(0))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    if let Some(meshes) = doc.json.get_mut("meshes").and_then(|v| v.as_array_mut()) {
+        for mesh in meshes {
+            if let Some(prims) = mesh.get_mut("primitives").and_then(|v| v.as_array_mut()) {
+                prims.retain(|prim| {
+                    let idx_ok = prim
+                        .get("indices")
+                        .and_then(|v| v.as_u64())
+                        .is_none_or(|i| acc_counts.get(i as usize).copied().unwrap_or(0) > 0);
+                    let pos_ok = prim
+                        .get("attributes")
+                        .and_then(|a| a.get("POSITION"))
+                        .and_then(|v| v.as_u64())
+                        .is_none_or(|i| acc_counts.get(i as usize).copied().unwrap_or(0) > 0);
+                    idx_ok && pos_ok
+                });
+            }
+        }
+    }
+
+    remap_accessors_and_repack_bin(&mut doc.json, &mut doc.bin)?;
+    doc.write(path)
+}
+
+pub fn resolve_glb_opt(explicit: Option<&str>, repo_root: &Path) -> Result<String, String> {
+    if let Some(p) = explicit {
+        return Ok(p.to_string());
+    }
+    if let Ok(output) = Command::new("which").arg("glb-opt").output() {
+        if output.status.success() {
+            let s = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !s.is_empty() {
+                return Ok(s);
+            }
+        }
+    }
+    let local_bin = repo_root.join("glb-opt/target/release/glb-opt");
+    if local_bin.is_file() {
+        return Ok(local_bin.to_string_lossy().to_string());
+    }
+    Err("glb-opt not found in PATH or glb-opt/target/release/glb-opt; pass --glb-opt or install glb-opt".to_string())
+}
+
+pub fn run_glb_opt(
+    glb_opt: &str,
+    src: &Path,
+    dst: &Path,
+    ratio: f64,
+    error: f64,
+    preserve_colors: bool,
+) -> Result<(), String> {
+    let mut cmd = Command::new(glb_opt);
+    cmd.arg("--ratio")
+        .arg(format!("{ratio:.6}"))
+        .arg("--error")
+        .arg(error.to_string());
+    if preserve_colors {
+        cmd.arg("--preserve-colors");
+    }
+    cmd.arg(src).arg(dst);
+    let out = cmd
+        .output()
+        .map_err(|e| format!("Failed to invoke {glb_opt}: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!(
+            "glb-opt failed on {}: {}",
+            src.display(),
+            stderr.trim()
+        ));
+    }
+    Ok(())
+}
+
+pub fn format_bytes(num_bytes: u64) -> String {
+    if num_bytes >= 1024 * 1024 {
+        format!("{:.1} MB", num_bytes as f64 / (1024.0 * 1024.0))
+    } else if num_bytes >= 1024 {
+        format!("{:.0} KB", num_bytes as f64 / 1024.0)
+    } else {
+        format!("{num_bytes} B")
+    }
 }
