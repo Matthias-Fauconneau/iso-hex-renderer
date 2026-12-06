@@ -1,13 +1,13 @@
 # AGENTS.md
 
-Operating guidelines, core invariants, and specification index for automated agents and contributors working in `iso-hex-renderer`.
+Operating guidelines, core workflow principles, and specification index for automated agents and contributors working in `iso-hex-renderer`.
 
 ---
 
 ## 1. Operating Rules & Workflow Principles
 
 ### Verification & Anti-Speculation
-- **Code & Test Authority**: Never guess or assume sign conventions, transforms, or compiler behaviors. Verify against actual source, ASTs, or execution.
+- **Code & Test Authority**: Never guess or assume sign conventions, transforms, or compiler behaviors. Verify against actual source, ASTs, or test execution.
 - **Independent Premise Verification**: When checking a mathematical derivation or coordinate transform, trace steps independently before deciding a verdict. Never flip signs speculatively to mask visual seam errors.
 - **Isolate One Layer at a Time**: When diagnosing composite rendering issues, isolate individual passes (lighting, shadows, or individual render modes) before debugging composite frames.
 - **Zero-Warning Discipline**: All Rust builds must compile with zero warnings (`cargo check`, `cargo test`). Fix warnings immediately rather than silencing them.
@@ -38,22 +38,12 @@ Operating guidelines, core invariants, and specification index for automated age
 
 ## 3. High-Level System Invariants
 
-Detailed formulas and matrix layouts live in `specs/`; all agents must preserve these top-level system contracts:
+All detailed formulas, axis orientations, and matrix layouts live in `specs/`. Across all modifications, agents must preserve these core principles:
 
-- **Coordinate Frame & Viewports** (`specs/coordinates.md`):
-  - Shaders author clip space using standard Cartesian $+Y$-up conventions.
-  - The rendering pipeline bridges to Vulkan framebuffer layout at the rasterizer via negative viewport height rather than compiler-side instruction rewriting.
-  - Primitive front-face winding remains counter-clockwise post-viewport to preserve standard backface culling.
-  - Camera vertical panning semantics: positive camera offset shifts the viewpoint downward, moving rendered geometry upward on screen across all render paths.
-- **Baking & Mip Pipelines** (`specs/baking.md`):
-  - View passes and foliage bins generate a full set of seven pre-filtered mip levels (`0..=6`).
-  - Normal maps pack unified 3D world vectors directly matching runtime coordinate frames.
-- **Rendering & Compositing** (`specs/rendering.md`):
-  - Hybrid rendering combines 1x impostor background passes with single-pass depth-culled scatter passes.
-  - Projective sprite shading (`proj-checked`) and sun-caster depth maps preserve exact world-space alignment without arbitrary fudge factors.
-- **Constants & Precision**:
-  - Never hardcode irrational constants as raw floating-point literals; evaluate them from symbolic standard library expressions.
-  - Prefer precomputed, high-quality discrete solutions over runtime sampling hacks when addressing visual artifacts.
+- **Follow `specs/` Invariants**: Read and adhere to the active performance, pre-baking, and coordinate contracts in `specs/rendering.md`, `specs/coordinates.md`, and `specs/baking.md`.
+- **Root-Cause Fixes Only**: Diagnose the structural cause of a visual or projection bug rather than tuning ad-hoc bias, gate, scale, or magic constants.
+- **Exact Numeric Representation**: Never hardcode irrational constants as literal decimal approximations; compute them from symbolic standard library expressions.
+- **High-Quality Precomputation**: When a visual artifact stems from a coarse or lossy representation, resolve it via higher-quality precomputation rather than runtime sampling hacks.
 
 ---
 
@@ -67,7 +57,7 @@ Detailed formulas and matrix layouts live in `specs/`; all agents must preserve 
 
 ## 5. Specification Index (`specs/`)
 
-- **`specs/coordinates.md`**: 2D/3D axes, yaw rotations, shadow transforms, and Vulkan negative viewport conventions.
+- **`specs/coordinates.md`**: 2D/3D axes, yaw rotations, shadow transforms, and Vulkan viewport conventions.
 - **`specs/baking.md`**: Asset baking pipeline, multi-mip generation, foliage binning, and normal vector encoding.
 - **`specs/rendering.md`**: Hybrid renderer architecture, impostor compositing, single-pass scatter, projective sprites, and sun-caster shadow maps.
 - **`specs/thinking-levels.md`**: Session effort heuristics, failure mode mitigations, and cross-boundary debugging strategies.
