@@ -53,7 +53,13 @@ Always use `./scripts/bake.fish <assets/3d/tile.glb>` (which uses `target/releas
 - **Lights (intra-tile shadows)**: 6 world-relative sun directions `0..300` at `sun_elev = 77°` (`90 - 13`, or `45°` for `debug_tile`).
 - **Sun-caster pass (`--sun-out`)**: `--sun-view 0,<sun_elev>` at `--sun-resolution 1024` across all 6 `sun_rel` tile rotations (`0..5`).
 - **Foliage pass (`--mode foliage`)**: Enabled automatically when `assets/impostors/<tile>.glb` exists, passing `--impostor <IMPOSTOR.GLB>`.
-- **Compression & mipmaps**: `--zstd` (Zstandard supercompression), `--mipmap --mipmap-count 7` for view passes (`Albedo` uses alpha-weighted 2×2 box in linear space; `Normals` & `Shadow` use alpha-weighted 2×2 box; `WorldY` & `Foliage` use 2×2 `max`; `sun_caster` generates a full mip chain independently). `dilate_receiver_edges` dilates `WorldY` by `2` passes and `Albedo`/`Normals`/`Shadow` by `6` passes so `WorldY` drops to `0` strictly inside the opaque/valid border.
+- **Compression & mipmaps**: `--zstd` (Zstandard supercompression), `--mipmap --mipmap-count 7` for view passes:
+  - `Albedo`: alpha-weighted 2×2 box in linear space (7 mip levels).
+  - `Normals` & `Shadow`: alpha-weighted 2×2 box (7 mip levels).
+  - `WorldY`: 2×2 `max` (7 mip levels).
+  - `Foliage`: 2×2 `max` (7 mip levels, binary `FOL1`).
+  - `sun_caster`: full mip chain down to 1×1 independently.
+- `dilate_receiver_edges` dilates `WorldY` by `2` passes and `Albedo`/`Normals`/`Shadow` by `6` passes so `WorldY` drops to `0` strictly inside the opaque/valid border.
 
 ## 6. Baked Output Layout (`assets/baked/<tile>/`)
 
@@ -66,15 +72,15 @@ Always use `./scripts/bake.fish <assets/3d/tile.glb>` (which uses `target/releas
 | `{yaw}_meta.json` | `width`, `height`, `base_resolution`, `center_offset_px` | Used for orthographic sprite quad sizing/offsetting |
 | `sun_meta_{0..5}.json` | Same fields for each `sun_rel` (`sun_meta.json` is `sun_rel = 0` alias) | Used for sun-caster quad sizing/offsetting |
 
-### KTX2 Textures (All Zstd-Compressed)
+### Textures & Binaries (All KTX2 Zstd-Compressed)
 
 | File | Format | Color Space | Mipmaps | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | `{yaw}_albedo.ktx2` | `BC7` (`intel_bc7`) | sRGB | 7 levels (alpha-box, linear) | Unlit diffuse RGBA; `dilate_rgba_rgb` (8px) + `dilate_receiver_edges` (6px) prevent clear-color and alpha bleeding |
-| `{yaw}_normal.ktx2` | `BC5` (`R8G8_UNORM`) | Linear | 5 levels (alpha-box) | 2-channel world-space `(n.x, n.z)` normal (`n.y` reconstructed in shader) |
-| `{yaw}_height.ktx2` | `BC4` (`R8_UNORM`) | Linear | 5 levels (2×2 `max`) | Scaled local `world_y` (`0` where `alpha == 0`) |
-| `{yaw}_foliage.bin` | `FOL1` binary | — | 5 levels (2×2 `max`) | Packed `u32` `(x \| (y << 16))` foliage coordinates per mip (`8` + `8*mips` byte header) |
-| `{yaw}_shadow_{0..5}.ktx2` | `BC4` (`R8_UNORM`) | Linear | 5 levels (alpha-box) | Intra-tile visibility (`intra_vis`) per relative sun direction `sun_rel` |
+| `{yaw}_normal.ktx2` | `BC5` (`R8G8_UNORM`) | Linear | 7 levels (alpha-box) | 2-channel world-space `(n.x, n.z)` normal (`n.y` reconstructed in shader) |
+| `{yaw}_height.ktx2` | `BC4` (`R8_UNORM`) | Linear | 7 levels (2×2 `max`) | Scaled local `world_y` (`0` where `alpha == 0`) |
+| `{yaw}_foliage.bin` | `FOL1` binary | — | 7 levels (2×2 `max`) | Packed `u32` `(x \| (y << 16))` foliage coordinates per mip (`8` + `8*mips` byte header) |
+| `{yaw}_shadow_{0..5}.ktx2` | `BC4` (`R8_UNORM`) | Linear | 7 levels (alpha-box) | Intra-tile visibility (`intra_vis`) per relative sun direction `sun_rel` |
 | `sun_caster_{0..5}.ktx2` | `BC5` (`R8G8_UNORM`) | Linear | Full chain (`1x1`) | 2×2 supersampled coverage (`R`) + 2px disk-dilated `world_y` (`G`), 4px border pad; `sun_caster.ktx2` is `sun_rel = 0` alias |
 
 ## 7. Sun-Caster Coverage & Mipmap Generation
