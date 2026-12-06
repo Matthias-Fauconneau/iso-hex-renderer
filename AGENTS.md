@@ -31,6 +31,7 @@
 - **Runtime Invariant Validation**: Store bake parameters (pitch, elevation, height scale) in asset metadata and validate against engine expectations at load time to catch asset/shader drift early.
 - **Asset Sanity First**: Run asset boundary checks (`align --dry-run`, metadata verification) early in any visual or depth debugging loop before modifying runtime shaders.
 - **Sparse Feature Overlays**: Feature overlays (e.g., `features/vachellia_tortilis_*`) are to be used sparingly for sparse hero/landmark elements such as scattered trees. Dense groundcover, scrub, and seamless edge-matching belong in the terrain tile variants themselves (`FULL_LAND_VARIANTS`), not in per-plant feature overlays.
+- **Biome-Driven Ground Tinting**: Full-tile ground tints and continuous terrain color variations must be handled through the runtime biome shading mechanism (`biome_weight` mask + world-space shading) rather than baking separate per-tint tile variants, avoiding both a combinatorial explosion of transition tiles and hexagonal honeycomb tiling artifacts.
 
 ## 3. High-Level System Invariants
 

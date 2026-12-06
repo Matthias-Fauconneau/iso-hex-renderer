@@ -52,6 +52,7 @@ Architecture and invariants for low-poly impostors, scatter composition, project
 
 ## 6. Runtime Biome Shading & `biome_weight` Mask
 
+- **Design invariant (no per-tint tile variants)**: Full-tile ground tints must be handled through this runtime biome mechanism rather than by authoring separate tinted tile variants. Baking full-tile tints into discrete tile assets causes either a combinatorial explosion of transition tiles or regular hexagonal honeycomb tiling artifacts across tile boundaries.
 - **Authoring & glTF transport**: `.ulam` scripts author `biome_weight` (`0.0` on ground features such as coastal grass, saltpans, meadow turf, sandbank ridges, water, and foliage; `1.0` on generic unconstrained ground). `ulam` exports `biome_weight` as `TEXCOORD_1.x` on vertex-colored primitives and as a linear `L8` PNG in `occlusionTexture` on `tex_res > 0` textured primitives (`receiver_ground`).
 - **Offline baking**: `baker --mode biome-mask` (`shaders/baker.wgsl` `fs_biome_mask`) reads `occlusionTexture.r` (or `TEXCOORD_1.x` fallback), dilates receiver edges by 6 passes, and writes `{yaw}_biome_mask.ktx2` (`BC4`, linear).
 - **Runtime shading (`hex_tile.wgsl`, `scatter.wgsl`, `mesh3d.wgsl`)**: All four renderers (`3d`, `impostor`, `scatter`, `sprite`) apply the same `apply_biome_shading(albedo_rgb, world_xz, biome_weight, coast_factor)` function before lighting:

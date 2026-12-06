@@ -36,6 +36,28 @@ use crate::{
 
 pub const REF_HEIGHT: f32 = 2400.0;
 pub const REF_TILE_PX: f32 = 512.0;
+const MAX_ZOOM_OUT_RATE_PER_SEC: f32 = std::f32::consts::E;
+
+/// Caps how quickly `zoom` can decrease across rapid zoom-out events.
+fn throttle_zoom_out_factor(
+    factor: f32,
+    last_zoom_out: &mut Option<Instant>,
+    now: Instant,
+) -> f32 {
+    if factor >= 1.0 {
+        return factor;
+    }
+    let throttled = match *last_zoom_out {
+        Some(prev) => {
+            let dt = now.saturating_duration_since(prev).as_secs_f32();
+            let min_factor = (-MAX_ZOOM_OUT_RATE_PER_SEC * dt).exp();
+            factor.max(min_factor)
+        }
+        None => factor,
+    };
+    *last_zoom_out = Some(now);
+    throttled
+}
 
 struct YawTransition {
     from_angle: f32,
@@ -109,6 +131,7 @@ pub struct App {
     pub scatter_accum_tile_px: f32,
     pub close_3d_tile_px: f32,
     pub zoom: f32,
+    last_zoom_out: Option<Instant>,
     view_yaw_index: usize,
     free_yaw: f32,
     yaw_transition: Option<YawTransition>,
@@ -208,6 +231,7 @@ impl App {
             scatter_accum_tile_px: cfg.scatter_accum_tile_px,
             close_3d_tile_px: cfg.close_3d_tile_px,
             zoom: cfg.zoom,
+            last_zoom_out: None,
             view_yaw_index,
             free_yaw: drag_angle,
             yaw_transition: None,
@@ -241,7 +265,8 @@ impl App {
         cur_angle: f32,
         now: Instant,
     ) {
-        self.zoom = self.zoom * factor;
+        let factor = throttle_zoom_out_factor(factor, &mut self.last_zoom_out, now);
+        self.zoom *= factor;
         let new_free_yaw = self
             .effective_renderer_mode(self.tile_px_for_height(viewport_height))
             .has_free_yaw();
@@ -896,5 +921,32 @@ mod tests {
             );
             assert_eq!(resolve_effective_renderer_mode(mode, 800.0, 0.0), mode);
         }
+    }
+
+    #[test]
+    fn zoom_out_throttle_caps_rapid_steps_and_allows_zoom_in() {
+        let start = Instant::now();
+        let mut last_zoom_out = None;
+
+        // First zoom-out step is unthrottled.
+        let first = throttle_zoom_out_factor(1.0 / 1.1, &mut last_zoom_out, start);
+        assert!((first - 1.0 / 1.1).abs() < 1e-6);
+
+        // Rapid zoom-out steps within 1 second cannot exceed exp(-MAX_ZOOM_OUT_RATE_PER_SEC).
+        let mut zoom = 1.0f32;
+        for i in 1..=100 {
+            let t = start + Duration::from_millis(i * 10);
+            zoom *= throttle_zoom_out_factor(1.0 / 1.1, &mut last_zoom_out, t);
+        }
+        let expected_min = (-MAX_ZOOM_OUT_RATE_PER_SEC).exp();
+        assert!((zoom - expected_min).abs() < 1e-4);
+
+        // Zoom-in is never throttled and does not reset zoom-out timing.
+        let zoom_in = throttle_zoom_out_factor(1.1, &mut last_zoom_out, start + Duration::from_millis(1001));
+        assert!((zoom_in - 1.1).abs() < 1e-6);
+
+        // Slow zoom-out after a long pause is unthrottled.
+        let slow = throttle_zoom_out_factor(1.0 / 1.1, &mut last_zoom_out, start + Duration::from_secs(2));
+        assert!((slow - 1.0 / 1.1).abs() < 1e-6);
     }
 }
