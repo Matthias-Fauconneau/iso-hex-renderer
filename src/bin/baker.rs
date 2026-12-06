@@ -241,6 +241,7 @@ enum RenderMode {
     WorldY,
     Shadow,
     Foliage,
+    BiomeMask,
 }
 
 impl RenderMode {
@@ -251,6 +252,7 @@ impl RenderMode {
             Self::WorldY => "world-y",
             Self::Shadow => "shadow",
             Self::Foliage => "foliage",
+            Self::BiomeMask => "biome-mask",
         }
     }
 
@@ -646,6 +648,8 @@ struct MeshVertex {
     uv: [f32; 2],
     #[format(R32G32B32A32_SFLOAT)]
     color: [f32; 4],
+    #[format(R32_SFLOAT)]
+    biome_weight: f32,
 }
 
 #[repr(C)]
@@ -674,7 +678,7 @@ struct DrawPush {
     alpha_cutoff: f32,
     is_masked: u32,
     is_receiver: u32,
-    _pad1: u32,
+    has_biome_mask_tex: u32,
 }
 
 struct GpuPrimitive {
@@ -1546,7 +1550,7 @@ fn save_ktx2(
     let format_str = ktx2.format.as_deref().unwrap_or(match mode {
         RenderMode::Albedo => "intel_bc7",
         RenderMode::Normals => "bc5",
-        RenderMode::WorldY | RenderMode::Shadow | RenderMode::Foliage => "bc4",
+        RenderMode::WorldY | RenderMode::Shadow | RenderMode::Foliage | RenderMode::BiomeMask => "bc4",
     });
     let parsed_format = ctt::parse_format(format_str)?;
     let target_format = {
@@ -1634,7 +1638,7 @@ fn save_ktx2(
                 false,
                 ktx2.mipmap_count,
             ),
-            RenderMode::Shadow => build_rgba8_mips(
+            RenderMode::Shadow | RenderMode::BiomeMask => build_rgba8_mips(
                 width as usize,
                 height as usize,
                 owned_bytes,
@@ -1821,11 +1825,31 @@ fn upload_rgba_texture(
     height: u32,
     rgba: &[u8],
 ) -> Arc<ImageView> {
+    upload_rgba_texture_fmt(
+        queue,
+        mem,
+        cmd_alloc,
+        width,
+        height,
+        rgba,
+        Format::R8G8B8A8_SRGB,
+    )
+}
+
+fn upload_rgba_texture_fmt(
+    queue: &Arc<Queue>,
+    mem: &Arc<StandardMemoryAllocator>,
+    cmd_alloc: &Arc<StandardCommandBufferAllocator>,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    format: Format,
+) -> Arc<ImageView> {
     let img = Image::new(
         mem,
         &ImageCreateInfo {
             image_type: ImageType::Dim2d,
-            format: Format::R8G8B8A8_SRGB,
+            format,
             extent: [width, height, 1],
             usage: ImageUsage::TRANSFER_DST | ImageUsage::SAMPLED,
             ..Default::default()
@@ -1911,59 +1935,88 @@ fn load_glb(
     let (doc, buffers, images) = gltf::import(path).expect("Failed to load GLB");
 
     let white_view = upload_rgba_texture(queue, mem, cmd_alloc, 1, 1, &[255, 255, 255, 255]);
+    let black_unorm_view = upload_rgba_texture_fmt(
+        queue,
+        mem,
+        cmd_alloc,
+        1,
+        1,
+        &[0, 0, 0, 255],
+        Format::R8G8B8A8_UNORM,
+    );
+    let linear_img_indices: std::collections::HashSet<usize> = doc
+        .materials()
+        .filter_map(|m| m.occlusion_texture().map(|t| t.texture().source().index()))
+        .collect();
     let tex_views: Vec<Arc<ImageView>> = images
         .iter()
-        .map(|img| {
+        .enumerate()
+        .map(|(idx, img)| {
             let (w, h, rgba) = gltf_image_to_rgba(img);
-            upload_rgba_texture(queue, mem, cmd_alloc, w, h, &rgba)
+            let fmt = if linear_img_indices.contains(&idx) {
+                Format::R8G8B8A8_UNORM
+            } else {
+                Format::R8G8B8A8_SRGB
+            };
+            upload_rgba_texture_fmt(queue, mem, cmd_alloc, w, h, &rgba, fmt)
         })
         .collect();
 
-    let mut get_mat_ds = |tex_idx: Option<usize>, push: DrawPush| -> Arc<DescriptorSet> {
-        let view = tex_idx
-            .and_then(|i| tex_views.get(i))
-            .cloned()
-            .unwrap_or_else(|| white_view.clone());
-        let u_buf = Buffer::from_data(
-            mem,
-            &BufferCreateInfo {
-                usage: BufferUsage::UNIFORM_BUFFER,
+    let mut get_mat_ds =
+        |tex_idx: Option<usize>, occ_idx: Option<usize>, push: DrawPush| -> Arc<DescriptorSet> {
+            let view = tex_idx
+                .and_then(|i| tex_views.get(i))
+                .cloned()
+                .unwrap_or_else(|| white_view.clone());
+            let occ_view = occ_idx
+                .and_then(|i| tex_views.get(i))
+                .cloned()
+                .unwrap_or_else(|| black_unorm_view.clone());
+            let u_buf = Buffer::from_data(
+                mem,
+                &BufferCreateInfo {
+                    usage: BufferUsage::UNIFORM_BUFFER,
+                    ..Default::default()
+                },
+                &AllocationCreateInfo {
+                    memory_type_filter: MemoryTypeFilter::PREFER_DEVICE
+                        | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
+                    ..Default::default()
+                },
+                push,
+            )
+            .unwrap();
+            let img_info = DescriptorImageInfo {
+                image_view: Some(&view),
                 ..Default::default()
-            },
-            &AllocationCreateInfo {
-                memory_type_filter: MemoryTypeFilter::PREFER_DEVICE
-                    | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
+            };
+            let samp_info = DescriptorImageInfo {
+                sampler: Some(sampler),
                 ..Default::default()
-            },
-            push,
-        )
-        .unwrap();
-        let img_info = DescriptorImageInfo {
-            image_view: Some(&view),
-            ..Default::default()
+            };
+            let buf_info = DescriptorBufferInfo {
+                buffer: Some(u_buf.buffer()),
+                offset: u_buf.offset(),
+                range: Some(u_buf.size()),
+                ..Default::default()
+            };
+            let occ_info = DescriptorImageInfo {
+                image_view: Some(&occ_view),
+                ..Default::default()
+            };
+            DescriptorSet::new(
+                ds_alloc,
+                mat_layout,
+                &[
+                    WriteDescriptorSet::image(0, &img_info),
+                    WriteDescriptorSet::image(1, &samp_info),
+                    WriteDescriptorSet::buffer(2, &buf_info),
+                    WriteDescriptorSet::image(3, &occ_info),
+                ],
+                &[],
+            )
+            .unwrap()
         };
-        let samp_info = DescriptorImageInfo {
-            sampler: Some(sampler),
-            ..Default::default()
-        };
-        let buf_info = DescriptorBufferInfo {
-            buffer: Some(u_buf.buffer()),
-            offset: u_buf.offset(),
-            range: Some(u_buf.size()),
-            ..Default::default()
-        };
-        DescriptorSet::new(
-            ds_alloc,
-            mat_layout,
-            &[
-                WriteDescriptorSet::image(0, &img_info),
-                WriteDescriptorSet::image(1, &samp_info),
-                WriteDescriptorSet::buffer(2, &buf_info),
-            ],
-            &[],
-        )
-        .unwrap()
-    };
 
     let mut primitives = Vec::new();
     let mut points = Vec::new();
@@ -1975,7 +2028,7 @@ fn load_glb(
         parent: [[f32; 4]; 4],
         buffers: &[gltf::buffer::Data],
         mem: &Arc<StandardMemoryAllocator>,
-        get_mat_ds: &mut impl FnMut(Option<usize>, DrawPush) -> Arc<DescriptorSet>,
+        get_mat_ds: &mut impl FnMut(Option<usize>, Option<usize>, DrawPush) -> Arc<DescriptorSet>,
         primitives: &mut Vec<GpuPrimitive>,
         points: &mut Vec<[f32; 3]>,
         min_pt: &mut [f32; 3],
@@ -2004,6 +2057,10 @@ fn load_glb(
                     .read_colors(0)
                     .map(|c| c.into_rgba_f32().collect())
                     .unwrap_or_else(|| vec![[1.0, 1.0, 1.0, 1.0]; positions.len()]);
+                let biome_weights: Vec<f32> = reader
+                    .read_tex_coords(1)
+                    .map(|tc| tc.into_f32().map(|uv| uv[0]).collect())
+                    .unwrap_or_else(|| vec![0.0; positions.len()]);
                 let indices: Vec<u32> = reader
                     .read_indices()
                     .map(|ind| ind.into_u32().collect())
@@ -2023,11 +2080,13 @@ fn load_glb(
                     .zip(normals)
                     .zip(uvs)
                     .zip(colors)
-                    .map(|(((position, normal), uv), color)| MeshVertex {
+                    .zip(biome_weights)
+                    .map(|((((position, normal), uv), color), biome_weight)| MeshVertex {
                         position,
                         normal,
                         uv,
                         color,
+                        biome_weight,
                     })
                     .collect();
 
@@ -2066,10 +2125,14 @@ fn load_glb(
                 let casts_shadow = !mat.name().is_some_and(|n| n.starts_with("receiver"));
                 let pbr = mat.pbr_metallic_roughness();
                 let tex_idx = pbr.base_color_texture().map(|t| t.texture().source().index());
+                let occ_idx = mat
+                    .occlusion_texture()
+                    .map(|t| t.texture().source().index());
                 let is_masked = mat.alpha_mode() == GltfAlphaMode::Mask;
                 let alpha_cutoff = mat.alpha_cutoff().unwrap_or(0.5);
                 let mat_ds = get_mat_ds(
                     tex_idx,
+                    occ_idx,
                     DrawPush {
                         model: world,
                         normal_mat_0: normal_mat[0],
@@ -2079,7 +2142,7 @@ fn load_glb(
                         alpha_cutoff,
                         is_masked: u32::from(is_masked),
                         is_receiver: u32::from(!casts_shadow),
-                        _pad1: 0,
+                        has_biome_mask_tex: u32::from(occ_idx.is_some()),
                     },
                 );
 
@@ -2349,6 +2412,11 @@ fn run_baker(args: CliArgs) {
             stages: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
             ..DescriptorSetLayoutBinding::new(DescriptorType::UniformBuffer)
         },
+        DescriptorSetLayoutBinding {
+            binding: 3,
+            stages: ShaderStages::FRAGMENT,
+            ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
+        },
     ];
     let mat_layout = DescriptorSetLayout::new(
         &device,
@@ -2513,6 +2581,28 @@ fn run_baker(args: CliArgs) {
             "vs_main",
             "fs_receiver_mask",
             Some(Format::R8_UNORM),
+            CullMode::None,
+            None,
+        ),
+    ];
+    let pipe_biome_mask = [
+        create_pipeline(
+            &device,
+            &pipeline_layout,
+            &shader_mod,
+            "vs_main",
+            "fs_biome_mask",
+            Some(Format::R8G8B8A8_UNORM),
+            CullMode::Back,
+            None,
+        ),
+        create_pipeline(
+            &device,
+            &pipeline_layout,
+            &shader_mod,
+            "vs_main",
+            "fs_biome_mask",
+            Some(Format::R8G8B8A8_UNORM),
             CullMode::None,
             None,
         ),
@@ -3091,6 +3181,12 @@ fn run_baker(args: CliArgs) {
                 false,
                 &pipe_shadow,
                 [0.15f32, 0.15, 0.18, 0.0],
+            ),
+            RenderMode::BiomeMask => (
+                Format::R8G8B8A8_UNORM,
+                false,
+                &pipe_biome_mask,
+                [0.0f32, 0.0, 0.0, 0.0],
             ),
             RenderMode::Foliage => unreachable!(),
         };

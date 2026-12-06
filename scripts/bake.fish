@@ -90,7 +90,7 @@ function _is_up_to_date -a glb impostor_glb target baker_bin --no-scope-shadowin
 
     # Verify all expected outputs are present (and no stale foliage remains)
     for yaw in $yaws
-        for f in {$yaw}_meta.json {$yaw}_albedo.ktx2 {$yaw}_normal.ktx2 {$yaw}_height.ktx2
+        for f in {$yaw}_meta.json {$yaw}_albedo.ktx2 {$yaw}_normal.ktx2 {$yaw}_height.ktx2 {$yaw}_biome_mask.ktx2
             test -f $target/$f; or return 1
         end
         for sun_rel in (seq 0 5)
@@ -184,7 +184,7 @@ for input in $inputs
     set -l base $tile_tmp/tile
 
     run $baker_bin $glb --ortho $view_args $light_args \
-        --mode albedo --mode normals --mode world-y --mode shadow $extra_modes \
+        --mode albedo --mode normals --mode world-y --mode shadow --mode biome-mask $extra_modes \
         $extra_args $fit_args \
         --output $base.ktx2 --scale "1/2/$scale" --world-y-scale $world_y_scale --resolution $res \
         --zstd --mipmap --mipmap-count 7 --mipmap-filter lanczos3 \
@@ -201,6 +201,7 @@ for input in $inputs
         run mv {$view_prefix}-albedo.ktx2 $target/{$yaw}_albedo.ktx2
         run mv {$view_prefix}-normals.ktx2 $target/{$yaw}_normal.ktx2
         run mv {$view_prefix}-world-y.ktx2 $target/{$yaw}_height.ktx2
+        run mv {$view_prefix}-biome-mask.ktx2 $target/{$yaw}_biome_mask.ktx2
         if test $has_impostor -eq 1
             run mv {$view_prefix}-foliage.bin $target/{$yaw}_foliage.bin
         end

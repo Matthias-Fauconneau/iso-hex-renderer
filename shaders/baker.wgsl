@@ -20,7 +20,7 @@ struct DrawPush {
     alpha_cutoff: f32,
     is_masked: u32,
     is_receiver: u32,
-    _pad1: u32,
+    has_biome_mask_tex: u32,
 };
 
 @group(0) @binding(0) var<uniform> u: PassUniforms;
@@ -30,12 +30,14 @@ struct DrawPush {
 @group(1) @binding(0) var base_color_tex: texture_2d<f32>;
 @group(1) @binding(1) var base_color_sampler: sampler;
 @group(1) @binding(2) var<uniform> pc: DrawPush;
+@group(1) @binding(3) var biome_mask_tex: texture_2d<f32>;
 
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) color: vec4<f32>,
+    @location(4) biome_weight: f32,
 };
 
 struct VertexOutput {
@@ -45,6 +47,7 @@ struct VertexOutput {
     @location(2) uv: vec2<f32>,
     @location(3) shadow_clip: vec4<f32>,
     @location(4) color: vec4<f32>,
+    @location(5) biome_weight: f32,
 };
 
 @vertex
@@ -62,6 +65,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.uv = in.uv;
     out.shadow_clip = u.light_view_proj * world_pos;
     out.color = in.color;
+    out.biome_weight = in.biome_weight;
     return out;
 }
 
@@ -161,4 +165,17 @@ fn fs_receiver_mask(in: VertexOutput) -> @location(0) vec4<f32> {
         discard;
     }
     return vec4<f32>(f32(pc.is_receiver), 0.0, 0.0, 1.0);
+}
+
+@fragment
+fn fs_biome_mask(in: VertexOutput) -> @location(0) vec4<f32> {
+    let tex = textureSample(base_color_tex, base_color_sampler, in.uv);
+    if (pc.is_masked != 0u && tex.a * pc.base_color.a < pc.alpha_cutoff) {
+        discard;
+    }
+    var bw = in.biome_weight;
+    if (pc.has_biome_mask_tex != 0u) {
+        bw = textureSample(biome_mask_tex, base_color_sampler, in.uv).r;
+    }
+    return vec4<f32>(bw, bw, bw, 1.0);
 }
