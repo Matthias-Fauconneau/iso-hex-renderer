@@ -47,10 +47,13 @@ Quick reference for axis signs, Y-flips, rotations, and shadow/projection transf
   - Output clip position: `clip_pos = vec4(shadow_uv.x * 2.0 - 1.0, 1.0 - shadow_uv.y * 2.0, 0.0, 1.0)` so `-wz` (North) writes to the top of `shadow_buffer` (`uv.y = 0`), matching `textureSampleLevel(..., shadow_uv)` in `mesh3d.wgsl`, `scatter.wgsl`, and `hex_tile.wgsl`.
   - `sun_caster_{sun_rel}.ktx2` (`sun_rel = cell.yaw_index % 6`) is baked at `--sun-view 0,<sun_elev>` (`scripts/bake.fish`: `77°` for mangrove, `45°` for `debug_tile`) with the camera rotated by `Quat::from_rotation_y(sun_rel * 60°)` so tile yaw is baked under the fixed sun (`ShadowCasterInstance::yaw_radians = view_angle`).
   - **Sun-view foreshortening unscale (`App::make_shadow_caster`)**: because `baker` renders `sun_caster` from an orthographic camera pitched at `sun_elev`, its vertical (`v`) axis is foreshortened by `sin(sun_elev)` (`screen_y = z_shadow_on_y0 * sin(sun_elev)`). Both `quad_size.y` and `center_offset.y` must be divided by `sin(sun_elev)` (`sun_z_scale = sun_world_scale / sin(sun_elev)`) to map back to world Z on the `Y = 0` plane; omitting this squashes Z anisotropically and shifts shadows differently per tile yaw.
-  - Because `quad_size` is non-square, `shadow_pass.wgsl` expands the vertex quad to the rotated AABB and rotates `world_offset` in world space before dividing by `quad_size`:
+  - Because `quad_size` is non-square, `shadow_pass.wgsl` rotates `center_offset` from local sun space to view-world XZ in the vertex shader (`rot_offset`, matching `wx = x*c - z*s, wz = x*s + z*c`), expands the quad to the rotated AABB, and applies the inverse rotation (`local_xy`) in the fragment shader before dividing by `quad_size`:
     ```wgsl
     let c = cos(in.yaw_radians);
     let s = sin(in.yaw_radians);
+    // Vertex (local -> view-world XZ):
+    let rot_offset = vec2<f32>(in.center_offset.x * c - in.center_offset.y * s, in.center_offset.x * s + in.center_offset.y * c);
+    // Fragment (view-world XZ -> local):
     let local_xy = vec2<f32>(in.world_offset.x * c + in.world_offset.y * s, -in.world_offset.x * s + in.world_offset.y * c);
     let rot_uv = local_xy / in.quad_size + 0.5;
     ```
