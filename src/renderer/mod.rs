@@ -269,12 +269,15 @@ pub struct ResolvedTileTextures {
 }
 
 pub const WATER_VARIANT_INDEX: usize = 0;
-pub const FULL_LAND_VARIANTS: [usize; 1] = [1];
-pub const DEBUG_VARIANT_INDEX: usize = 22;
-pub const FEATURE_VARIANT_START: usize = 23;
-pub const FEATURE_VARIANT_COUNT: usize = 6;
+pub const FULL_LAND_VARIANTS: [usize; 3] = [1, 22, 23];
+pub const DEBUG_VARIANT_INDEX: usize = 24;
+pub const FEATURE_VARIANT_START: usize = 25;
+pub const ACACIA_FEATURE_START: usize = 25;
+pub const ACACIA_FEATURE_COUNT: usize = 6;
+pub const MANGROVE_FEATURE_START: usize = 31;
+pub const MANGROVE_FEATURE_COUNT: usize = 6;
 
-pub const TILE_VARIANT_DIRS: [&str; 29] = [
+pub const TILE_VARIANT_DIRS: [&str; 37] = [
     "db_01_full_water",
     "db_02_full_land",
     "db_03_half_plane",
@@ -297,6 +300,8 @@ pub const TILE_VARIANT_DIRS: [&str; 29] = [
     "db_20_double_bends",
     "db_21_birdsfoot_delta",
     "db_22_bend120",
+    "db_02b_full_land_grove",
+    "db_02c_full_land_saltpan",
     "debug_tile",
     "features/vachellia_tortilis_01",
     "features/vachellia_tortilis_02",
@@ -304,6 +309,12 @@ pub const TILE_VARIANT_DIRS: [&str; 29] = [
     "features/vachellia_tortilis_04",
     "features/vachellia_tortilis_05",
     "features/vachellia_tortilis_06",
+    "features/mangrove_01",
+    "features/mangrove_02",
+    "features/mangrove_03",
+    "features/mangrove_04",
+    "features/mangrove_05",
+    "features/mangrove_06",
 ];
 
 struct ScatterBuffers {

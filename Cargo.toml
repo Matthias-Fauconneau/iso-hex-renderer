@@ -13,7 +13,9 @@ clap= { version= '*', features= ['derive'] }
 ctt= { version= '*', default-features= false, features= ['encoder-intel', 'encoder-bc7enc','ispc-build-from-source'] }
 gltf= '*'
 fasteval= '*'
+serde= { version= '*', features= ['derive'] }
 serde_json= '*'
+notify= '*'
 vector= { git='https://github.com/Matthias-Fauconneau/vector' }
 vulkano= { git= 'https://github.com/vulkano-rs/vulkano', default-features= false, features= ['macros'] }
 ui= { git= 'https://github.com/Matthias-Fauconneau/ui' }

@@ -1,14 +1,111 @@
 use std::collections::HashSet;
+use std::path::Path;
 
-use super::{resolve_dual_blob_variant, ww_vertex_mask, HexCell, HEX_DIRS};
+use serde::{Deserialize, Serialize};
+
+use super::{
+    resolve_dual_blob_variant, ww_vertex_mask, HexCell, CANONICAL_DUAL_BLOB_SPECS, HEX_DIRS,
+};
 use crate::renderer::{
     mesh3d::GLB_TO_WORLD_SCALE,
-    FEATURE_VARIANT_COUNT, FEATURE_VARIANT_START, FULL_LAND_VARIANTS,
+    ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, FULL_LAND_VARIANTS, MANGROVE_FEATURE_COUNT,
+    MANGROVE_FEATURE_START,
 };
 
+pub const DEFAULT_WORLD_PARAMS_PATH: &str = "world.json";
 const DEFAULT_SEED: u64 = 0x4D41_4E47_524F_5645; // "MANGROVE"
-// Dual-blob full-land surface height (GROUND_Y = 0.28 + align_y_offset = 0.6376444) in world units.
-const LAND_SURFACE_WORLD_Y: f32 = (0.28 + 0.6376444) * GLB_TO_WORLD_SCALE;
+const ALIGN_Y_OFFSET: f32 = 0.52;
+// Dual-blob full-land surface height (GROUND_Y = 0.28 + align_y_offset) in world units.
+const LAND_SURFACE_WORLD_Y: f32 = (0.28 + ALIGN_Y_OFFSET) * GLB_TO_WORLD_SCALE;
+// World-space Poisson-disc grid angles for organic tree placement (decoupled from hex lattice).
+const TREE_GRID_ANGLE: f64 = 0.618_033_988_749_894_9;
+const MANGROVE_GRID_ANGLE: f64 = 1.139_720_764_000_000_1;
+
+const GLB_APOTHEM: f64 = 6.0;
+const GLB_GROUND_Y: f64 = 0.28;
+const GLB_BED_Y: f64 = -0.36;
+
+/// User-editable parameters controlling procedural terrain, channels, and tree densities.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProceduralParams {
+    pub seed: u64,
+    pub water_warp_scale: f64,
+    pub water_warp_amp: f64,
+    pub water_elev_scale: f64,
+    pub water_elev_threshold: f64,
+    pub channel1_scale: f64,
+    pub channel1_width: f64,
+    pub channel2_scale: f64,
+    pub channel2_width: f64,
+    pub acacia_min_dist: f64,
+    pub acacia_density: f64,
+    pub acacia_broad_scale: f64,
+    pub acacia_clump_scale: f64,
+    pub mangrove_min_dist: f64,
+    pub mangrove_density_min: f64,
+    pub mangrove_density_max: f64,
+    pub mangrove_macro_scale: f64,
+    pub mangrove_micro_scale: f64,
+    pub mangrove_min_height: f64,
+    pub mangrove_max_height: f64,
+}
+
+impl Default for ProceduralParams {
+    fn default() -> Self {
+        Self {
+            seed: DEFAULT_SEED,
+            water_warp_scale: 0.065,
+            water_warp_amp: 4.5,
+            water_elev_scale: 0.045,
+            water_elev_threshold: -0.18,
+            channel1_scale: 0.042,
+            channel1_width: 0.085,
+            channel2_scale: 0.038,
+            channel2_width: 0.075,
+            acacia_min_dist: 0.50,
+            acacia_density: 0.48,
+            acacia_broad_scale: 0.10,
+            acacia_clump_scale: 0.34,
+            mangrove_min_dist: 0.30,
+            mangrove_density_min: 0.22,
+            mangrove_density_max: 0.70,
+            mangrove_macro_scale: 0.24,
+            mangrove_micro_scale: 0.55,
+            mangrove_min_height: -0.18,
+            mangrove_max_height: 0.24,
+        }
+    }
+}
+
+impl ProceduralParams {
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
+        serde_json::from_str(&text)
+            .map_err(|e| format!("Failed to parse {}: {e}", path.display()))
+    }
+
+    pub fn load_or_default(path: &Path) -> Self {
+        match Self::load(path) {
+            Ok(p) => p,
+            Err(err) => {
+                if path.exists() {
+                    eprintln!("Warning: {err}; using default procedural parameters");
+                }
+                Self::default()
+            }
+        }
+    }
+
+    fn acacia_cell_size(&self) -> f64 {
+        self.acacia_min_dist.max(0.05) * std::f64::consts::FRAC_1_SQRT_2
+    }
+
+    fn mangrove_cell_size(&self) -> f64 {
+        self.mangrove_min_dist.max(0.05) * std::f64::consts::FRAC_1_SQRT_2
+    }
+}
 
 #[inline]
 fn splitmix64(mut x: u64) -> u64 {
@@ -86,27 +183,272 @@ fn hex_center_f64(q: i32, r: i32) -> (f64, f64) {
     (x, z)
 }
 
+#[inline]
+fn world_to_nearest_hex(wx: f64, wz: f64) -> (i32, i32) {
+    let sqrt3 = 3.0f64.sqrt();
+    let rf = -wz / 1.5;
+    let qf = wx / sqrt3 - 0.5 * rf;
+    let xc = qf;
+    let zc = rf;
+    let yc = -xc - zc;
+    let mut rx = xc.round();
+    let ry = yc.round();
+    let mut rz = zc.round();
+    let dx = (rx - xc).abs();
+    let dy = (ry - yc).abs();
+    let dz = (rz - zc).abs();
+    if dx > dy && dx > dz {
+        rx = -ry - rz;
+    } else if dy <= dz {
+        rz = -rx - ry;
+    }
+    (rx as i32, rz as i32)
+}
+
+#[inline]
+fn grid_to_world(u: f64, v: f64, cell_size: f64, angle: f64) -> (f64, f64) {
+    let (sin_g, cos_g) = angle.sin_cos();
+    let lx = u * cell_size;
+    let lz = v * cell_size;
+    (lx * cos_g - lz * sin_g, lx * sin_g + lz * cos_g)
+}
+
+#[inline]
+fn world_to_grid(wx: f64, wz: f64, cell_size: f64, angle: f64) -> (f64, f64) {
+    let (sin_g, cos_g) = angle.sin_cos();
+    let lx = wx * cos_g + wz * sin_g;
+    let lz = -wx * sin_g + wz * cos_g;
+    (lx / cell_size, lz / cell_size)
+}
+
+#[inline]
+fn ulam_hash_u64(seed: u64, x: i64, y: i64, z: i64) -> u64 {
+    const P1: u64 = 0x9e3779b97f4a7c15;
+    const P2: u64 = 0xbf58476d1ce4e5b9;
+    const P3: u64 = 0x94d049bb133111eb;
+    const P4: u64 = 0xbf58476d1ce4e5b9;
+
+    let mut h = seed.wrapping_mul(P1);
+    h ^= (x as u64).wrapping_mul(P2);
+    h = (h ^ (h >> 30)).wrapping_mul(P3);
+    h ^= (y as u64).wrapping_mul(P4);
+    h = (h ^ (h >> 27)).wrapping_mul(P1);
+    h ^= (z as u64).wrapping_mul(P2);
+    h = (h ^ (h >> 31)).wrapping_mul(P3);
+    h ^ (h >> 33)
+}
+
+#[inline]
+fn ulam_hash_coords(seed: u64, x: i64, y: i64, z: i64) -> f64 {
+    (ulam_hash_u64(seed, x, y, z) >> 11) as f64 / ((1u64 << 53) as f64)
+}
+
+fn ulam_worley_2d(seed: u64, px: f32, py: f32) -> (f32, f32) {
+    let ix = px.floor() as i64;
+    let iy = py.floor() as i64;
+    let mut d1_sq = f32::INFINITY;
+    let mut best_hash = 0u64;
+
+    for dx in -1..=1 {
+        for dy in -1..=1 {
+            let cx = ix + dx;
+            let cy = iy + dy;
+            let h_base = ulam_hash_u64(seed, cx, cy, 0);
+            let jx = 0.08 + 0.84 * (ulam_hash_coords(h_base, 1, 0, 0) as f32);
+            let jy = 0.08 + 0.84 * (ulam_hash_coords(h_base, 2, 0, 0) as f32);
+            let ddx = px - (cx as f32 + jx);
+            let ddy = py - (cy as f32 + jy);
+            let dist_sq = ddx * ddx + ddy * ddy;
+            if dist_sq < d1_sq {
+                d1_sq = dist_sq;
+                best_hash = h_base;
+            }
+        }
+    }
+
+    let d1 = d1_sq.sqrt();
+    let hash = ((best_hash >> 11) as f64 / ((1u64 << 53) as f64)) as f32;
+    (d1, hash)
+}
+
+#[inline]
+fn smoothstep_f64(edge0: f64, edge1: f64, x: f64) -> f64 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[inline]
+fn smin_f64(a: f64, b: f64, k: f64) -> f64 {
+    let h = (0.5 + 0.5 * (b - a) / k).clamp(0.0, 1.0);
+    lerp(b, a, h) - k * h * (1.0 - h)
+}
+
+#[inline]
+fn hex_norm(x: f64, z: f64, apothem: f64) -> f64 {
+    x.abs().max(x.abs() * 0.5 + z.abs() * 0.86602540378) / apothem
+}
+
+#[inline]
+fn dist_seg2(px: f64, pz: f64, ax: f64, az: f64, bx: f64, bz: f64) -> f64 {
+    let abx = bx - ax;
+    let abz = bz - az;
+    let len2 = abx * abx + abz * abz;
+    let t = if len2 > 0.000001 {
+        (((px - ax) * abx + (pz - az) * abz) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let dx = px - (ax + abx * t);
+    let dz = pz - (az + abz * t);
+    (dx * dx + dz * dz).sqrt()
+}
+
+#[inline]
+fn hex_vertex(v: usize, apothem: f64) -> (f64, f64) {
+    let ang = (v as f64 + 0.5) * std::f64::consts::FRAC_PI_3;
+    let rv = apothem * 1.15470053838;
+    (ang.cos() * rv, ang.sin() * rv)
+}
+
+fn dual_edge_water_dist(x: f64, z: f64, edge_mask: u8, vert_mask: u8, e: usize, apothem: f64) -> f64 {
+    if (edge_mask >> e) & 1 == 0 {
+        999.0
+    } else {
+        let ang = (e as f64) * std::f64::consts::FRAC_PI_3;
+        let (ns, nc) = ang.sin_cos();
+        let (tx, tz) = (-ns, nc);
+        let half_len = apothem * 0.57735026919;
+        let v_prev = (e + 5) % 6;
+        let v_next = e;
+        let inset_a = if (vert_mask >> v_prev) & 1 != 0 { 0.0 } else { 1.10 };
+        let inset_b = if (vert_mask >> v_next) & 1 != 0 { 0.0 } else { 1.10 };
+        let ax = nc * apothem - tx * (half_len - inset_a);
+        let az = ns * apothem - tz * (half_len - inset_a);
+        let bx = nc * apothem + tx * (half_len - inset_b);
+        let bz = ns * apothem + tz * (half_len - inset_b);
+        dist_seg2(x, z, ax, az, bx, bz)
+    }
+}
+
+fn dual_vert_water_dist(x: f64, z: f64, vert_mask: u8, v: usize, apothem: f64) -> f64 {
+    if (vert_mask >> v) & 1 == 0 {
+        999.0
+    } else {
+        let (px, pz) = hex_vertex(v, apothem);
+        ((x - px).powi(2) + (z - pz).powi(2)).sqrt()
+    }
+}
+
+fn dual_edge_land_dist(x: f64, z: f64, edge_mask: u8, vert_mask: u8, e: usize, apothem: f64) -> f64 {
+    if (edge_mask >> e) & 1 != 0 {
+        let v_prev = (e + 5) % 6;
+        let v_next = e;
+        let d_a = if (vert_mask >> v_prev) & 1 != 0 {
+            999.0
+        } else {
+            let (px, pz) = hex_vertex(v_prev, apothem);
+            ((x - px).powi(2) + (z - pz).powi(2)).sqrt()
+        };
+        let d_b = if (vert_mask >> v_next) & 1 != 0 {
+            999.0
+        } else {
+            let (px, pz) = hex_vertex(v_next, apothem);
+            ((x - px).powi(2) + (z - pz).powi(2)).sqrt()
+        };
+        d_a.min(d_b)
+    } else {
+        let ang = (e as f64) * std::f64::consts::FRAC_PI_3;
+        let (ns, nc) = ang.sin_cos();
+        let (tx, tz) = (-ns, nc);
+        let half_len = apothem * 0.57735026919;
+        let v_prev = (e + 5) % 6;
+        let v_next = e;
+        let inset_a = if (vert_mask >> v_prev) & 1 != 0 { 1.15 } else { 0.0 };
+        let inset_b = if (vert_mask >> v_next) & 1 != 0 { 1.15 } else { 0.0 };
+        let ax = nc * apothem - tx * (half_len - inset_a);
+        let az = ns * apothem - tz * (half_len - inset_a);
+        let bx = nc * apothem + tx * (half_len - inset_b);
+        let bz = ns * apothem + tz * (half_len - inset_b);
+        dist_seg2(x, z, ax, az, bx, bz)
+    }
+}
+
+fn dual_blob_height(seed: u64, x: f64, z: f64, edge_mask: u8, vert_mask: u8, apothem: f64) -> f64 {
+    if edge_mask == 63 && vert_mask == 63 {
+        GLB_BED_Y
+    } else if edge_mask == 0 && vert_mask == 0 {
+        let hn = hex_norm(x, z, apothem);
+        let edge_blend = smoothstep_f64(0.70, 0.94, hn);
+        let und = 0.09 * (x * 0.52 + 0.3).sin() * (z * 0.48 - 0.5).cos() * (1.0 - edge_blend);
+        GLB_GROUND_Y + und
+    } else {
+        let hn = hex_norm(x, z, apothem);
+        let edge_blend = smoothstep_f64(0.68, 0.92, hn);
+
+        let de0 = dual_edge_water_dist(x, z, edge_mask, vert_mask, 0, apothem);
+        let de1 = dual_edge_water_dist(x, z, edge_mask, vert_mask, 1, apothem);
+        let de2 = dual_edge_water_dist(x, z, edge_mask, vert_mask, 2, apothem);
+        let de3 = dual_edge_water_dist(x, z, edge_mask, vert_mask, 3, apothem);
+        let de4 = dual_edge_water_dist(x, z, edge_mask, vert_mask, 4, apothem);
+        let de5 = dual_edge_water_dist(x, z, edge_mask, vert_mask, 5, apothem);
+        let de_min = smin_f64(
+            smin_f64(de0, de1, 1.3),
+            smin_f64(smin_f64(de2, de3, 1.3), smin_f64(de4, de5, 1.3), 1.3),
+            1.3,
+        );
+
+        let mut dv_min = 999.0f64;
+        for v in 0..6 {
+            dv_min = dv_min.min(dual_vert_water_dist(x, z, vert_mask, v, apothem));
+        }
+
+        let d_water = 0.0f64.max(de_min.min(dv_min + 0.15));
+
+        let mut d_land = 999.0f64;
+        for e in 0..6 {
+            d_land = d_land.min(dual_edge_land_dist(x, z, edge_mask, vert_mask, e, apothem));
+        }
+        let land_lock = smoothstep_f64(0.0, 0.85, d_land);
+
+        let (w1_d1, _) = ulam_worley_2d(seed + 17, (x * 0.24 + 2.7) as f32, (z * 0.24 - 1.3) as f32);
+        let (_, w2_hash) = ulam_worley_2d(seed + 31, (x * 0.62 - 1.8) as f32, (z * 0.62 + 3.9) as f32);
+        let trig = 0.65 * (x * 0.48 + z * 0.35).sin() + 0.38 * (x * 0.82 - z * 0.64).cos();
+        let warp = (trig + 1.35 * (w1_d1 as f64 - 0.45) + 0.42 * (w2_hash as f64 - 0.5))
+            * smoothstep_f64(0.18, 1.0, d_water);
+
+        let d_eff = 0.0f64.max(d_water + warp);
+        let raw_bank = smoothstep_f64(0.45, 3.65, d_eff);
+        let bank = lerp(1.0, raw_bank, land_lock);
+        let und = 0.08 * (x * 0.55 + 0.4).sin() * (z * 0.50 - 0.3).cos() * land_lock * (1.0 - edge_blend);
+        lerp(GLB_BED_Y, GLB_GROUND_Y, bank) + und * bank
+    }
+}
+
 /// Infinite, deterministic procedural mangrove world that generates hexes just-in-time
 /// as the camera pans or zooms out.
 pub struct ProceduralWorld {
-    seed: u64,
+    params: ProceduralParams,
     generated: HashSet<(i32, i32)>,
     cells: Vec<HexCell>,
 }
 
 impl Default for ProceduralWorld {
     fn default() -> Self {
-        Self::new(DEFAULT_SEED)
+        Self::with_params(ProceduralParams::default())
     }
 }
 
 impl ProceduralWorld {
-    pub fn new(seed: u64) -> Self {
+    pub fn with_params(params: ProceduralParams) -> Self {
         Self {
-            seed,
+            params,
             generated: HashSet::new(),
             cells: Vec::new(),
         }
+    }
+
+    pub fn params(&self) -> &ProceduralParams {
+        &self.params
     }
 
     pub fn cells(&self) -> &[HexCell] {
@@ -114,15 +456,14 @@ impl ProceduralWorld {
     }
 
     fn is_water_at(&self, x: f64, z: f64) -> bool {
-        let warp_scale = 0.065;
-        let warp_amp = 4.5;
-        let wx = x + fbm2(x * warp_scale + 11.3, z * warp_scale - 7.1, self.seed ^ 0xA1, 2) * warp_amp;
-        let wz = z + fbm2(x * warp_scale - 5.7, z * warp_scale + 19.4, self.seed ^ 0xB2, 2) * warp_amp;
-        let elev = fbm2(wx * 0.045 + 3.1, wz * 0.045 - 2.4, self.seed ^ 0xC3, 3);
+        let p = &self.params;
+        let wx = x + fbm2(x * p.water_warp_scale + 11.3, z * p.water_warp_scale - 7.1, p.seed ^ 0xA1, 2) * p.water_warp_amp;
+        let wz = z + fbm2(x * p.water_warp_scale - 5.7, z * p.water_warp_scale + 19.4, p.seed ^ 0xB2, 2) * p.water_warp_amp;
+        let elev = fbm2(wx * p.water_elev_scale + 3.1, wz * p.water_elev_scale - 2.4, p.seed ^ 0xC3, 3);
         // Channel network carving estuaries through the land
-        let c1 = fbm2(wx * 0.042 + 0.4, wz * 0.042 - 0.8, self.seed ^ 0xD4, 2).abs();
-        let c2 = fbm2(wx * 0.038 - 17.2, wz * 0.038 + 9.6, self.seed ^ 0xE5, 2).abs();
-        elev < -0.18 || c1 < 0.085 || c2 < 0.075
+        let c1 = fbm2(wx * p.channel1_scale + 0.4, wz * p.channel1_scale - 0.8, p.seed ^ 0xD4, 2).abs();
+        let c2 = fbm2(wx * p.channel2_scale - 17.2, wz * p.channel2_scale + 9.6, p.seed ^ 0xE5, 2).abs();
+        elev < p.water_elev_threshold || c1 < p.channel1_width || c2 < p.channel2_width
     }
 
     fn is_water(&self, q: i32, r: i32) -> bool {
@@ -163,7 +504,7 @@ impl ProceduralWorld {
         let sqrt3 = 3.0f32.sqrt();
         let x = sqrt3 * (q as f32 + r as f32 * 0.5);
         let z = -1.5 * r as f32;
-        let pick = hash_2d(q, r, self.seed) as usize;
+        let pick = hash_2d(q, r, self.params.seed) as usize;
 
         let (variant_index, yaw_index) = if self.is_water(q, r) {
             resolve_dual_blob_variant(63, 63, pick)
@@ -183,50 +524,170 @@ impl ProceduralWorld {
         }
     }
 
+    fn tree_candidate(&self, gx: i32, gz: i32) -> Option<(f64, f64, u64)> {
+        let p = &self.params;
+        let h = hash_2d(gx, gz, p.seed ^ 0x5452_4545);
+        let jx = ((h & 0xFFFF_FFFF) as f64) / 4_294_967_296.0;
+        let jz = (((h >> 32) & 0xFFFF_FFFF) as f64) / 4_294_967_296.0;
+        let (wx, wz) = grid_to_world(gx as f64 + jx, gz as f64 + jz, p.acacia_cell_size(), TREE_GRID_ANGLE);
+
+        // Smooth multi-scale forest density: broad groves/clearings + local clumps.
+        let broad = fbm2(wx * p.acacia_broad_scale + 31.7, wz * p.acacia_broad_scale - 19.3, p.seed ^ 0xF1, 2);
+        let clump = fbm2(wx * p.acacia_clump_scale - 13.1, wz * p.acacia_clump_scale + 27.4, p.seed ^ 0xF2, 2);
+        let combined = broad * 0.72 + clump * 0.28;
+        let t = ((combined + 0.10) / 0.55).clamp(0.0, 1.0);
+        let survival_prob = t * t * p.acacia_density.clamp(0.0, 1.0);
+
+        let h2 = splitmix64(h ^ 0xD6E8_FEB8_6659_FD93);
+        let u_thin = ((h2 & 0xFFFF_FFFF) as f64) / 4_294_967_296.0;
+        if u_thin >= survival_prob {
+            return None;
+        }
+        let prio = splitmix64(h2);
+        Some((wx, wz, prio))
+    }
+
+    fn mangrove_candidate(&self, gx: i32, gz: i32) -> Option<(f64, f64, u64)> {
+        let p = &self.params;
+        let h = hash_2d(gx, gz, p.seed ^ 0x4D4E_4752);
+        let jx = ((h & 0xFFFF_FFFF) as f64) / 4_294_967_296.0;
+        let jz = (((h >> 32) & 0xFFFF_FFFF) as f64) / 4_294_967_296.0;
+        let (wx, wz) = grid_to_world(gx as f64 + jx, gz as f64 + jz, p.mangrove_cell_size(), MANGROVE_GRID_ANGLE);
+
+        let macro_clump = fbm2(wx * p.mangrove_macro_scale + 1.4, wz * p.mangrove_macro_scale - 0.9, p.seed ^ 0xA9, 2);
+        let micro_clump = fbm2(wx * p.mangrove_micro_scale - 2.1, wz * p.mangrove_micro_scale + 1.7, p.seed ^ 0xB7, 2);
+        let combined = macro_clump * 0.65 + micro_clump * 0.35;
+        let t = ((combined + 0.25) / 0.70).clamp(0.0, 1.0);
+        let d_min = p.mangrove_density_min.clamp(0.0, 1.0);
+        let d_max = p.mangrove_density_max.clamp(d_min, 1.0);
+        let survival_prob = lerp(d_min, d_max, t);
+
+        let h2 = splitmix64(h ^ 0x9E37_79B9_7F4A_7C15);
+        let u_thin = ((h2 & 0xFFFF_FFFF) as f64) / 4_294_967_296.0;
+        if u_thin >= survival_prob {
+            return None;
+        }
+        let prio = splitmix64(h2);
+        Some((wx, wz, prio))
+    }
+
+    fn is_candidate_accepted<F>(&self, gx: i32, gz: i32, wx: f64, wz: f64, prio: u64, min_dist: f64, candidate: F) -> bool
+    where
+        F: Fn(&Self, i32, i32) -> Option<(f64, f64, u64)>,
+    {
+        let min_d2 = min_dist * min_dist;
+        for dx in -2..=2 {
+            for dz in -2..=2 {
+                if dx == 0 && dz == 0 {
+                    continue;
+                }
+                let nx_cell = gx + dx;
+                let nz_cell = gz + dz;
+                let Some((nx, nz, n_prio)) = candidate(self, nx_cell, nz_cell) else {
+                    continue;
+                };
+                let ddx = wx - nx;
+                let ddz = wz - nz;
+                if ddx * ddx + ddz * ddz < min_d2
+                    && (n_prio > prio || (n_prio == prio && (nx_cell, nz_cell) > (gx, gz)))
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     fn push_cell_and_overlays(&mut self, q: i32, r: i32) {
         let cell = self.resolve_cell(q, r);
         let variant_index = cell.variant_index;
-        let cx = cell.world_pos[0];
-        let cz = cell.world_pos[2];
+        let yaw_index = cell.yaw_index;
         self.cells.push(cell);
 
-        if !FULL_LAND_VARIANTS.contains(&variant_index) {
-            return;
-        }
+        let (cx, cz) = hex_center_f64(q, r);
+        if FULL_LAND_VARIANTS.contains(&variant_index) {
+            let cell_size = self.params.acacia_cell_size();
+            let min_dist = self.params.acacia_min_dist.max(0.05);
+            let (uc, vc) = world_to_grid(cx, cz, cell_size, TREE_GRID_ANGLE);
+            let span = (2.0 / 3.0f64.sqrt()) / cell_size;
+            let gx_min = (uc - span).floor() as i32;
+            let gx_max = (uc + span).floor() as i32;
+            let gz_min = (vc - span).floor() as i32;
+            let gz_max = (vc + span).floor() as i32;
 
-        // Smooth forest-density noise drives 0..=3 extra Vachellia tortilis overlays per full-land hex.
-        let density = fbm2(
-            cx as f64 * 0.12 + 31.7,
-            cz as f64 * 0.12 - 19.3,
-            self.seed ^ 0xF1,
-            2,
-        );
-        let tree_count = if density < -0.15 {
-            0
-        } else if density < 0.15 {
-            1
-        } else if density < 0.40 {
-            2
-        } else {
-            3
-        };
+            for gx in gx_min..=gx_max {
+                for gz in gz_min..=gz_max {
+                    let Some((wx, wz, prio)) = self.tree_candidate(gx, gz) else {
+                        continue;
+                    };
+                    if world_to_nearest_hex(wx, wz) != (q, r) {
+                        continue;
+                    }
+                    if !self.is_candidate_accepted(gx, gz, wx, wz, prio, min_dist, Self::tree_candidate) {
+                        continue;
+                    }
+                    let hv = splitmix64(prio ^ 0xA24B_AED4_963E_E407);
+                    let variant = ACACIA_FEATURE_START + (((hv >> 32) as usize) % ACACIA_FEATURE_COUNT);
+                    let yaw = ((hv >> 40) as usize) % 6;
+                    self.cells.push(HexCell {
+                        q,
+                        r,
+                        world_pos: [wx as f32, LAND_SURFACE_WORLD_Y, wz as f32],
+                        variant_index: variant,
+                        yaw_index: yaw,
+                        caster_height: 1.0,
+                    });
+                }
+            }
+        } else if (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) {
+            let (edge_mask, vert_mask) = CANONICAL_DUAL_BLOB_SPECS[variant_index];
+            let tile_seed = 1 + edge_mask as u64 * 137 + vert_mask as u64 * 251;
+            let inv_scale = 1.0 / GLB_TO_WORLD_SCALE as f64;
+            let theta = (yaw_index as f64) * std::f64::consts::FRAC_PI_3;
+            let (sin_t, cos_t) = theta.sin_cos();
 
-        let base_h = hash_2d(q, r, self.seed ^ 0x5452_4545);
-        for i in 0..tree_count {
-            let h = splitmix64(base_h ^ (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-            let ang = ((h & 0xFFFF) as f32 / 65536.0) * std::f32::consts::TAU;
-            let rad = 0.15 + (((h >> 16) & 0xFFFF) as f32 / 65536.0) * 0.48;
-            let (s, c) = ang.sin_cos();
-            let variant = FEATURE_VARIANT_START + (((h >> 32) as usize) % FEATURE_VARIANT_COUNT);
-            let yaw = ((h >> 40) as usize) % 6;
-            self.cells.push(HexCell {
-                q,
-                r,
-                world_pos: [cx + c * rad, LAND_SURFACE_WORLD_Y, cz + s * rad],
-                variant_index: variant,
-                yaw_index: yaw,
-                caster_height: 1.0,
-            });
+            let cell_size = self.params.mangrove_cell_size();
+            let min_dist = self.params.mangrove_min_dist.max(0.05);
+            let (uc, vc) = world_to_grid(cx, cz, cell_size, MANGROVE_GRID_ANGLE);
+            let span = (2.0 / 3.0f64.sqrt()) / cell_size;
+            let gx_min = (uc - span).floor() as i32;
+            let gx_max = (uc + span).floor() as i32;
+            let gz_min = (vc - span).floor() as i32;
+            let gz_max = (vc + span).floor() as i32;
+
+            for gx in gx_min..=gx_max {
+                for gz in gz_min..=gz_max {
+                    let Some((wx, wz, prio)) = self.mangrove_candidate(gx, gz) else {
+                        continue;
+                    };
+                    if world_to_nearest_hex(wx, wz) != (q, r) {
+                        continue;
+                    }
+                    if !self.is_candidate_accepted(gx, gz, wx, wz, prio, min_dist, Self::mangrove_candidate) {
+                        continue;
+                    }
+                    let dx = (wx - cx) * inv_scale;
+                    let dz = (wz - cz) * inv_scale;
+                    let lx = dx * cos_t + dz * sin_t;
+                    let lz = -dx * sin_t + dz * cos_t;
+                    let py_glb = dual_blob_height(tile_seed, lx, lz, edge_mask, vert_mask, GLB_APOTHEM);
+                    if py_glb < self.params.mangrove_min_height || py_glb > self.params.mangrove_max_height {
+                        continue;
+                    }
+                    let wy = (py_glb as f32 + ALIGN_Y_OFFSET) * GLB_TO_WORLD_SCALE;
+                    let hv = splitmix64(prio ^ 0x5B2E_1C3A_8F0D_9417);
+                    let variant = MANGROVE_FEATURE_START + (((hv >> 32) as usize) % MANGROVE_FEATURE_COUNT);
+                    let yaw = ((hv >> 40) as usize) % 6;
+                    self.cells.push(HexCell {
+                        q,
+                        r,
+                        world_pos: [wx as f32, wy, wz as f32],
+                        variant_index: variant,
+                        yaw_index: yaw,
+                        caster_height: 1.0,
+                    });
+                }
+            }
         }
     }
 
@@ -322,5 +783,147 @@ impl ProceduralWorld {
             debug_assert_eq!(super::validate_connectivity(&self.cells), Ok(()));
         }
         added
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::renderer::FEATURE_VARIANT_START;
+    use std::collections::HashMap;
+
+    #[test]
+    fn tree_placement_respects_min_spacing_and_hex_ownership() {
+        let mut world = ProceduralWorld::default();
+        world.extend_radius(15);
+
+        let terrain: HashMap<(i32, i32), usize> = world
+            .cells()
+            .iter()
+            .filter(|c| c.variant_index < FEATURE_VARIANT_START)
+            .map(|c| ((c.q, c.r), c.variant_index))
+            .collect();
+
+        let acacias: Vec<&HexCell> = world
+            .cells()
+            .iter()
+            .filter(|c| (ACACIA_FEATURE_START..ACACIA_FEATURE_START + ACACIA_FEATURE_COUNT).contains(&c.variant_index))
+            .collect();
+        assert!(!acacias.is_empty(), "expected acacia trees in procedural world");
+
+        let min_acacia_d2 = (world.params().acacia_min_dist as f32 - 1e-4).powi(2);
+        for (i, a) in acacias.iter().enumerate() {
+            let v = terrain[&(a.q, a.r)];
+            assert!(
+                FULL_LAND_VARIANTS.contains(&v),
+                "acacia on non-full-land hex ({}, {}) variant {}",
+                a.q, a.r, v
+            );
+            assert_eq!(
+                world_to_nearest_hex(a.world_pos[0] as f64, a.world_pos[2] as f64),
+                (a.q, a.r),
+                "acacia world_pos does not map to owning hex ({}, {})",
+                a.q, a.r
+            );
+            for b in &acacias[i + 1..] {
+                let dx = a.world_pos[0] - b.world_pos[0];
+                let dz = a.world_pos[2] - b.world_pos[2];
+                assert!(
+                    dx * dx + dz * dz >= min_acacia_d2,
+                    "acacias too close: ({:?}) vs ({:?})",
+                    a.world_pos, b.world_pos
+                );
+            }
+        }
+
+        let mangroves: Vec<&HexCell> = world
+            .cells()
+            .iter()
+            .filter(|c| (MANGROVE_FEATURE_START..MANGROVE_FEATURE_START + MANGROVE_FEATURE_COUNT).contains(&c.variant_index))
+            .collect();
+        assert!(!mangroves.is_empty(), "expected mangrove trees in procedural world");
+
+        let min_mangrove_d2 = (world.params().mangrove_min_dist as f32 - 1e-4).powi(2);
+        for (i, a) in mangroves.iter().enumerate() {
+            let v = terrain[&(a.q, a.r)];
+            assert!(
+                (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&v),
+                "mangrove on non-shoreline hex ({}, {}) variant {}",
+                a.q, a.r, v
+            );
+            assert_eq!(
+                world_to_nearest_hex(a.world_pos[0] as f64, a.world_pos[2] as f64),
+                (a.q, a.r),
+                "mangrove world_pos does not map to owning hex ({}, {})",
+                a.q, a.r
+            );
+            for b in &mangroves[i + 1..] {
+                let dx = a.world_pos[0] - b.world_pos[0];
+                let dz = a.world_pos[2] - b.world_pos[2];
+                assert!(
+                    dx * dx + dz * dz >= min_mangrove_d2,
+                    "mangroves too close: ({:?}) vs ({:?})",
+                    a.world_pos, b.world_pos
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tree_placement_is_order_independent_across_streaming() {
+        let mut a = ProceduralWorld::default();
+        a.extend_radius(12);
+
+        let mut b = ProceduralWorld::default();
+        let sin_p = std::f32::consts::FRAC_1_SQRT_2;
+        b.extend_for_view(800.0, 600.0, 64.0, sin_p, 0.35, [300.0, -200.0]);
+        b.extend_for_view(800.0, 600.0, 64.0, sin_p, 0.35, [0.0, 0.0]);
+        b.extend_radius(12);
+
+        let trees_a: Vec<([i32; 2], usize, usize, [u32; 3])> = a
+            .cells()
+            .iter()
+            .filter(|c| c.variant_index >= FEATURE_VARIANT_START)
+            .map(|c| {
+                (
+                    [c.q, c.r],
+                    c.variant_index,
+                    c.yaw_index,
+                    c.world_pos.map(f32::to_bits),
+                )
+            })
+            .collect();
+        let trees_b: Vec<([i32; 2], usize, usize, [u32; 3])> = b
+            .cells()
+            .iter()
+            .filter(|c| c.variant_index >= FEATURE_VARIANT_START)
+            .map(|c| {
+                (
+                    [c.q, c.r],
+                    c.variant_index,
+                    c.yaw_index,
+                    c.world_pos.map(f32::to_bits),
+                )
+            })
+            .collect();
+        assert_eq!(trees_a.len(), trees_b.len());
+        for t in &trees_a {
+            assert!(trees_b.contains(t), "missing tree {t:?} after streamed generation");
+        }
+    }
+
+    #[test]
+    fn params_partial_json_and_density_override() {
+        let params: ProceduralParams = serde_json::from_str(
+            r#"{ "acacia_density": 0.0, "mangrove_density_min": 0.0, "mangrove_density_max": 0.0 }"#,
+        )
+        .unwrap();
+        assert_eq!(params.seed, DEFAULT_SEED);
+        let mut world = ProceduralWorld::with_params(params);
+        world.extend_radius(8);
+        assert!(
+            world.cells().iter().all(|c| c.variant_index < FEATURE_VARIANT_START),
+            "expected zero trees when densities are 0.0"
+        );
     }
 }

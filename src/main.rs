@@ -7,13 +7,16 @@ mod modes;
 mod renderer;
 mod world;
 
+use std::path::{Path, PathBuf};
+
 use clap::Parser;
-use ui::{run_with_gpu, Result};
+use notify::{EventKind, RecursiveMode, Watcher};
+use ui::{new_trigger, run_with_trigger_and_gpu, trigger, Result};
 
 use app::App;
 use cli::CliConfig;
 use headless::run_headless;
-use world::{build_river_grid, print_used_tiles, DEFAULT_WORLD_RADIUS};
+use world::{build_river_grid, print_used_tiles, DEFAULT_WORLD_PARAMS_PATH, DEFAULT_WORLD_RADIUS};
 
 fn main() -> Result {
     let cfg = CliConfig::parse();
@@ -25,7 +28,34 @@ fn main() -> Result {
     }
 
     if cfg.interactive {
-        run_with_gpu(
+        let wakeup = new_trigger()?;
+        let watch_wakeup = wakeup.try_clone()?;
+        let watch_path = PathBuf::from(DEFAULT_WORLD_PARAMS_PATH);
+        let watch_name = watch_path.file_name().map(|n| n.to_os_string());
+        let watch_dir = watch_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
+        let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            let Ok(event) = res else { return };
+            if !matches!(
+                event.kind,
+                EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
+            ) {
+                return;
+            }
+            let matches_file = event
+                .paths
+                .iter()
+                .any(|p| p.file_name().map(|n| n.to_os_string()) == watch_name);
+            if matches_file {
+                let _ = trigger(&watch_wakeup);
+            }
+        })?;
+        watcher.watch(&watch_dir, RecursiveMode::NonRecursive)?;
+        run_with_trigger_and_gpu(
+            wakeup,
             "iso-hex-renderer",
             cfg.app.renderer_mode.preferred_gpu(),
             Box::new(move |context, commands| {

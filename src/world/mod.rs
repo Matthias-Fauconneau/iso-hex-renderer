@@ -1,6 +1,6 @@
 mod procedural;
 
-pub use procedural::ProceduralWorld;
+pub use procedural::{ProceduralParams, ProceduralWorld, DEFAULT_WORLD_PARAMS_PATH};
 
 use crate::renderer::{
     DEBUG_VARIANT_INDEX, FEATURE_VARIANT_START, FULL_LAND_VARIANTS, TILE_VARIANT_DIRS,

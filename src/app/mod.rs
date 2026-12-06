@@ -29,7 +29,8 @@ use crate::{
         HexRenderer, ShadowCasterInstance, TileMeta,
     },
     world::{
-        build_debug_grid, build_water_grid, HexCell, ProceduralWorld, DEFAULT_WORLD_RADIUS,
+        build_debug_grid, build_water_grid, HexCell, ProceduralParams, ProceduralWorld,
+        DEFAULT_WORLD_PARAMS_PATH, DEFAULT_WORLD_RADIUS,
     },
 };
 
@@ -98,6 +99,7 @@ pub struct App {
     debug_world: bool,
     water_world: bool,
     mangrove_world: ProceduralWorld,
+    world_params_path: PathBuf,
     world_epoch: u64,
     /// Camera pan stored in base (yaw = 0, zoom = 1.0) screen-pixel space.
     pub camera_offset: [f32; 2],
@@ -147,7 +149,9 @@ impl App {
         } else {
             None
         };
-        let mut mangrove_world = ProceduralWorld::default();
+        let world_params_path = PathBuf::from(DEFAULT_WORLD_PARAMS_PATH);
+        let params = ProceduralParams::load_or_default(&world_params_path);
+        let mut mangrove_world = ProceduralWorld::with_params(params);
         let cells = if cfg.debug_world {
             build_debug_grid(1)
         } else if cfg.water_world {
@@ -191,6 +195,7 @@ impl App {
             debug_world: cfg.debug_world,
             water_world: cfg.water_world,
             mangrove_world,
+            world_params_path,
             world_epoch: 0,
             camera_offset: cfg.pan,
             rotate_half_res: cfg.rotate_half_res,
@@ -268,6 +273,32 @@ impl App {
 
     pub(super) fn scene_key(&self) -> u64 {
         (self.world_epoch << 1) | u64::from(self.debug_world)
+    }
+
+    pub(super) fn reload_world_params_if_changed(&mut self) -> bool {
+        match ProceduralParams::load(&self.world_params_path) {
+            Ok(params) => {
+                if params == *self.mangrove_world.params() {
+                    return false;
+                }
+                let mut world = ProceduralWorld::with_params(params);
+                world.extend_radius(DEFAULT_WORLD_RADIUS);
+                self.mangrove_world = world;
+                if !self.debug_world && !self.water_world {
+                    self.cells = self.mangrove_world.cells().to_vec();
+                }
+                self.world_epoch += 1;
+                println!(
+                    "Reloaded {} (reset procedural world)",
+                    self.world_params_path.display()
+                );
+                true
+            }
+            Err(err) => {
+                eprintln!("Warning: {err}");
+                false
+            }
+        }
     }
 
     pub(super) fn ensure_mangrove_coverage(
@@ -585,6 +616,7 @@ impl Widget for App {
         let has_free_yaw = self.effective_renderer_mode(tile_px).has_free_yaw();
         let view_angle = self.current_view_angle(now, has_free_yaw);
         match *event {
+            Event::Trigger => Ok(self.reload_world_params_if_changed()),
             Event::Idle => {
                 if let Some(tr) = &self.yaw_transition {
                     if tr.progress(Instant::now()) >= 1.0 {
