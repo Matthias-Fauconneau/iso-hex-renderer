@@ -30,8 +30,8 @@ pub const HEX_DIRS: [(i32, i32); 6] = [
     (0, 1),
 ];
 
-/// Canonical `(edge_mask, vert_mask)` pairs at yaw = 0, indexed to match `TILE_VARIANT_DIRS[0..23]`.
-pub const CANONICAL_DUAL_BLOB_SPECS: [(u8, u8); 23] = [
+/// Canonical `(edge_mask, vert_mask)` pairs at yaw = 0, indexed to match `TILE_VARIANT_DIRS[0..35]`.
+pub const CANONICAL_DUAL_BLOB_SPECS: [(u8, u8); 35] = [
     (63, 63), // 0:  db_01_full_water (WWWWWW)
     (0, 0),   // 1:  db_02_full_land (LLLLLL)
     (7, 3),   // 2:  db_03_half_plane (LLLWWW)
@@ -55,6 +55,18 @@ pub const CANONICAL_DUAL_BLOB_SPECS: [(u8, u8); 23] = [
     (42, 0),  // 22: db_21_birdsfoot_delta (LWLWLW)
     (5, 0),   // 22: db_22_bend120 (LLLWLW)
     (7, 27),  // 23: db_23_half_plane_nick_both (LLLWWW, both L-L vertices W)
+    (7, 7),   // 24: db_24_half_plane_bevel_left (LLLWWW, left L-W vertex W)
+    (7, 35),  // 25: db_25_half_plane_bevel_right (LLLWWW, right L-W vertex W)
+    (7, 39),  // 26: db_26_half_plane_bevel_both (LLLWWW, both L-W vertices W)
+    (3, 3),   // 27: db_27_concave_bay_bevel_left (LLLLWW, left L-W vertex W)
+    (3, 33),  // 28: db_28_concave_bay_bevel_right (LLLLWW, right L-W vertex W)
+    (3, 35),  // 29: db_29_concave_bay_bevel_both (LLLLWW, both L-W vertices W)
+    (15, 15), // 30: db_30_convex_coast_bevel_left (LLWWWW, left L-W vertex W)
+    (15, 39), // 31: db_31_convex_coast_bevel_right (LLWWWW, right L-W vertex W)
+    (15, 47), // 32: db_32_convex_coast_bevel_both (LLWWWW, both L-W vertices W)
+    (1, 1),   // 33: db_33_water_pocket_bevel_left (LLLLLW, left L-W vertex W)
+    (1, 32),  // 34: db_34_water_pocket_bevel_right (LLLLLW, right L-W vertex W)
+    (1, 33),  // 35: db_35_water_pocket_bevel_both (LLLLLW, both L-W vertices W)
 ];
 
 #[derive(Clone)]
@@ -195,6 +207,15 @@ pub fn tile_connectivity(variant_index: usize, yaw_index: usize) -> TileConnecti
     TileConnectivity { edges }
 }
 
+/// Resolve the 6-vertex water mask for any tile variant and yaw step (`0..6`).
+pub fn tile_vert_mask(variant_index: usize, yaw_index: usize) -> u8 {
+    if variant_index < CANONICAL_DUAL_BLOB_SPECS.len() {
+        rot6_left(CANONICAL_DUAL_BLOB_SPECS[variant_index].1, yaw_index)
+    } else {
+        0
+    }
+}
+
 /// Validate that all adjacent hexes in `cells` satisfy edge-to-edge connectivity contracts.
 pub fn validate_connectivity(cells: &[HexCell]) -> Result<(), String> {
     let mut by_coord = HashMap::with_capacity(cells.len());
@@ -224,6 +245,7 @@ pub fn validate_connectivity(cells: &[HexCell]) -> Result<(), String> {
             continue;
         }
         let a = tile_connectivity(cell.variant_index, cell.yaw_index);
+        let va_mask = tile_vert_mask(cell.variant_index, cell.yaw_index);
         for (dir, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
             let ncoord = (cell.q + dq, cell.r + dr);
             let Some(&neighbor) = by_coord.get(&ncoord) else {
@@ -231,6 +253,7 @@ pub fn validate_connectivity(cells: &[HexCell]) -> Result<(), String> {
             };
             let opp = (dir + 3) % 6;
             let b = tile_connectivity(neighbor.variant_index, neighbor.yaw_index);
+            let vb_mask = tile_vert_mask(neighbor.variant_index, neighbor.yaw_index);
             let ea = a.edges[dir];
             let eb = b.edges[opp];
 
@@ -250,6 +273,31 @@ pub fn validate_connectivity(cells: &[HexCell]) -> Result<(), String> {
                     opp,
                     eb,
                 ));
+            }
+
+            if cell.variant_index != WATER_VARIANT_INDEX
+                && neighbor.variant_index != WATER_VARIANT_INDEX
+            {
+                let va = (va_mask >> dir) & 1 != 0;
+                let vb_v = (opp + 5) % 6;
+                let vb = (vb_mask >> vb_v) & 1 != 0;
+                if va != vb {
+                    return Err(format!(
+                        "vertex mismatch at ({}, {}) [{} yaw {}] v{} ({}) vs ({}, {}) [{} yaw {}] v{} ({})",
+                        cell.q,
+                        cell.r,
+                        TILE_VARIANT_DIRS[cell.variant_index],
+                        cell.yaw_index,
+                        dir,
+                        va,
+                        neighbor.q,
+                        neighbor.r,
+                        TILE_VARIANT_DIRS[neighbor.variant_index],
+                        neighbor.yaw_index,
+                        vb_v,
+                        vb,
+                    ));
+                }
             }
         }
     }

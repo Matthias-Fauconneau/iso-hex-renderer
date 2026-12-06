@@ -417,29 +417,29 @@ pub struct ResolvedTileTextures {
 }
 
 pub const WATER_VARIANT_INDEX: usize = 0;
-pub const FULL_LAND_VARIANTS: [usize; 3] = [1, 23, 24];
-pub const DEBUG_VARIANT_INDEX: usize = 25;
-pub const FEATURE_VARIANT_START: usize = 26;
-pub const ACACIA_FEATURE_START: usize = 26;
+pub const FULL_LAND_VARIANTS: [usize; 3] = [1, 35, 36];
+pub const DEBUG_VARIANT_INDEX: usize = 37;
+pub const FEATURE_VARIANT_START: usize = 38;
+pub const ACACIA_FEATURE_START: usize = 38;
 pub const ACACIA_FEATURE_COUNT: usize = 6;
-pub const MANGROVE_FEATURE_START: usize = 32;
+pub const MANGROVE_FEATURE_START: usize = 44;
 pub const MANGROVE_FEATURE_COUNT: usize = 6;
-pub const MANGROVE_BUSH_FEATURE_START: usize = 38;
+pub const MANGROVE_BUSH_FEATURE_START: usize = 50;
 pub const MANGROVE_BUSH_FEATURE_COUNT: usize = 4;
-pub const MANGROVE_ISLET_FEATURE_START: usize = 42;
+pub const MANGROVE_ISLET_FEATURE_START: usize = 54;
 pub const MANGROVE_ISLET_FEATURE_COUNT: usize = 3;
-pub const SCRUB_TREE_FEATURE_START: usize = 45;
+pub const SCRUB_TREE_FEATURE_START: usize = 57;
 pub const SCRUB_TREE_FEATURE_COUNT: usize = 4;
-pub const DEADWOOD_FEATURE_START: usize = 49;
+pub const DEADWOOD_FEATURE_START: usize = 61;
 pub const DEADWOOD_FEATURE_COUNT: usize = 4;
-pub const TUSSOCK_FEATURE_START: usize = 53;
+pub const TUSSOCK_FEATURE_START: usize = 65;
 pub const TUSSOCK_FEATURE_COUNT: usize = 4;
-pub const CORAL_OUTCROP_FEATURE_START: usize = 57;
+pub const CORAL_OUTCROP_FEATURE_START: usize = 69;
 pub const CORAL_OUTCROP_FEATURE_COUNT: usize = 4;
-pub const SALICORNIA_MAT_FEATURE_START: usize = 61;
+pub const SALICORNIA_MAT_FEATURE_START: usize = 73;
 pub const SALICORNIA_MAT_FEATURE_COUNT: usize = 4;
 
-pub const TILE_VARIANT_DIRS: [&str; 65] = [
+pub const TILE_VARIANT_DIRS: [&str; 77] = [
     "db_01_full_water",
     "db_02_full_land",
     "db_03_half_plane",
@@ -463,6 +463,18 @@ pub const TILE_VARIANT_DIRS: [&str; 65] = [
     "db_21_birdsfoot_delta",
     "db_22_bend120",
     "db_23_half_plane_nick_both",
+    "db_24_half_plane_bevel_left",
+    "db_25_half_plane_bevel_right",
+    "db_26_half_plane_bevel_both",
+    "db_27_concave_bay_bevel_left",
+    "db_28_concave_bay_bevel_right",
+    "db_29_concave_bay_bevel_both",
+    "db_30_convex_coast_bevel_left",
+    "db_31_convex_coast_bevel_right",
+    "db_32_convex_coast_bevel_both",
+    "db_33_water_pocket_bevel_left",
+    "db_34_water_pocket_bevel_right",
+    "db_35_water_pocket_bevel_both",
     "db_02b_full_land_grove",
     "db_02d_full_land_meadow",
     "debug_tile",

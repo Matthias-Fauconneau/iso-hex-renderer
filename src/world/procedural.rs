@@ -588,12 +588,12 @@ impl ProceduralWorld {
 
     fn raw_vert_mask(&self, q: i32, r: i32, edge_mask: u8) -> u8 {
         let (cx, cz) = hex_center_f64(q, r);
-        let rv = 2.0 / 3.0f64.sqrt();
+        let rv = 1.0;
         let mut vm = ww_vertex_mask(edge_mask);
         for v in 0..6 {
             let e0 = (edge_mask >> v) & 1 != 0;
             let e1 = (edge_mask >> ((v + 1) % 6)) & 1 != 0;
-            if !e0 && !e1 {
+            if !(e0 && e1) {
                 let ang = (v as f64 + 0.5) * std::f64::consts::FRAC_PI_3;
                 let vx = cx + ang.cos() * rv;
                 let vz = cz + ang.sin() * rv;
