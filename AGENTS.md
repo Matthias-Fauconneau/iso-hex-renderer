@@ -1,8 +1,4 @@
-# AGENTS.md
-
-Operating guidelines, core workflow principles, and specification index for automated agents and contributors working in `iso-hex-renderer`.
-
----
+# Agent Guidelines
 
 ## 1. Operating Rules & Workflow Principles
 
@@ -11,16 +7,15 @@ Operating guidelines, core workflow principles, and specification index for auto
 - **Independent Premise Verification**: When checking a mathematical derivation or coordinate transform, trace steps independently before deciding a verdict. Never flip signs speculatively to mask visual seam errors.
 - **Isolate One Layer at a Time**: When diagnosing composite rendering issues, isolate individual passes (lighting, shadows, or individual render modes) before debugging composite frames.
 - **Zero-Warning Discipline**: All Rust builds must compile with zero warnings (`cargo check`, `cargo test`). Fix warnings immediately rather than silencing them.
-- **No Legacy Shims**: Do not preserve deprecated CLI aliases, fallback branches, or compatibility shims during refactors—replace them directly with the canonical design.
+- **No Legacy Shims**: Do not preserve deprecated CLI aliases, fallback branches, or compatibility shims during refactors—cleanly replace them with the canonical design.
 
 ### Communication & Scoping
 - **Keep `AGENTS.md` High-Level**: Document implementation specifics, formulas, and numeric constants in `specs/` rather than here to prevent specification rot.
 - **Targeted, Logical Commits**: Partition distinct concerns (e.g. tooling, renderer passes, docs/specs) into separate commits. Include clear descriptions detailing the *why*, the invariants preserved, and the verification performed.
 - **Clarification First**: If a prompt or task is ambiguous, uses unexplained shorthand, or lacks crucial context, ask for clarification immediately rather than speculating.
 - **Confirm Design & Dependencies**: Ask before deviating from agreed architectural decisions or avoiding external crates/tools with hand-rolled workarounds. Propose missing CLI tools early when they improve workflows.
+- **Ask To Decode Binary Assets**: If inspecting or debugging binary asset payloads (such as .ktx2 textures, compressed meshes, or cache containers) is required and existing tools do not export standard inspectable formats, ask the user rather than writing ad-hoc parser or decoder scripts.
 - **Generalize Lessons**: When receiving a guidance hint or rule, document it in `AGENTS.md` or the matching `specs/` file, generalizing the underlying architectural principle rather than patching a narrow literal symptom.
-
----
 
 ## 2. Geometry & Asset Pipeline
 
@@ -34,8 +29,6 @@ Operating guidelines, core workflow principles, and specification index for auto
 - **Runtime Invariant Validation**: Store bake parameters (pitch, elevation, height scale) in asset metadata and validate against engine expectations at load time to catch asset/shader drift early.
 - **Asset Sanity First**: Run asset boundary checks (`align --dry-run`, metadata verification) early in any visual or depth debugging loop before modifying runtime shaders.
 
----
-
 ## 3. High-Level System Invariants
 
 All detailed formulas, axis orientations, and matrix layouts live in `specs/`. Across all modifications, agents must preserve these core principles:
@@ -45,15 +38,12 @@ All detailed formulas, axis orientations, and matrix layouts live in `specs/`. A
 - **Exact Numeric Representation**: Never hardcode irrational constants as literal decimal approximations; compute them from symbolic standard library expressions.
 - **High-Quality Precomputation**: When a visual artifact stems from a coarse or lossy representation, resolve it via higher-quality precomputation rather than runtime sampling hacks.
 
----
-
 ## 4. Diagnostics & Verification Protocol
 
-- **Invariance & Parity Suite**: Validate visual modifications using `asset-tools -- compare` (checking mean brightness and pixel diff metrics first) and `asset-tools -- e2e` for cross-mode parity (`3d`, `impostor`, `scatter`, `sprite`).
+- **Invariance & Parity Suite**: Validate visual modifications using `asset-tools -- compare` and `asset-tools -- e2e` across all render modes (`3d`, `impostor`, `scatter`, `sprite`). Check mean brightness and pixel diff metrics first, do not rely solely on shadowed vs. diffuse-only diffs, and inspect downscaled preview images sparingly.
+- **Failure Artifacts**: When `asset-tools -- e2e` or headless comparison passes fail, inspect the emitted failure image (`path.png`) or diff metrics directly to diagnose visual regressions before modifying shader logic or matrix code.
 - **Edge-Case Diagnostics**: When troubleshooting rotations, panning, or sign flips, test with off-center geometry under non-trivial, non-symmetric camera angles and non-zero offsets rather than symmetrical test cases.
-- **Interactive Escalation**: If an image diff or sign debugging loop fails to converge after multiple turns, stop and request interactive verification rather than looping blindly.
-
----
+- **Interactive Escalation**: When unsure about a coordinate sign or stuck in a visual debugging cycle, stop and ask the user to verify interactively rather than looping repeatedly on agent image-read tools.
 
 ## 5. Specification Index (`specs/`)
 
@@ -62,8 +52,6 @@ All detailed formulas, axis orientations, and matrix layouts live in `specs/`. A
 - **`specs/rendering.md`**: Hybrid renderer architecture, impostor compositing, single-pass scatter, projective sprites, and sun-caster shadow maps.
 - **`specs/thinking-levels.md`**: Session effort heuristics, failure mode mitigations, and cross-boundary debugging strategies.
 - **`specs/audits/`**: Targeted audit records and historical verification logs.
-
----
 
 ## 6. File Map
 
