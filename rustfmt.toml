@@ -1,0 +1,12 @@
+reorder_modules = false
+reorder_imports = false
+fn_single_line = true
+hard_tabs = true
+float_literal_trailing_zero = "Never"
+match_block_trailing_comma = true
+max_width = 135
+newline_style = "Unix"
+overflow_delimited_expr = true
+#struct_lit_width = 138
+use_field_init_shorthand = true
+#fn_args_layout = "Compressed"

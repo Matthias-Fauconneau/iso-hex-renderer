@@ -19,7 +19,7 @@ use crate::{
         mesh3d::{Mesh3dCell, Mesh3dRenderer},
         HexRenderer, ShadowCasterInstance, TileMeta,
     },
-    world::{build_debug_grid, build_river_grid, HexCell, DEFAULT_WORLD_RADIUS},
+    world::{build_debug_grid, build_river_grid, build_water_grid, HexCell, DEFAULT_WORLD_RADIUS},
 };
 
 pub const REF_HEIGHT: f32 = 2400.0;
@@ -135,6 +135,8 @@ impl App {
         };
         let cells = if cfg.debug_world {
             build_debug_grid(1)
+        } else if cfg.water_world {
+            build_water_grid(1)
         } else {
             build_river_grid(DEFAULT_WORLD_RADIUS)
         };
@@ -591,7 +593,6 @@ impl Widget for App {
                             return Ok(false);
                         }
                         self.source_3d_held = true;
-                        println!("3D assets: source");
                     }
                     't' => {
                         self.debug_world = !self.debug_world;
@@ -619,9 +620,6 @@ impl Widget for App {
             Event::KeyRelease('u' | 'U') => {
                 if self.source_3d_held {
                     self.source_3d_held = false;
-                    if !self.source_3d {
-                        println!("3D assets: 3d");
-                    }
                     Ok(true)
                 } else {
                     Ok(false)

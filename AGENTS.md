@@ -19,7 +19,7 @@
 - **Ask for clarification immediately when ambiguous**: If a request is ambiguous, uses shorthand, or lacks context, ask the user right away without running tools, searching files, or guessing.
 - **Confirm geometric details before generating**: Before writing `.ulam` geometry or generating new `.glb` assets, confirm exact geometric details (such as edge/corner heights, skirt presence, bank profile, and placement rules) with the user.
 - **Ask before changing agreed design decisions**: If an implementation constraint makes an agreed approach impractical (e.g. switching types, APIs, or conventions from what was discussed), ask the user before deviating.
-- **Document hints**: When the user gives a `[hint]` (architecture, repo boundary, or domain convention), document it in `AGENTS.md` or the relevant `specs/` file so it persists across sessions.
+- **Document hints and generalize rules**: When the user gives a `[hint]` (architecture, repo boundary, or domain convention), document it in `AGENTS.md` or the relevant `specs/` file so it persists across sessions. When adding a `[rule]`, introspect on the underlying thinking gap and generalize the rule rather than encoding a narrow literal patch.
 - **No legacy shims or backwards-compatibility aliases**: Do not keep deprecated CLI aliases, fallback paths, or legacy compatibility shims during refactors—cleanly replace them with the canonical representation.
 - **Isolate one pipeline layer at a time**: When debugging a composite rendering mode, test each pass or layer independently (e.g., lighting/shadow modes or standalone 3D/caster modes) before inspecting composite frames.
 - **Avoid tweaking magic constants to mask rendering bugs**: Diagnose the structural cause of a visual/projection bug rather than tuning ad-hoc bias, gate, or scale constants.
@@ -27,6 +27,7 @@
 - **Prefer precomputed high-quality solutions to runtime approximations**: When a visual artifact stems from a coarse or lossy runtime/bake representation, solve it with higher-quality precomputation (e.g., supersampled coverage) rather than runtime sampling hacks.
 - **Debugging signs, Y-flips, and rotations**:
   - Test with `--debug-world` (single off-center pillar) using a non-30°-multiple `--yaw` and non-zero `--pan`, comparing against `--renderer 3d --3d-shadow map`.
+  - When building debug assets, test worlds, or diagnostic inputs, purposefully exercise edge cases and asymmetries (e.g., corners, seams, varied yaw, non-zero pan, extreme heights, and off-center geometry) to uncover artifacts rather than defaulting to trivial/uniform cases.
   - When a bug is ambiguous or hard to isolate with existing flags/assets, proactively propose or ask for better diagnostic inputs or tooling (e.g., simpler debug geometry or missing CLI overrides) before looping.
   - When unsure about a sign or stuck in a visual debug loop, stop and ask the user to verify interactively rather than looping on image reads.
   - **Run quick asset sanity checks early in any debug loop**: If a visual, seam, or depth debugging loop starts taking multiple iterations, immediately verify asset invariants (`./scripts/align_glb_y.py --dry-run assets/3d assets/impostors`, baked metadata files, and `min`/`max` Y bounds) before continuing to iterate on shaders or runtime code.
