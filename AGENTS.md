@@ -5,6 +5,7 @@
 - **Write self-contained commit descriptions**: Include a clear body in every commit explaining *why* the change was made, what invariants/edge cases were addressed, and how it was verified—do not rely on chat history for context.
 - **Follow `specs/` invariants**: Read [specs/rendering.md](specs/rendering.md) and [specs/coordinates.md](specs/coordinates.md) before modifying rendering, shadows, baking, or coordinate transforms, and preserve their performance/pre-baked-pass constraints.
 - **All 3D geometry is generated using `ulam`**: Tile `.glb` assets are generated from `.ulam` scripts in `ulam/` (for example, `ulam/debug_tile.ulam` and `ulam/mangrove/common.ulam` + `tile_*.ulam` / `dense_*.ulam`)—modify and re-run the `.ulam` source rather than hand-patching `.glb` binaries. `ulam/` is the generic Rust compiler repo (see [ulam/AGENTS.md](ulam/AGENTS.md); keep `ulam` generic without `iso-hex-renderer`-specific jargon—non-shadow-casting ground/water is tagged via `material(..., name: "receiver_*")`).
+- **Trace geometry errors back to `.ulam` scripts**: Whenever a geometry, seam, or mesh-validation error is found in `.glb` assets, trace it back to the originating `.ulam` script(s) and report the root cause in `.ulam` when possible.
 - **Follow the explicit asset & baking pipeline** (see [specs/baking.md](specs/baking.md)):
   1. Generate source `.glb` meshes from `.ulam` scripts in `ulam/` (never hand-patch `.glb` binaries).
   2. Run `./scripts/align_glb_y.py` on the generated `.glb` files (and on `assets/3d` / `assets/impostors` if already present) so global `min_y == 0`—preventing negative Y values (such as submerged water/skirts) from clamping to `0.0` during world-Y baking.
@@ -37,4 +38,4 @@
 - **Sprite, scatter & sun-caster shadow renderer**: `src/renderer/mod.rs`, `src/renderer/ktx2_loader.rs`, `shaders/hex_tile.wgsl`, `shaders/scatter.wgsl`, `shaders/scatter_resolve.wgsl`, `shaders/shadow_pass.wgsl`
 - **3D & impostor mesh renderer**: `src/renderer/mesh3d.rs`, `shaders/mesh3d.wgsl`
 - **Offline tile baker**: `src/bin/baker.rs`, `shaders/baker.wgsl`, `scripts/bake.fish`
-- **Asset prep, impostors & visual diffing**: `scripts/align_glb_y.py`, `scripts/optimize_impostors.py`, `scripts/compare_modes.py`
+- **Asset prep, impostors & visual diffing**: `scripts/align_glb_y.py`, `scripts/assert_seamless.py`, `scripts/optimize_impostors.py`, `scripts/compare_modes.py`

@@ -9,6 +9,8 @@ import struct
 import sys
 from pathlib import Path
 
+from assert_seamless import assert_directory_seamless
+
 GLB_MAGIC = 0x46546C67  # "glTF"
 CHUNK_JSON = 0x4E4F534A  # "JSON"
 CHUNK_BIN = 0x004E4942   # "BIN\0"
@@ -202,6 +204,15 @@ def main() -> int:
     )
     if not to_update:
         print("All files are already at the target offset; no changes needed.")
+        if not args.dry_run:
+            for d in sorted({p.parent for p in targets}):
+                rep = assert_directory_seamless(d)
+                if rep.tiles_checked:
+                    print(
+                        f"Seamless check OK ({rep.directory}): {rep.tiles_checked} tiles "
+                        f"(max_land_diff={rep.max_land_diff:.5f}, "
+                        f"max_river_diff={rep.max_river_diff:.5f})"
+                    )
         return 0
 
     if args.dry_run:
@@ -221,6 +232,14 @@ def main() -> int:
         f"Updated {len(to_update)} GLB file(s) to offset {target_offset:+.9f} "
         f"(stored in asset.extras.align_y_offset). Global min Y = {new_global_min_y:.9f}"
     )
+    for d in sorted({p.parent for p in targets}):
+        rep = assert_directory_seamless(d)
+        if rep.tiles_checked:
+            print(
+                f"Seamless check OK ({rep.directory}): {rep.tiles_checked} tiles "
+                f"(max_land_diff={rep.max_land_diff:.5f}, "
+                f"max_river_diff={rep.max_river_diff:.5f})"
+            )
     return 0
 
 

@@ -742,6 +742,16 @@ def main() -> int:
         f"Total: {total_src_tris:,} -> {total_dst_tris:,} tris "
         f"({format_bytes(total_src_bytes)} -> {format_bytes(total_dst_bytes)})"
     )
+    if not args.dry_run:
+        from assert_seamless import assert_directory_seamless
+
+        rep = assert_directory_seamless(args.output_dir)
+        if rep.tiles_checked:
+            print(
+                f"Seamless check OK ({rep.directory}): {rep.tiles_checked} tiles "
+                f"(max_land_diff={rep.max_land_diff:.5f}, "
+                f"max_river_diff={rep.max_river_diff:.5f})"
+            )
     return 0
 
 

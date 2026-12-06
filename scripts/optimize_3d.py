@@ -14,6 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from assert_seamless import assert_directory_seamless
 from optimize_impostors import (
     count_glb_triangles,
     format_bytes,
@@ -186,6 +187,14 @@ def main() -> int:
             f"{'TOTAL':28s} {total_src_tris:7d} -> {total_dst_tris:7d} tris ({pct:5.1f}%)  "
             f"{format_bytes(total_src_bytes):>8s} -> {format_bytes(total_dst_bytes):>8s}"
         )
+    if not args.dry_run:
+        rep = assert_directory_seamless(args.output_dir)
+        if rep.tiles_checked:
+            print(
+                f"Seamless check OK ({rep.directory}): {rep.tiles_checked} tiles "
+                f"(max_land_diff={rep.max_land_diff:.5f}, "
+                f"max_river_diff={rep.max_river_diff:.5f})"
+            )
     return 0
 
 

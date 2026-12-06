@@ -10,13 +10,13 @@ ulam/*.ulam
   ▼
 assets/source/<tile>.glb          # Original unoptimized full-detail meshes (6m hex apothem)
   │
-  ├──► ./scripts/align_glb_y.py   # Shifts lowest vertex to Y = 0 (prevents world-Y clamping)
+  ├──► ./scripts/align_glb_y.py   # Shifts lowest vertex to Y = 0 & asserts source seamlessness
   │
   ├──► ./scripts/optimize_3d.py   # Light low-error glb-opt pass (--ratio 0.1 --error 0.001)
-  │      └─► assets/3d/<tile>.glb # Close-up 3D meshes (--renderer 3d) & input to downstream stages
+  │      └─► assets/3d/<tile>.glb # Close-up 3D meshes & seamlessness assertion
   │
   ├──► ./scripts/optimize_impostors.py
-  │      └─► assets/impostors/<tile>.glb   # Low-poly terrain/trunk impostors
+  │      └─► assets/impostors/<tile>.glb   # Low-poly terrain/trunk impostors & seamlessness assertion
   │
   └──► ./scripts/bake.fish (invokes target/release/baker on assets/3d/<tile>.glb)
          └─► assets/baked/<tile>/          # Compressed .ktx2 sprites, sun casters, & metadata
@@ -92,6 +92,9 @@ Always use `./scripts/bake.fish <assets/3d/tile.glb>` (which uses `target/releas
 # 1. Align Y=0 on newly generated source .glb files (or verify with --dry-run)
 ./scripts/align_glb_y.py
 ./scripts/align_glb_y.py --dry-run assets/3d assets/impostors
+
+# Optional: run standalone tile seamlessness check across all three GLB stages
+./scripts/assert_seamless.py
 
 # 2. Light low-error glb-opt pass (assets/source -> assets/3d)
 ./scripts/optimize_3d.py
