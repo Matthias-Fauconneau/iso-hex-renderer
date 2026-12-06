@@ -968,8 +968,13 @@ impl HexRenderer {
         sun_rel: usize,
     ) -> Result<(u32, TileMeta)> {
         let sun_rel = sun_rel % 6;
-        let asset_dir = self.asset_root.join(TILE_VARIANT_DIRS[variant_idx]);
         let variant = &mut self.variants[variant_idx];
+        if let (Some(meta), Some(caster_tex_id)) =
+            (variant.sun_metas[sun_rel], variant.caster_tex_ids[sun_rel])
+        {
+            return Ok((caster_tex_id, meta));
+        }
+        let asset_dir = self.asset_root.join(TILE_VARIANT_DIRS[variant_idx]);
         let sun_meta = match variant.sun_metas[sun_rel] {
             Some(meta) => meta,
             None => {
@@ -984,24 +989,28 @@ impl HexRenderer {
                 meta
             }
         };
-        let per_rel_caster = asset_dir.join(format!("sun_caster_{sun_rel}.ktx2"));
-        let sun_caster_path = asset_dir.join("sun_caster.ktx2");
-        let sun_tex_path = if per_rel_caster.exists() {
-            per_rel_caster
-        } else if sun_caster_path.exists() {
-            sun_caster_path
+        let caster_tex_id = if let Some(id) = variant.caster_tex_ids[sun_rel] {
+            id
         } else {
-            asset_dir.join("sun_sdf_16bit.ktx2")
+            let per_rel_caster = asset_dir.join(format!("sun_caster_{sun_rel}.ktx2"));
+            let sun_caster_path = asset_dir.join("sun_caster.ktx2");
+            let sun_tex_path = if per_rel_caster.exists() {
+                per_rel_caster
+            } else if sun_caster_path.exists() {
+                sun_caster_path
+            } else {
+                asset_dir.join("sun_sdf_16bit.ktx2")
+            };
+            Self::ensure_cached_texture(
+                &mut self.textures,
+                &mut variant.caster_tex_ids[sun_rel],
+                context,
+                commands,
+                &sun_tex_path,
+                Format::R8G8_UNORM,
+                &[0, 0],
+            )?
         };
-        let caster_tex_id = Self::ensure_cached_texture(
-            &mut self.textures,
-            &mut variant.caster_tex_ids[sun_rel],
-            context,
-            commands,
-            &sun_tex_path,
-            Format::R8G8_UNORM,
-            &[0, 0],
-        )?;
         Ok((caster_tex_id, sun_meta))
     }
 
@@ -1028,28 +1037,46 @@ impl HexRenderer {
         variant_idx: usize,
         yaw_idx: usize,
     ) -> Result<ResolvedProjTextures> {
+        let yaw_state = &self.variants[variant_idx].yaws[yaw_idx];
+        if let (Some(albedo_id), Some(height_id), Some(meta)) =
+            (yaw_state.albedo_id, yaw_state.height_id, yaw_state.meta)
+        {
+            return Ok(ResolvedProjTextures {
+                albedo_id,
+                height_id,
+                meta,
+            });
+        }
         let meta = self.ensure_yaw_meta(variant_idx, yaw_idx);
         let yaw = yaw_idx * 60;
         let asset_dir = self.asset_root.join(TILE_VARIANT_DIRS[variant_idx]);
         let yaw_state = &mut self.variants[variant_idx].yaws[yaw_idx];
-        let albedo_id = Self::ensure_cached_texture(
-            &mut self.textures,
-            &mut yaw_state.albedo_id,
-            context,
-            commands,
-            &asset_dir.join(format!("{yaw}_albedo.ktx2")),
-            Format::R8G8B8A8_SRGB,
-            &[76, 130, 88, 255],
-        )?;
-        let height_id = Self::ensure_cached_texture(
-            &mut self.textures,
-            &mut yaw_state.height_id,
-            context,
-            commands,
-            &asset_dir.join(format!("{yaw}_height.ktx2")),
-            Format::R8_UNORM,
-            &[0],
-        )?;
+        let albedo_id = if let Some(id) = yaw_state.albedo_id {
+            id
+        } else {
+            Self::ensure_cached_texture(
+                &mut self.textures,
+                &mut yaw_state.albedo_id,
+                context,
+                commands,
+                &asset_dir.join(format!("{yaw}_albedo.ktx2")),
+                Format::R8G8B8A8_SRGB,
+                &[76, 130, 88, 255],
+            )?
+        };
+        let height_id = if let Some(id) = yaw_state.height_id {
+            id
+        } else {
+            Self::ensure_cached_texture(
+                &mut self.textures,
+                &mut yaw_state.height_id,
+                context,
+                commands,
+                &asset_dir.join(format!("{yaw}_height.ktx2")),
+                Format::R8_UNORM,
+                &[0],
+            )?
+        };
         Ok(ResolvedProjTextures {
             albedo_id,
             height_id,
@@ -1065,31 +1092,63 @@ impl HexRenderer {
         yaw_idx: usize,
         sun_rel: usize,
     ) -> Result<ResolvedTileTextures> {
+        let yaw_state = &self.variants[variant_idx].yaws[yaw_idx];
+        if let (
+            Some(albedo_id),
+            Some(normal_id),
+            Some(height_id),
+            Some(shadow_id),
+            Some(meta),
+            Some(_),
+        ) = (
+            yaw_state.albedo_id,
+            yaw_state.normal_id,
+            yaw_state.height_id,
+            yaw_state.shadow_ids[sun_rel],
+            yaw_state.meta,
+            yaw_state.foliage_mips.as_ref(),
+        ) {
+            return Ok(ResolvedTileTextures {
+                albedo_id,
+                normal_id,
+                height_id,
+                shadow_id,
+                meta,
+            });
+        }
         let proj = self.ensure_proj_textures(context, commands, variant_idx, yaw_idx)?;
         let yaw = yaw_idx * 60;
         let asset_dir = self.asset_root.join(TILE_VARIANT_DIRS[variant_idx]);
         let yaw_state = &mut self.variants[variant_idx].yaws[yaw_idx];
-        let normal_id = Self::ensure_cached_texture(
-            &mut self.textures,
-            &mut yaw_state.normal_id,
-            context,
-            commands,
-            &asset_dir.join(format!("{yaw}_normal.ktx2")),
-            Format::R8G8_UNORM,
-            &[128, 128],
-        )?;
-        let path = asset_dir.join(format!("{yaw}_shadow_{sun_rel}.ktx2"));
-        let legacy_shadow = asset_dir.join(format!("{yaw}_shadow.ktx2"));
-        let shadow_path = if path.exists() { &path } else { &legacy_shadow };
-        let shadow_id = Self::ensure_cached_texture(
-            &mut self.textures,
-            &mut yaw_state.shadow_ids[sun_rel],
-            context,
-            commands,
-            shadow_path,
-            Format::R8_UNORM,
-            &[255],
-        )?;
+        let normal_id = if let Some(id) = yaw_state.normal_id {
+            id
+        } else {
+            Self::ensure_cached_texture(
+                &mut self.textures,
+                &mut yaw_state.normal_id,
+                context,
+                commands,
+                &asset_dir.join(format!("{yaw}_normal.ktx2")),
+                Format::R8G8_UNORM,
+                &[128, 128],
+            )?
+        };
+        let shadow_id = if let Some(id) = yaw_state.shadow_ids[sun_rel] {
+            id
+        } else {
+            let path = asset_dir.join(format!("{yaw}_shadow_{sun_rel}.ktx2"));
+            let legacy_shadow = asset_dir.join(format!("{yaw}_shadow.ktx2"));
+            let shadow_path = if path.exists() { &path } else { &legacy_shadow };
+            Self::ensure_cached_texture(
+                &mut self.textures,
+                &mut yaw_state.shadow_ids[sun_rel],
+                context,
+                commands,
+                shadow_path,
+                Format::R8_UNORM,
+                &[255],
+            )?
+        };
         if yaw_state.foliage_mips.is_none() {
             let bin_path = asset_dir.join(format!("{yaw}_foliage.bin"));
             let mips = if bin_path.exists() {

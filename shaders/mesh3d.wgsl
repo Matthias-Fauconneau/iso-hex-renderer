@@ -193,13 +193,9 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location
     if (u.use_proj_sprites != 0u) {
         let uv_a = project_sprite_uv(in.local_world_pos, u.proj_sin_cos_a, in.proj_rect_a);
         let uv_b = project_sprite_uv(in.local_world_pos, u.proj_sin_cos_b, in.proj_rect_b);
-        let samp_a = textureSampleLevel(proj_textures[in.proj_tex_ids.x], proj_sampler, uv_a, 0.0);
-        let samp_b = textureSampleLevel(proj_textures[in.proj_tex_ids.y], proj_sampler, uv_b, 0.0);
-        var valid_a = uv_a.x >= 0.0 && uv_a.x <= 1.0 && uv_a.y >= 0.0 && uv_a.y <= 1.0;
-        var valid_b = uv_b.x >= 0.0 && uv_b.x <= 1.0 && uv_b.y >= 0.0 && uv_b.y <= 1.0;
+        let in_a = uv_a.x >= 0.0 && uv_a.x <= 1.0 && uv_a.y >= 0.0 && uv_a.y <= 1.0;
+        let in_b = uv_b.x >= 0.0 && uv_b.x <= 1.0 && uv_b.y >= 0.0 && uv_b.y <= 1.0;
         if (u.use_proj_sprites >= 2u) {
-            let h_a = textureSampleLevel(proj_textures[in.proj_height_ids.x], proj_sampler, uv_a, 0.0).r * sqrt(3.0);
-            let h_b = textureSampleLevel(proj_textures[in.proj_height_ids.y], proj_sampler, uv_b, 0.0).r * sqrt(3.0);
             let match_a = 1.0 - u.proj_blend;
             let match_b = u.proj_blend;
             var t_a = match_a;
@@ -212,24 +208,34 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location
                 w_a = t_a * t_a;
                 w_b = t_b * t_b;
             }
-            valid_a = valid_a && samp_a.a >= 0.9 && t_a > 0.0 && abs(h_a - in.local_world_pos.y) <= 0.03;
-            valid_b = valid_b && samp_b.a >= 0.9 && t_b > 0.0 && abs(h_b - in.local_world_pos.y) <= 0.03;
             var proj_sum = vec3<f32>(0.0);
             var proj_vis_sum = 0.0;
             var proj_w = 0.0;
-            if (valid_a) {
-                proj_sum = proj_sum + samp_a.rgb * w_a;
-                if (u.lighting_mode >= 2u) {
-                    proj_vis_sum = proj_vis_sum + textureSampleLevel(proj_textures[in.proj_shadow_ids.x], proj_sampler, uv_a, 0.0).r * w_a;
+            if (in_a && t_a > 0.0) {
+                let samp_a = textureSampleLevel(proj_textures[in.proj_tex_ids.x], proj_sampler, uv_a, 0.0);
+                if (samp_a.a >= 0.9) {
+                    let h_a = textureSampleLevel(proj_textures[in.proj_height_ids.x], proj_sampler, uv_a, 0.0).r * sqrt(3.0);
+                    if (abs(h_a - in.local_world_pos.y) <= 0.03) {
+                        proj_sum = proj_sum + samp_a.rgb * w_a;
+                        if (u.lighting_mode >= 2u) {
+                            proj_vis_sum = proj_vis_sum + textureSampleLevel(proj_textures[in.proj_shadow_ids.x], proj_sampler, uv_a, 0.0).r * w_a;
+                        }
+                        proj_w = proj_w + w_a;
+                    }
                 }
-                proj_w = proj_w + w_a;
             }
-            if (valid_b) {
-                proj_sum = proj_sum + samp_b.rgb * w_b;
-                if (u.lighting_mode >= 2u) {
-                    proj_vis_sum = proj_vis_sum + textureSampleLevel(proj_textures[in.proj_shadow_ids.y], proj_sampler, uv_b, 0.0).r * w_b;
+            if (in_b && t_b > 0.0) {
+                let samp_b = textureSampleLevel(proj_textures[in.proj_tex_ids.y], proj_sampler, uv_b, 0.0);
+                if (samp_b.a >= 0.9) {
+                    let h_b = textureSampleLevel(proj_textures[in.proj_height_ids.y], proj_sampler, uv_b, 0.0).r * sqrt(3.0);
+                    if (abs(h_b - in.local_world_pos.y) <= 0.03) {
+                        proj_sum = proj_sum + samp_b.rgb * w_b;
+                        if (u.lighting_mode >= 2u) {
+                            proj_vis_sum = proj_vis_sum + textureSampleLevel(proj_textures[in.proj_shadow_ids.y], proj_sampler, uv_b, 0.0).r * w_b;
+                        }
+                        proj_w = proj_w + w_b;
+                    }
                 }
-                proj_w = proj_w + w_b;
             }
             if (proj_w > 0.0) {
                 if (u.use_proj_sprites == 2u) {
@@ -242,8 +248,10 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location
                 }
             }
         } else {
-            valid_a = valid_a && samp_a.a >= 0.5;
-            valid_b = valid_b && samp_b.a >= 0.5;
+            let samp_a = textureSampleLevel(proj_textures[in.proj_tex_ids.x], proj_sampler, uv_a, 0.0);
+            let samp_b = textureSampleLevel(proj_textures[in.proj_tex_ids.y], proj_sampler, uv_b, 0.0);
+            let valid_a = in_a && samp_a.a >= 0.5;
+            let valid_b = in_b && samp_b.a >= 0.5;
             if (valid_a && valid_b) {
                 albedo = vec4<f32>(mix(samp_a.rgb, samp_b.rgb, u.proj_blend), 1.0);
                 if (u.lighting_mode >= 2u) {
