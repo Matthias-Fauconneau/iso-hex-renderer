@@ -116,7 +116,7 @@ fn apply_ground_decals(
     ddx: vec2<f32>,
     ddy: vec2<f32>,
 ) -> vec3<f32> {
-    let count = decal_slice >> 24u;
+    let count = (decal_slice >> 24u) & 0x7Fu;
     if (count == 0u || biome_weight <= 0.001) {
         return albedo_rgb;
     }
@@ -219,9 +219,17 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     let cos_yaw = cos(in.yaw_radians);
     let sin_yaw = sin(in.yaw_radians);
 
-    let color = shade_subpixel(in, in.uv, sun_dir_norm, cos_yaw, sin_yaw);
-    if (color.a < 0.125) {
-        discard;
+    let is_feature = (in.decal_slice & 0x80000000u) != 0u;
+    var color = shade_subpixel(in, in.uv, sun_dir_norm, cos_yaw, sin_yaw);
+    if (is_feature) {
+        if (color.a < 0.125) {
+            discard;
+        }
+    } else {
+        if (color.a < 0.5) {
+            discard;
+        }
+        color.a = 1.0;
     }
 
     let local_y = textureSampleLevel(textures[in.height_tex_id], linear_sampler, in.uv, 0.0).r * u.height_scale;

@@ -850,7 +850,12 @@ impl App {
                 height_tex_id: tex.height_id,
                 shadow_tex_id: tex.shadow_id,
                 biome_mask_tex_id: tex.biome_mask_id,
-                decal_slice: cell.decal_slice,
+                decal_slice: cell.decal_slice
+                    | if cell.variant_index >= FEATURE_VARIANT_START {
+                        0x8000_0000
+                    } else {
+                        0
+                    },
             });
         }
 
