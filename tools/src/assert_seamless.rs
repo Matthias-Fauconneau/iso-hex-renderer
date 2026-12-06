@@ -189,6 +189,7 @@ fn discover_tiles(directory: &Path) -> Vec<TileSpec> {
         ("db_20_double_bends", 36, 0),
         ("db_21_birdsfoot_delta", 42, 0),
         ("db_22_bend120", 5, 0),
+        ("db_23_half_plane_nick_both", 7, 27),
     ] {
         let db_path = directory.join(format!("{dname}.glb"));
         if db_path.is_file() {

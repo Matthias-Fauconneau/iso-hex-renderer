@@ -30,8 +30,8 @@ pub const HEX_DIRS: [(i32, i32); 6] = [
     (0, 1),
 ];
 
-/// Canonical `(edge_mask, vert_mask)` pairs at yaw = 0, indexed to match `TILE_VARIANT_DIRS[0..22]`.
-pub const CANONICAL_DUAL_BLOB_SPECS: [(u8, u8); 22] = [
+/// Canonical `(edge_mask, vert_mask)` pairs at yaw = 0, indexed to match `TILE_VARIANT_DIRS[0..23]`.
+pub const CANONICAL_DUAL_BLOB_SPECS: [(u8, u8); 23] = [
     (63, 63), // 0:  db_01_full_water (WWWWWW)
     (0, 0),   // 1:  db_02_full_land (LLLLLL)
     (7, 3),   // 2:  db_03_half_plane (LLLWWW)
@@ -53,7 +53,8 @@ pub const CANONICAL_DUAL_BLOB_SPECS: [(u8, u8); 22] = [
     (24, 8),  // 20: db_19_bifurcation_right (LLLWWL)
     (36, 0),  // 21: db_20_double_bends (LLWLLW)
     (42, 0),  // 22: db_21_birdsfoot_delta (LWLWLW)
-    (5, 0),   // 23: db_22_bend120 (LLLWLW)
+    (5, 0),   // 22: db_22_bend120 (LLLWLW)
+    (7, 27),  // 23: db_23_half_plane_nick_both (LLLWWW, both L-L vertices W)
 ];
 
 #[derive(Clone)]
@@ -99,6 +100,22 @@ pub fn ww_vertex_mask(edge_mask: u8) -> u8 {
         }
     }
     vm
+}
+
+/// Returns `true` if `(edge_mask, vert_mask)` matches an exact canonical tile in `CANONICAL_DUAL_BLOB_SPECS`.
+pub fn has_exact_dual_blob_variant(edge_mask: u8, vert_mask: u8) -> bool {
+    let e_target = edge_mask & 0b11_1111;
+    let v_target = vert_mask & 0b11_1111;
+    for &(e_canon, v_canon) in &CANONICAL_DUAL_BLOB_SPECS {
+        for yaw_index in 0..6 {
+            if rot6_left(e_canon, yaw_index) == e_target
+                && rot6_left(v_canon, yaw_index) == v_target
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Resolve a `(edge_mask, vert_mask)` pair to `(variant_index, yaw_index)` in the 23-tile Dual-Blob Set.

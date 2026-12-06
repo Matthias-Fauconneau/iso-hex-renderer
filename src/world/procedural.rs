@@ -4,7 +4,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    resolve_dual_blob_variant, ww_vertex_mask, HexCell, CANONICAL_DUAL_BLOB_SPECS, HEX_DIRS,
+    has_exact_dual_blob_variant, resolve_dual_blob_variant, ww_vertex_mask, HexCell,
+    CANONICAL_DUAL_BLOB_SPECS, HEX_DIRS,
 };
 use crate::renderer::{
     mesh3d::GLB_TO_WORLD_SCALE,
@@ -585,10 +586,10 @@ impl ProceduralWorld {
         mask
     }
 
-    fn corner_nick_mask(&self, q: i32, r: i32, edge_mask: u8) -> u8 {
+    fn raw_vert_mask(&self, q: i32, r: i32, edge_mask: u8) -> u8 {
         let (cx, cz) = hex_center_f64(q, r);
         let rv = 2.0 / 3.0f64.sqrt();
-        let mut vm = 0u8;
+        let mut vm = ww_vertex_mask(edge_mask);
         for v in 0..6 {
             let e0 = (edge_mask >> v) & 1 != 0;
             let e1 = (edge_mask >> ((v + 1) % 6)) & 1 != 0;
@@ -599,6 +600,33 @@ impl ProceduralWorld {
                 if self.is_water_at(vx, vz) {
                     vm |= 1 << v;
                 }
+            }
+        }
+        vm
+    }
+
+    fn corner_nick_mask(&self, q: i32, r: i32, edge_mask: u8) -> u8 {
+        let raw_vm = self.raw_vert_mask(q, r, edge_mask);
+        if !has_exact_dual_blob_variant(edge_mask, raw_vm) {
+            return 0;
+        }
+        let mut vm = 0u8;
+        let ww = ww_vertex_mask(edge_mask);
+        for v in 0..6 {
+            let bit = 1u8 << v;
+            if (raw_vm & bit) == 0 || (ww & bit) != 0 {
+                continue;
+            }
+            // Only keep this L-L water corner nick if both neighbors sharing corner `v` also
+            // resolve their full raw vertex mask without falling back to ww_vertex_mask.
+            let (dq0, dr0) = HEX_DIRS[v];
+            let (dq1, dr1) = HEX_DIRS[(v + 1) % 6];
+            let em0 = self.water_mask(q + dq0, r + dr0);
+            let em1 = self.water_mask(q + dq1, r + dr1);
+            if has_exact_dual_blob_variant(em0, self.raw_vert_mask(q + dq0, r + dr0, em0))
+                && has_exact_dual_blob_variant(em1, self.raw_vert_mask(q + dq1, r + dr1, em1))
+            {
+                vm |= bit;
             }
         }
         vm

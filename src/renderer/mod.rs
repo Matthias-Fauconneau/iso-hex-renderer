@@ -417,29 +417,29 @@ pub struct ResolvedTileTextures {
 }
 
 pub const WATER_VARIANT_INDEX: usize = 0;
-pub const FULL_LAND_VARIANTS: [usize; 3] = [1, 22, 23];
-pub const DEBUG_VARIANT_INDEX: usize = 24;
-pub const FEATURE_VARIANT_START: usize = 25;
-pub const ACACIA_FEATURE_START: usize = 25;
+pub const FULL_LAND_VARIANTS: [usize; 3] = [1, 23, 24];
+pub const DEBUG_VARIANT_INDEX: usize = 25;
+pub const FEATURE_VARIANT_START: usize = 26;
+pub const ACACIA_FEATURE_START: usize = 26;
 pub const ACACIA_FEATURE_COUNT: usize = 6;
-pub const MANGROVE_FEATURE_START: usize = 31;
+pub const MANGROVE_FEATURE_START: usize = 32;
 pub const MANGROVE_FEATURE_COUNT: usize = 6;
-pub const MANGROVE_BUSH_FEATURE_START: usize = 37;
+pub const MANGROVE_BUSH_FEATURE_START: usize = 38;
 pub const MANGROVE_BUSH_FEATURE_COUNT: usize = 4;
-pub const MANGROVE_ISLET_FEATURE_START: usize = 41;
+pub const MANGROVE_ISLET_FEATURE_START: usize = 42;
 pub const MANGROVE_ISLET_FEATURE_COUNT: usize = 3;
-pub const SCRUB_TREE_FEATURE_START: usize = 44;
+pub const SCRUB_TREE_FEATURE_START: usize = 45;
 pub const SCRUB_TREE_FEATURE_COUNT: usize = 4;
-pub const DEADWOOD_FEATURE_START: usize = 48;
+pub const DEADWOOD_FEATURE_START: usize = 49;
 pub const DEADWOOD_FEATURE_COUNT: usize = 4;
-pub const TUSSOCK_FEATURE_START: usize = 52;
+pub const TUSSOCK_FEATURE_START: usize = 53;
 pub const TUSSOCK_FEATURE_COUNT: usize = 4;
-pub const CORAL_OUTCROP_FEATURE_START: usize = 56;
+pub const CORAL_OUTCROP_FEATURE_START: usize = 57;
 pub const CORAL_OUTCROP_FEATURE_COUNT: usize = 4;
-pub const SALICORNIA_MAT_FEATURE_START: usize = 60;
+pub const SALICORNIA_MAT_FEATURE_START: usize = 61;
 pub const SALICORNIA_MAT_FEATURE_COUNT: usize = 4;
 
-pub const TILE_VARIANT_DIRS: [&str; 64] = [
+pub const TILE_VARIANT_DIRS: [&str; 65] = [
     "db_01_full_water",
     "db_02_full_land",
     "db_03_half_plane",
@@ -462,6 +462,7 @@ pub const TILE_VARIANT_DIRS: [&str; 64] = [
     "db_20_double_bends",
     "db_21_birdsfoot_delta",
     "db_22_bend120",
+    "db_23_half_plane_nick_both",
     "db_02b_full_land_grove",
     "db_02d_full_land_meadow",
     "debug_tile",
