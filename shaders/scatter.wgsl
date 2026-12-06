@@ -41,7 +41,9 @@ struct ScatterTile {
     prefix_end: u32,
     variant_yaw: u32,
     biome_mask_id: u32,
-    _pad_biome: vec3<u32>,
+    _pad_biome0: u32,
+    _pad_biome1: u32,
+    _pad_biome2: u32,
 };
 
 @group(0) @binding(0) var<uniform> u: ScatterUniforms;

@@ -1538,7 +1538,7 @@ impl Mesh3dRenderer {
                 })],
                 depth_attachment: Some(RenderingAttachmentInfo {
                     load_op: AttachmentLoadOp::Clear,
-                    store_op: AttachmentStoreOp::DontCare,
+                    store_op: AttachmentStoreOp::Store,
                     clear_value: Some(1.0f32.into()),
                     ..RenderingAttachmentInfo::new(depth_view)
                 }),
