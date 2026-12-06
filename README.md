@@ -56,10 +56,10 @@ Procedural `.glb` mangrove and river tiles are pre-baked into GPU-compressed `.k
 ./scripts/bake.fish assets/3d/*
 
 # Render a headless 1280x720 frame to output.png
-cargo run --release -- --mode shadowed
+cargo run --release -- --lighting shadowed
 
 # Launch interactive window (modes: albedo, diffuse-only, shadowed)
-cargo run --release -- --interactive --mode shadowed
+cargo run --release -- --interactive --lighting shadowed
 ```
 
 ### Controls (Interactive)

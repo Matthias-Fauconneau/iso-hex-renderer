@@ -19,7 +19,7 @@ Interactive controls:
 #[derive(Args, Debug, Clone)]
 pub struct AppConfig {
     /// Lighting mode
-    #[arg(long = "mode", value_enum, default_value_t = AppConfig::default().lighting_mode)]
+    #[arg(long = "lighting", value_enum, default_value_t = AppConfig::default().lighting_mode)]
     pub lighting_mode: LightingMode,
 
     /// Renderer backend

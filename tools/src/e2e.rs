@@ -80,7 +80,7 @@ const PARITY_CASES: &[ParityCase] = &[
         name: "debug_sprite_vs_3d_albedo",
         a_args: "--renderer sprite",
         b_args: "--renderer 3d --3d-shadow map",
-        common_args: "--debug-world --mode albedo --pan 0,120",
+        common_args: "--debug-world --lighting albedo --pan 0,120",
         max_pct_differ: 6.0,
         max_mae: 1.5,
     },
