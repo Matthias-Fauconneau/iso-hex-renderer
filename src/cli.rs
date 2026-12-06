@@ -101,8 +101,12 @@ impl Default for AppConfig {
 #[command(name = "iso-hex-renderer", after_help = INTERACTIVE_CONTROLS_HELP)]
 pub struct CliConfig {
     /// Launch interactive window (default: headless output.png)
-    #[arg(short = 'i', long)]
+    #[arg(short = 'i', long, conflicts_with = "headless")]
     pub interactive: bool,
+
+    /// Render a single headless frame to --output (default mode)
+    #[arg(long, conflicts_with = "interactive")]
+    pub headless: bool,
 
     /// List used tile variants after resolving the grid and exit
     #[arg(short = 'l', long)]
