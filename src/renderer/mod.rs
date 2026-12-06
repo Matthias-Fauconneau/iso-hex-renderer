@@ -269,9 +269,11 @@ pub struct ResolvedTileTextures {
 }
 
 pub const DENSE_VARIANT_OFFSET: usize = 14;
-pub const DEBUG_VARIANT_INDEX: usize = 28;
+pub const WATER_VARIANT_INDEX: usize = 28;
+pub const COAST_VARIANT_OFFSET: usize = 28;
+pub const DEBUG_VARIANT_INDEX: usize = 42;
 
-pub const TILE_VARIANT_DIRS: [&str; 29] = [
+pub const TILE_VARIANT_DIRS: [&str; 43] = [
     "tile_00_none",
     "tile_01_single",
     "tile_02_bend60",
@@ -300,6 +302,20 @@ pub const TILE_VARIANT_DIRS: [&str; 29] = [
     "dense_trans_11_quad_opp",
     "dense_trans_12_five",
     "dense_trans_13_six",
+    "water_00_open",
+    "coast_01_single",
+    "coast_02_bend60",
+    "coast_03_bend120",
+    "coast_04_straight",
+    "coast_05_tri_adj",
+    "coast_06_tri_asym_a",
+    "coast_07_tri_asym_b",
+    "coast_08_tri_sym",
+    "coast_09_quad_adj",
+    "coast_10_quad_skew",
+    "coast_11_quad_opp",
+    "coast_12_five",
+    "coast_13_six",
     "debug_tile",
 ];
 

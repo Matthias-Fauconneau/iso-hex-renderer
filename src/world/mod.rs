@@ -1,4 +1,7 @@
-use crate::renderer::{DEBUG_VARIANT_INDEX, DENSE_VARIANT_OFFSET, TILE_VARIANT_DIRS};
+use crate::renderer::{
+    COAST_VARIANT_OFFSET, DEBUG_VARIANT_INDEX, DENSE_VARIANT_OFFSET, TILE_VARIANT_DIRS,
+    WATER_VARIANT_INDEX,
+};
 use std::collections::HashSet;
 
 pub const DEFAULT_WORLD_RADIUS: i32 = 7;
@@ -113,7 +116,25 @@ pub fn build_river_grid(radius: i32) -> Vec<HexCell> {
     .into_iter()
     .collect();
 
-    // Dense mangrove groves (non-river tiles) with sparse-to-dense transitions around them
+    // Open water coastal bay in the NE
+    let water_coords: HashSet<(i32, i32)> = [
+        (3, 3),
+        (3, 4),
+        (4, 1),
+        (4, 2),
+        (4, 3),
+        (5, 0),
+        (5, 1),
+        (5, 2),
+        (6, 0),
+        (6, 1),
+        (7, -1),
+        (7, 0),
+    ]
+    .into_iter()
+    .collect();
+
+    // Dense mangrove groves (non-river, non-water tiles) with sparse-to-dense transitions around them
     let dense_coords: HashSet<(i32, i32)> = [
         // Upper-right dense grove
         (2, -1),
@@ -149,7 +170,7 @@ pub fn build_river_grid(radius: i32) -> Vec<HexCell> {
         (-1, -3),
     ]
     .into_iter()
-    .filter(|coord| !river_coords.contains(coord))
+    .filter(|coord| !river_coords.contains(coord) && !water_coords.contains(coord))
     .collect();
 
     let sqrt3 = 3.0f32.sqrt();
@@ -162,7 +183,9 @@ pub fn build_river_grid(radius: i32) -> Vec<HexCell> {
             let x = sqrt3 * (q as f32 + r as f32 * 0.5);
             let z = -1.5 * r as f32;
 
-            let (variant_index, yaw_index) = if river_coords.contains(&(q, r)) {
+            let (variant_index, yaw_index) = if water_coords.contains(&(q, r)) {
+                (WATER_VARIANT_INDEX, 0)
+            } else if river_coords.contains(&(q, r)) {
                 let mut mask = 0u8;
                 for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
                     if river_coords.contains(&(q + dq, r + dr)) {
@@ -170,24 +193,35 @@ pub fn build_river_grid(radius: i32) -> Vec<HexCell> {
                     }
                 }
                 resolve_river_variant(mask)
-            } else if dense_coords.contains(&(q, r)) {
-                // Pure dense mangrove tile with deterministic yaw variation
-                let yaw = ((q * 7 + r * 13).rem_euclid(6)) as usize;
-                (DENSE_VARIANT_OFFSET, yaw)
             } else {
-                // Sparse mangrove tile: transition along edges bordering dense mangrove neighbors
-                let mut dense_mask = 0u8;
+                let mut water_mask = 0u8;
                 for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
-                    if dense_coords.contains(&(q + dq, r + dr)) {
-                        dense_mask |= 1 << bit;
+                    if water_coords.contains(&(q + dq, r + dr)) {
+                        water_mask |= 1 << bit;
                     }
                 }
-                if dense_mask == 0 {
+                if water_mask != 0 {
+                    let (orbit_index, yaw_index) = resolve_river_variant(water_mask);
+                    (COAST_VARIANT_OFFSET + orbit_index, yaw_index)
+                } else if dense_coords.contains(&(q, r)) {
+                    // Pure dense mangrove tile with deterministic yaw variation
                     let yaw = ((q * 7 + r * 13).rem_euclid(6)) as usize;
-                    (0, yaw)
+                    (DENSE_VARIANT_OFFSET, yaw)
                 } else {
-                    let (orbit_index, yaw_index) = resolve_river_variant(dense_mask);
-                    (DENSE_VARIANT_OFFSET + orbit_index, yaw_index)
+                    // Sparse mangrove tile: transition along edges bordering dense mangrove neighbors
+                    let mut dense_mask = 0u8;
+                    for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
+                        if dense_coords.contains(&(q + dq, r + dr)) {
+                            dense_mask |= 1 << bit;
+                        }
+                    }
+                    if dense_mask == 0 {
+                        let yaw = ((q * 7 + r * 13).rem_euclid(6)) as usize;
+                        (0, yaw)
+                    } else {
+                        let (orbit_index, yaw_index) = resolve_river_variant(dense_mask);
+                        (DENSE_VARIANT_OFFSET + orbit_index, yaw_index)
+                    }
                 }
             };
 
@@ -320,7 +354,15 @@ mod tests {
         assert!(cells.iter().all(|c| c.variant_index < TILE_VARIANT_DIRS.len()));
         assert!(cells.iter().any(|c| c.variant_index == 0));
         assert!(cells.iter().any(|c| c.variant_index == DENSE_VARIANT_OFFSET));
-        assert!(cells.iter().any(|c| c.variant_index > DENSE_VARIANT_OFFSET));
+        assert!(cells
+            .iter()
+            .any(|c| c.variant_index > DENSE_VARIANT_OFFSET && c.variant_index < WATER_VARIANT_INDEX));
+
+        let full_cells = build_river_grid(DEFAULT_WORLD_RADIUS);
+        assert!(full_cells.iter().any(|c| c.variant_index == WATER_VARIANT_INDEX));
+        assert!(full_cells
+            .iter()
+            .any(|c| c.variant_index > COAST_VARIANT_OFFSET && c.variant_index < DEBUG_VARIANT_INDEX));
 
         let summary = summarize_used_tiles(&cells);
         let total_counted: usize = summary.iter().map(|s| s.count).sum();
