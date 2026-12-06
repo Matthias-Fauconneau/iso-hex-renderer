@@ -29,11 +29,12 @@ Quick reference for axis signs, Y-flips, rotations, and shadow/projection transf
   sx = px_per_world * wx                                        (px_per_world = tile_px / sqrt(3))
   sy = (px_per_world * sin(pitch)) * wz + (px_per_world * cos(pitch)) * wy
   ```
-- **Vulkan NDC**: `clip_pos.x in [-1, 1]` (left to right), `clip_pos.y in [-1, 1]` (**`-1` = top / `uv.y = 0`, `+1` = bottom / `uv.y = 1`**), `clip_pos.z in [0, 1]` (near to far). Always verify render-target Y against `textureSampleLevel` UV (`uv.y = 0` top): `shadow_pass.wgsl` uses `1.0 - shadow_uv.y * 2.0` only because `shadow_uv.y` is already oriented to match its target convention, whereas flipping `clip_pos.y` directly inverts top/bottom.
-- **Vertical pan (`cam_off_px[1]`)**: `+cam_off_px[1]` moves the rendered world **up** on screen (`-y` in screen pixels? Note: `hex_tile.wgsl` and `build_iso_ortho_view_proj` both apply `+cam_off_px[1]` in `ndc.y`, while `scatter.wgsl` applies `-u.camera_offset.y` directly in pixel space):
-  - `shaders/hex_tile.wgsl` (`sprite`): `pixel_pos = screen_pos - camera_offset`, `ndc.y = -pixel_pos.y * (2 / height)` -> `+cam_off_px[1]` in `ndc.y`.
-  - `build_iso_ortho_view_proj` (`3d` / `impostor`): `view[3][1] = +cam_off_px[1] / px_per_world` -> `+cam_off_px[1]` in `clip_y`.
-  - `shaders/scatter.wgsl` (`scatter`): `dst_px.y = screen_pos.y - u.camera_offset.y + vp_half.y` with `scatter_cam_off[1] = +(cam_off_px[1] * sy_scale)`.
+- **Vulkan NDC vs. WGSL `clip_pos.y`**: In Vulkan NDC, `clip_pos.y = -1` is top (`uv.y = 0`) and `+1` is bottom (`uv.y = 1`). Because `build.rs` compiles WGSL with `naga::back::spv::Options::default()`, Naga flips `clip_pos.y` in SPIR-V (`+1` in WGSL becomes `-1` in Vulkan NDC = **top** of screen). Always verify render-target Y against `textureSampleLevel` UV (`uv.y = 0` top): `shadow_pass.wgsl` uses `1.0 - shadow_uv.y * 2.0` only because `shadow_uv.y` is already oriented to match its target convention, whereas flipping WGSL `clip_pos.y` directly inverts top/bottom.
+- **Vertical pan (`cam_off_px[1]`)**:
+  - Semantic: `+cam_off_px[1]` shifts the camera downward relative to the world, causing rendered geometry to move **up** on screen (`-y` screen displacement).
+  - `shaders/hex_tile.wgsl` (`sprite`): `pixel_pos = screen_pos - camera_offset`, `ndc.y = -pixel_pos.y * (2 / height)` -> adds `+cam_off_px[1] * (2 / height)` in pre-Naga WGSL `ndc.y` (upward on screen after Naga's SPIR-V Y-flip).
+  - `build_iso_ortho_view_proj` (`3d` / `impostor`): `view[3][1] = +cam_off_px[1] / px_per_world` -> adds `+cam_off_px[1] * (2 / height)` in pre-Naga WGSL `clip_y` (upward on screen after Naga's SPIR-V Y-flip).
+  - `shaders/scatter.wgsl` (`scatter`): `dst_px.y = screen_pos.y - u.camera_offset.y + vp_half.y` with `scatter_cam_off[1] = +(cam_off_px[1] * sy_scale)` (screen-pixel space, `0` at top).
 
 ## 4. Sun Direction & Shadow Buffer
 
