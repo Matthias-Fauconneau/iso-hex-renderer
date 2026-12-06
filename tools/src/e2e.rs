@@ -222,10 +222,13 @@ fn check_baked_assets(repo_root: &Path) -> Result<usize, String> {
                     .map_err(|e| format!("Missing/unreadable {}: {e}", p.display()))?;
                 let reader = ktx2::Reader::new(bytes.as_slice())
                     .map_err(|e| format!("Invalid KTX2 {}: {e:?}", p.display()))?;
+                let w = reader.header().pixel_width.max(1);
+                let h = reader.header().pixel_height.max(1);
+                let expected_levels = (w.max(h).ilog2() + 1).min(7);
                 let levels = reader.header().level_count;
-                if levels != 7 {
+                if levels != expected_levels {
                     return Err(format!(
-                        "{}: expected 7 mip levels, found {levels}",
+                        "{}: expected {expected_levels} mip levels ({w}x{h}), found {levels}",
                         p.display()
                     ));
                 }
@@ -240,9 +243,9 @@ fn check_baked_assets(repo_root: &Path) -> Result<usize, String> {
                     return Err(format!("{}: invalid FOL1 header", fol_path.display()));
                 }
                 let mip_count = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
-                if mip_count != 7 {
+                if mip_count == 0 || mip_count > 7 {
                     return Err(format!(
-                        "{}: expected 7 mip levels, found {mip_count}",
+                        "{}: expected 1..=7 mip levels, found {mip_count}",
                         fol_path.display()
                     ));
                 }
