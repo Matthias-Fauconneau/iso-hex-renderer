@@ -201,6 +201,7 @@ pub struct ScatterUniforms {
     pub cos_pitch: f32,
     pub has_impostor_depth: u32,
     pub shadow_flags: u32,
+    pub caster_rot_sin_cos: [f32; 2],
 }
 
 #[repr(C)]
@@ -295,15 +296,26 @@ pub const TILE_VARIANT_DIRS: [&str; 29] = [
 
 struct ScatterBuffers {
     extent: [u32; 2],
-    depth: Subbuffer<[u32]>,
-    color: Subbuffer<[u32]>,
+    buf: Subbuffer<[u32]>,
+}
+
+struct CachedCasterShadow {
+    cov_min_wx: f32,
+    cov_max_wx: f32,
+    cov_min_wz: f32,
+    cov_max_wz: f32,
+    world_to_shadow_uv: [f32; 4],
+    shadow_size: [u32; 2],
+    view_angle_bits: u32,
+    sun_dir_bits: [u32; 3],
+    px_per_world_bits: u32,
+    scene_key: u64,
 }
 
 pub struct HexRenderer {
     shadow_pipeline: Arc<GraphicsPipeline>,
     hex_pipeline: Arc<GraphicsPipeline>,
-    scatter_depth_pipeline: Arc<ComputePipeline>,
-    scatter_color_pipeline: Arc<ComputePipeline>,
+    scatter_pipeline: Arc<ComputePipeline>,
     resolve_pipeline: Arc<GraphicsPipeline>,
     quad_vb: Subbuffer<[QuadCornerVertex]>,
     quad_ib: Subbuffer<[u16]>,
@@ -315,6 +327,7 @@ pub struct HexRenderer {
     cached_shadow_set1: RefCell<Option<(usize, Arc<DescriptorSet>)>>,
     cached_hex_set1: RefCell<Option<((usize, usize), Arc<DescriptorSet>)>>,
     cached_scatter_set1: RefCell<Option<((usize, usize, usize), Arc<DescriptorSet>)>>,
+    cached_caster_shadow: RefCell<Option<CachedCasterShadow>>,
     foliage_points_cpu: Vec<u32>,
     foliage_points_buf: RefCell<Option<Subbuffer<[u32]>>>,
     foliage_buf_dirty: std::cell::Cell<bool>,
@@ -632,8 +645,7 @@ impl HexRenderer {
         )?;
 
         let scatter_module = load_spv_module(device, include_bytes!(concat!(env!("OUT_DIR"), "/scatter.spv")))?;
-        let scatter_depth_cs = scatter_module.entry_point("scatter_depth").unwrap();
-        let scatter_color_cs = scatter_module.entry_point("scatter_color").unwrap();
+        let scatter_cs = scatter_module.entry_point("scatter_main").unwrap();
         let scatter_set0 = DescriptorSetLayout::new(
             device,
             &DescriptorSetLayoutCreateInfo {
@@ -655,11 +667,6 @@ impl HexRenderer {
                     },
                     DescriptorSetLayoutBinding {
                         binding: 3,
-                        stages: ShaderStages::COMPUTE,
-                        ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
-                    },
-                    DescriptorSetLayoutBinding {
-                        binding: 4,
                         stages: ShaderStages::COMPUTE,
                         ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
                     },
@@ -704,19 +711,11 @@ impl HexRenderer {
                 ..default()
             },
         )?;
-        let scatter_depth_pipeline = ComputePipeline::new(
+        let scatter_pipeline = ComputePipeline::new(
             device,
             None,
             &ComputePipelineCreateInfo::new(
-                PipelineShaderStageCreateInfo::new(&scatter_depth_cs),
-                &scatter_layout,
-            ),
-        )?;
-        let scatter_color_pipeline = ComputePipeline::new(
-            device,
-            None,
-            &ComputePipelineCreateInfo::new(
-                PipelineShaderStageCreateInfo::new(&scatter_color_cs),
+                PipelineShaderStageCreateInfo::new(&scatter_cs),
                 &scatter_layout,
             ),
         )?;
@@ -912,8 +911,7 @@ impl HexRenderer {
         Ok(Self {
             shadow_pipeline,
             hex_pipeline,
-            scatter_depth_pipeline,
-            scatter_color_pipeline,
+            scatter_pipeline,
             resolve_pipeline,
             quad_vb,
             quad_ib,
@@ -925,6 +923,7 @@ impl HexRenderer {
             cached_shadow_set1: RefCell::new(None),
             cached_hex_set1: RefCell::new(None),
             cached_scatter_set1: RefCell::new(None),
+            cached_caster_shadow: RefCell::new(None),
             foliage_points_cpu: vec![0u32],
             foliage_points_buf: RefCell::new(None),
             foliage_buf_dirty: std::cell::Cell::new(true),
@@ -1441,6 +1440,111 @@ impl HexRenderer {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn cached_caster_shadow(
+        &self,
+        width: f32,
+        height: f32,
+        px_per_world: f32,
+        sin_pitch: f32,
+        cos_pitch: f32,
+        cam_off_px: [f32; 2],
+        view_angle: f32,
+        sun_dir: [f32; 3],
+        scene_key: u64,
+    ) -> Option<([f32; 4], [u32; 2], Arc<ImageView>)> {
+        let ppw = px_per_world.max(1e-4);
+        let ppw_z = (ppw * sin_pitch).max(1e-4);
+        let cam_wx = cam_off_px[0] / ppw;
+        let cam_wz = cam_off_px[1] / ppw_z;
+        let half_w = 0.5 * width / ppw;
+        let half_h = 0.5 * height / ppw_z;
+        let cos30 = 3.0f32.sqrt() * 0.5;
+        let sin30 = 0.5f32;
+        let rot_half_w = half_w * cos30 + half_h * sin30;
+        let rot_half_h = half_w * sin30 + half_h * cos30;
+        let height_ext_z = 1.5 * cos_pitch / sin_pitch.max(1e-4);
+        let pad = 2.0f32;
+        let req_min_wx = cam_wx - rot_half_w - pad;
+        let req_max_wx = cam_wx + rot_half_w + pad;
+        let req_min_wz = cam_wz - rot_half_h - height_ext_z - pad;
+        let req_max_wz = cam_wz + rot_half_h + pad;
+
+        let slot = self.cached_caster_shadow.borrow();
+        let c = slot.as_ref()?;
+        let sun_bits = sun_dir.map(f32::to_bits);
+        if c.view_angle_bits == view_angle.to_bits()
+            && c.sun_dir_bits == sun_bits
+            && c.px_per_world_bits == px_per_world.to_bits()
+            && c.scene_key == scene_key
+            && req_min_wx >= c.cov_min_wx
+            && req_max_wx <= c.cov_max_wx
+            && req_min_wz >= c.cov_min_wz
+            && req_max_wz <= c.cov_max_wz
+        {
+            Some((
+                c.world_to_shadow_uv,
+                c.shadow_size,
+                self.shadow_buffer.borrow().clone(),
+            ))
+        } else {
+            None
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_caster_shadow_bounds(
+        &self,
+        width: f32,
+        height: f32,
+        px_per_world: f32,
+        sin_pitch: f32,
+        cos_pitch: f32,
+        cam_off_px: [f32; 2],
+        view_angle: f32,
+        sun_dir: [f32; 3],
+        scene_key: u64,
+    ) -> ([f32; 4], [u32; 2]) {
+        const PAN_PAD: f32 = 3.0;
+        let ppw = px_per_world.max(1e-4);
+        let ppw_z = (ppw * sin_pitch).max(1e-4);
+        let cam_wx = cam_off_px[0] / ppw;
+        let cam_wz = cam_off_px[1] / ppw_z;
+        let half_w = 0.5 * width / ppw;
+        let half_h = 0.5 * height / ppw_z;
+        let cos30 = 3.0f32.sqrt() * 0.5;
+        let sin30 = 0.5f32;
+        let rot_half_w = half_w * cos30 + half_h * sin30;
+        let rot_half_h = half_w * sin30 + half_h * cos30;
+        let height_ext_z = 1.5 * cos_pitch / sin_pitch.max(1e-4);
+        let pad = 2.0f32 + PAN_PAD;
+
+        let min_wx = cam_wx - rot_half_w - pad;
+        let max_wx = cam_wx + rot_half_w + pad;
+        let min_wz = cam_wz - rot_half_h - height_ext_z - pad;
+        let max_wz = cam_wz + rot_half_h + pad;
+
+        let ([cx, cz], [span_x, span_z], shadow_size) =
+            snap_shadow_bounds([min_wx, min_wz], [max_wx, max_wz], [ppw, ppw_z]);
+
+        let inv_x = 1.0 / span_x;
+        let inv_z = 1.0 / span_z;
+        let world_to_shadow_uv = [inv_x, inv_z, 0.5 - cx * inv_x, 0.5 - cz * inv_z];
+        *self.cached_caster_shadow.borrow_mut() = Some(CachedCasterShadow {
+            cov_min_wx: cx - 0.5 * span_x,
+            cov_max_wx: cx + 0.5 * span_x,
+            cov_min_wz: cz - 0.5 * span_z,
+            cov_max_wz: cz + 0.5 * span_z,
+            world_to_shadow_uv,
+            shadow_size,
+            view_angle_bits: view_angle.to_bits(),
+            sun_dir_bits: sun_dir.map(f32::to_bits),
+            px_per_world_bits: px_per_world.to_bits(),
+            scene_key,
+        });
+        (world_to_shadow_uv, shadow_size)
+    }
+
     pub fn render_caster_shadows(
         &self,
         context: &Context,
@@ -1494,36 +1598,32 @@ impl HexRenderer {
         let sh = sh.max(1);
         let pixel_count = (sw * sh) as u64;
 
-        let (depth_buf, color_buf) = {
+        let scatter_buf = {
             let mut slot = self.scatter_buffers.borrow_mut();
             let needs_new = slot.as_ref().is_none_or(|b| b.extent != [sw, sh]);
             if needs_new {
-                let make_buf = || {
-                    Buffer::new_slice::<u32>(
-                        &context.memory_allocator,
-                        &BufferCreateInfo {
-                            usage: BufferUsage::STORAGE_BUFFER | BufferUsage::TRANSFER_DST,
-                            ..default()
-                        },
-                        &AllocationCreateInfo {
-                            memory_type_filter: MemoryTypeFilter::PREFER_DEVICE,
-                            ..default()
-                        },
-                        pixel_count,
-                    )
-                };
+                let buf = Buffer::new_slice::<u32>(
+                    &context.memory_allocator,
+                    &BufferCreateInfo {
+                        usage: BufferUsage::STORAGE_BUFFER | BufferUsage::TRANSFER_DST,
+                        ..default()
+                    },
+                    &AllocationCreateInfo {
+                        memory_type_filter: MemoryTypeFilter::PREFER_DEVICE,
+                        ..default()
+                    },
+                    pixel_count * 2,
+                )?;
                 *slot = Some(ScatterBuffers {
                     extent: [sw, sh],
-                    depth: make_buf()?,
-                    color: make_buf()?,
+                    buf,
                 });
             }
-            let b = slot.as_ref().unwrap();
-            (b.depth.clone(), b.color.clone())
+            slot.as_ref().unwrap().buf.clone()
         };
 
         let depth_view_ref = impostor_depth.unwrap_or(&self.dummy_depth);
-        let scatter_layouts = self.scatter_depth_pipeline.layout().set_layouts();
+        let scatter_layouts = self.scatter_pipeline.layout().set_layouts();
         let scatter_key = (
             self.textures.len(),
             Arc::as_ptr(&shadow_view) as usize,
@@ -1563,9 +1663,7 @@ impl HexRenderer {
             }
         };
 
-        commands
-            .fill_buffer(depth_buf.clone(), u32::MAX)?
-            .fill_buffer(color_buf.clone(), 0u32)?;
+        commands.fill_buffer(scatter_buf.clone(), u32::MAX)?;
 
         let foliage_buf = {
             let mut slot = self.foliage_points_buf.borrow_mut();
@@ -1655,21 +1753,13 @@ impl HexRenderer {
                     WriteDescriptorSet::buffer(
                         2,
                         &DescriptorBufferInfo {
-                            buffer: Some(depth_buf.buffer()),
-                            offset: depth_buf.offset(),
+                            buffer: Some(scatter_buf.buffer()),
+                            offset: scatter_buf.offset(),
                             range: None,
                         },
                     ),
                     WriteDescriptorSet::buffer(
                         3,
-                        &DescriptorBufferInfo {
-                            buffer: Some(color_buf.buffer()),
-                            offset: color_buf.offset(),
-                            range: None,
-                        },
-                    ),
-                    WriteDescriptorSet::buffer(
-                        4,
                         &DescriptorBufferInfo {
                             buffer: Some(foliage_buf.buffer()),
                             offset: foliage_buf.offset(),
@@ -1685,28 +1775,13 @@ impl HexRenderer {
         let pass_a = prepare_pass(uniforms_a, tiles_a)?;
         let pass_b = prepare_pass(uniforms_b, tiles_b)?;
 
-        // Combined depth pre-pass for both bracketing yaws
+        // Single-pass 64-bit atomicMin scatter for both bracketing yaws
         for pass in [&pass_a, &pass_b].into_iter().flatten() {
             commands
-                .bind_pipeline_compute(self.scatter_depth_pipeline.clone())?
+                .bind_pipeline_compute(self.scatter_pipeline.clone())?
                 .bind_descriptor_sets(
                     PipelineBindPoint::Compute,
-                    self.scatter_depth_pipeline.layout().clone(),
-                    0,
-                    (pass.0.clone(), scatter_set1.clone()),
-                )?;
-            unsafe {
-                commands.dispatch(pass.1)?;
-            }
-        }
-
-        // Combined color pass for both bracketing yaws
-        for pass in [&pass_a, &pass_b].into_iter().flatten() {
-            commands
-                .bind_pipeline_compute(self.scatter_color_pipeline.clone())?
-                .bind_descriptor_sets(
-                    PipelineBindPoint::Compute,
-                    self.scatter_color_pipeline.layout().clone(),
+                    self.scatter_pipeline.layout().clone(),
                     0,
                     (pass.0.clone(), scatter_set1.clone()),
                 )?;
@@ -1737,8 +1812,8 @@ impl HexRenderer {
                 WriteDescriptorSet::buffer(
                     1,
                     &DescriptorBufferInfo {
-                        buffer: Some(color_buf.buffer()),
-                        offset: color_buf.offset(),
+                        buffer: Some(scatter_buf.buffer()),
+                        offset: scatter_buf.offset(),
                         range: None,
                     },
                 ),

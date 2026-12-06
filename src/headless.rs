@@ -60,6 +60,10 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
             }],
             enabled_features: &DeviceFeatures {
                 dynamic_rendering: true,
+                multi_draw_indirect: true,
+                draw_indirect_first_instance: true,
+                shader_int64: true,
+                shader_buffer_int64_atomics: true,
                 ..default()
             },
             ..default()

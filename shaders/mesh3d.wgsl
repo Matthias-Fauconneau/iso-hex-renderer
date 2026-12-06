@@ -23,13 +23,12 @@ struct Mesh3dUniforms {
     use_proj_sprites: u32,
 };
 
-struct Mesh3dPush {
-    node_model: mat4x4<f32>,
+struct Mesh3dMaterial {
     base_color: vec4<f32>,
     alpha_cutoff: f32,
     is_masked: u32,
-    _pad0: u32,
-    _pad1: u32,
+    tex_id: u32,
+    _pad: u32,
 };
 
 @group(0) @binding(0) var<uniform> u: Mesh3dUniforms;
@@ -39,9 +38,9 @@ struct Mesh3dPush {
 @group(1) @binding(3) var caster_shadow_sampler: sampler;
 @group(1) @binding(4) var proj_textures: binding_array<texture_2d<f32>, 2048>;
 @group(1) @binding(5) var proj_sampler: sampler;
-@group(2) @binding(0) var base_color_tex: texture_2d<f32>;
+@group(2) @binding(0) var base_color_textures: binding_array<texture_2d<f32>, 256>;
 @group(2) @binding(1) var base_color_sampler: sampler;
-@group(2) @binding(2) var<uniform> pc: Mesh3dPush;
+@group(2) @binding(2) var<storage, read> materials: array<Mesh3dMaterial>;
 
 struct VertexInput {
     @location(0) position: vec3<f32>,
@@ -55,6 +54,7 @@ struct VertexInput {
     @location(8) proj_rect_b: vec4<f32>,
     @location(9) proj_height_ids: vec2<u32>,
     @location(10) proj_shadow_ids: vec2<u32>,
+    @location(11) mat_id: u32,
 };
 
 struct VertexOutput {
@@ -70,6 +70,7 @@ struct VertexOutput {
     @location(8) @interpolate(flat) proj_rect_b: vec4<f32>,
     @location(9) @interpolate(flat) proj_height_ids: vec2<u32>,
     @location(10) @interpolate(flat) proj_shadow_ids: vec2<u32>,
+    @location(11) @interpolate(flat) mat_id: u32,
 };
 
 fn rotate_y(v: vec3<f32>, cos_yaw: f32, sin_yaw: f32) -> vec3<f32> {
@@ -81,20 +82,18 @@ fn rotate_y(v: vec3<f32>, cos_yaw: f32, sin_yaw: f32) -> vec3<f32> {
 }
 
 fn compute_world(in: VertexInput) -> vec3<f32> {
-    let local_p = (pc.node_model * vec4<f32>(in.position, 1.0)).xyz;
     let c = cos(in.inst_yaw_radians);
     let s = sin(in.inst_yaw_radians);
-    return rotate_y(local_p, c, s) * u.glb_to_world + in.inst_world_pos;
+    return rotate_y(in.position, c, s) * u.glb_to_world + in.inst_world_pos;
 }
 
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     let world_pos = compute_world(in);
-    let local_n = (pc.node_model * vec4<f32>(in.normal, 0.0)).xyz;
     let c = cos(in.inst_yaw_radians);
     let s = sin(in.inst_yaw_radians);
-    let world_n = normalize(rotate_y(local_n, c, s));
+    let world_n = normalize(rotate_y(in.normal, c, s));
 
     out.clip_pos = u.view_proj * vec4<f32>(world_pos, 1.0);
     out.world_normal = world_n;
@@ -108,6 +107,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.proj_rect_b = in.proj_rect_b;
     out.proj_height_ids = in.proj_height_ids;
     out.proj_shadow_ids = in.proj_shadow_ids;
+    out.mat_id = in.mat_id;
     return out;
 }
 
@@ -127,14 +127,16 @@ fn vs_shadow(in: VertexInput) -> VertexOutput {
     out.proj_rect_b = in.proj_rect_b;
     out.proj_height_ids = in.proj_height_ids;
     out.proj_shadow_ids = in.proj_shadow_ids;
+    out.mat_id = in.mat_id;
     return out;
 }
 
 @fragment
 fn fs_shadow_depth(in: VertexOutput) {
-    let tex = textureSample(base_color_tex, base_color_sampler, in.uv);
-    let alpha = tex.a * pc.base_color.a * in.vertex_color.a;
-    if (pc.is_masked != 0u && alpha < pc.alpha_cutoff) {
+    let mat = materials[in.mat_id];
+    let tex = textureSample(base_color_textures[mat.tex_id], base_color_sampler, in.uv);
+    let alpha = tex.a * mat.base_color.a * in.vertex_color.a;
+    if (mat.is_masked != 0u && alpha < mat.alpha_cutoff) {
         discard;
     }
 }
@@ -182,9 +184,10 @@ fn project_sprite_uv(local_p: vec3<f32>, rot_sc: vec2<f32>, rect: vec4<f32>) -> 
 
 @fragment
 fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
-    let tex = textureSample(base_color_tex, base_color_sampler, in.uv);
-    var albedo = tex * pc.base_color * in.vertex_color;
-    if (pc.is_masked != 0u && albedo.a < pc.alpha_cutoff) {
+    let mat = materials[in.mat_id];
+    let tex = textureSample(base_color_textures[mat.tex_id], base_color_sampler, in.uv);
+    var albedo = tex * mat.base_color * in.vertex_color;
+    if (mat.is_masked != 0u && albedo.a < mat.alpha_cutoff) {
         discard;
     }
 

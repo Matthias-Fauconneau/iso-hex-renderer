@@ -4,7 +4,7 @@ struct ResolveUniforms {
 };
 
 @group(0) @binding(0) var<uniform> u: ResolveUniforms;
-@group(0) @binding(1) var<storage, read> color_buf: array<u32>;
+@group(0) @binding(1) var<storage, read> scatter_buf: array<u32>;
 
 struct VertexOutput {
     @builtin(position) clip_pos: vec4<f32>,
@@ -30,7 +30,10 @@ fn sample_buf(px: vec2<i32>) -> vec4<f32> {
         return vec4<f32>(0.0);
     }
     let idx = u32(px.y * w + px.x);
-    let c = unpack4x8unorm(color_buf[idx]);
+    if (scatter_buf[idx * 2u + 1u] == 0xFFFFFFFFu) {
+        return vec4<f32>(0.0);
+    }
+    let c = unpack4x8unorm(scatter_buf[idx * 2u]);
     if (c.a < 0.05) {
         return vec4<f32>(0.0);
     }

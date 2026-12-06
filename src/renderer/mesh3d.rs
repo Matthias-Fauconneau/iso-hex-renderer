@@ -16,7 +16,7 @@ use ui::{
 use vulkano::{
     buffer::{Buffer, BufferCreateInfo, IndexBuffer},
     command_buffer::{
-        CopyBufferToImageInfo, RenderingAttachmentInfo, RenderingInfo,
+        CopyBufferToImageInfo, DrawIndexedIndirectCommand, RenderingAttachmentInfo, RenderingInfo,
     },
     descriptor_set::{
         layout::{
@@ -65,6 +65,8 @@ pub struct Mesh3dVertex {
     pub uv: [f32; 2],
     #[format(R32G32B32A32_SFLOAT)]
     pub color: [f32; 4],
+    #[format(R32_UINT)]
+    pub mat_id: u32,
 }
 
 #[repr(C)]
@@ -113,21 +115,19 @@ pub struct Mesh3dUniforms {
 
 #[repr(C)]
 #[derive(Clone, Copy, BufferContents)]
-struct Mesh3dPush {
-    node_model: [[f32; 4]; 4],
+struct Mesh3dMaterial {
     base_color: [f32; 4],
     alpha_cutoff: f32,
     is_masked: u32,
-    _pad0: u32,
-    _pad1: u32,
+    tex_id: u32,
+    _pad: u32,
 }
 
 struct MeshPrimitive {
     first_index: u32,
     index_count: u32,
-    vertex_offset: i32,
+    vertex_offset: u32,
     double_sided: bool,
-    mat_ds: Arc<DescriptorSet>,
 }
 
 pub struct Mesh3dVariant {
@@ -170,6 +170,7 @@ pub struct Mesh3dRenderer {
     cached_set1: RefCell<Option<CachedSet1>>,
     merged_vb: Subbuffer<[Mesh3dVertex]>,
     merged_ib: Subbuffer<[u32]>,
+    mat_ds: Arc<DescriptorSet>,
     variants: Vec<Mesh3dVariant>,
 }
 
@@ -529,6 +530,7 @@ fn create_set_layouts(device: &Arc<Device>) -> Result<[Arc<DescriptorSetLayout>;
             bindings: &[
                 DescriptorSetLayoutBinding {
                     binding: 0,
+                    descriptor_count: 256,
                     stages: ShaderStages::FRAGMENT,
                     ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
                 },
@@ -539,8 +541,8 @@ fn create_set_layouts(device: &Arc<Device>) -> Result<[Arc<DescriptorSetLayout>;
                 },
                 DescriptorSetLayoutBinding {
                     binding: 2,
-                    stages: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
-                    ..DescriptorSetLayoutBinding::new(DescriptorType::UniformBuffer)
+                    stages: ShaderStages::FRAGMENT,
+                    ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
                 },
             ],
             ..default()
@@ -610,11 +612,11 @@ fn load_glb_variant(
     context: &Context,
     commands: &mut Commands,
     glb_path: &Path,
-    mat_layout: &Arc<DescriptorSetLayout>,
-    tex_sampler: &Arc<Sampler>,
     white_view: &Arc<ImageView>,
     merged_vertices: &mut Vec<Mesh3dVertex>,
     merged_indices: &mut Vec<u32>,
+    materials: &mut Vec<Mesh3dMaterial>,
+    base_textures: &mut Vec<Arc<ImageView>>,
 ) -> Result<Mesh3dVariant> {
     let (doc, buffers, images) = gltf::import(glb_path)?;
 
@@ -633,9 +635,6 @@ fn load_glb_variant(
         node: gltf::Node<'_>,
         parent: [[f32; 4]; 4],
         buffers: &[gltf::buffer::Data],
-        context: &Context,
-        mat_layout: &Arc<DescriptorSetLayout>,
-        tex_sampler: &Arc<Sampler>,
         tex_views: &[Arc<ImageView>],
         white_view: &Arc<ImageView>,
         primitives: &mut Vec<MeshPrimitive>,
@@ -643,6 +642,8 @@ fn load_glb_variant(
         bounds_max: &mut [f32; 3],
         merged_vertices: &mut Vec<Mesh3dVertex>,
         merged_indices: &mut Vec<u32>,
+        materials: &mut Vec<Mesh3dMaterial>,
+        base_textures: &mut Vec<Arc<ImageView>>,
     ) -> Result<()> {
         let world = mat4_mul(parent, node.transform().matrix());
 
@@ -677,7 +678,37 @@ fn load_glb_variant(
                     .map(|ind| ind.into_u32().collect())
                     .unwrap_or_else(|| (0..positions.len() as u32).collect());
 
-                let vertex_offset = i32::try_from(merged_vertices.len())?;
+                let mat = prim.material();
+                let pbr = mat.pbr_metallic_roughness();
+                let tex_view = pbr
+                    .base_color_texture()
+                    .and_then(|t| tex_views.get(t.texture().source().index()))
+                    .unwrap_or(white_view);
+                let tex_id = if let Some(idx) = base_textures
+                    .iter()
+                    .position(|v| Arc::ptr_eq(v, tex_view))
+                {
+                    idx as u32
+                } else {
+                    let idx = base_textures.len();
+                    if idx >= 256 {
+                        return Err("Exceeded 256 base color textures in Mesh3dRenderer".into());
+                    }
+                    base_textures.push(tex_view.clone());
+                    idx as u32
+                };
+                let is_masked = mat.alpha_mode() == GltfAlphaMode::Mask;
+                let alpha_cutoff = mat.alpha_cutoff().unwrap_or(0.5);
+                let mat_id = materials.len() as u32;
+                materials.push(Mesh3dMaterial {
+                    base_color: pbr.base_color_factor(),
+                    alpha_cutoff,
+                    is_masked: u32::from(is_masked),
+                    tex_id,
+                    _pad: 0,
+                });
+
+                let vertex_offset = u32::try_from(merged_vertices.len())?;
                 let first_index = u32::try_from(merged_indices.len())?;
                 merged_vertices.extend(
                     positions
@@ -686,68 +717,21 @@ fn load_glb_variant(
                         .zip(uvs)
                         .zip(colors)
                         .map(|(((position, normal), uv), color)| Mesh3dVertex {
-                            position,
-                            normal,
+                            position: mat4_mul_point(world, position),
+                            normal: mat4_mul_dir(world, normal),
                             uv,
                             color,
+                            mat_id,
                         }),
                 );
                 let index_count = indices.len() as u32;
                 merged_indices.extend(indices);
-
-                let mat = prim.material();
-                let pbr = mat.pbr_metallic_roughness();
-                let tex_view = pbr
-                    .base_color_texture()
-                    .and_then(|t| tex_views.get(t.texture().source().index()))
-                    .unwrap_or(white_view);
-                let is_masked = mat.alpha_mode() == GltfAlphaMode::Mask;
-                let alpha_cutoff = mat.alpha_cutoff().unwrap_or(0.5);
-                let push = Mesh3dPush {
-                    node_model: world,
-                    base_color: pbr.base_color_factor(),
-                    alpha_cutoff,
-                    is_masked: u32::from(is_masked),
-                    _pad0: 0,
-                    _pad1: 0,
-                };
-                let push_buf = from_iter(context, BufferUsage::UNIFORM_BUFFER, [push])?;
-                let mat_ds = DescriptorSet::new(
-                    &context.descriptor_set_allocator,
-                    mat_layout,
-                    &[
-                        WriteDescriptorSet::image(
-                            0,
-                            &DescriptorImageInfo {
-                                image_view: Some(tex_view),
-                                ..default()
-                            },
-                        ),
-                        WriteDescriptorSet::image(
-                            1,
-                            &DescriptorImageInfo {
-                                sampler: Some(tex_sampler),
-                                ..default()
-                            },
-                        ),
-                        WriteDescriptorSet::buffer(
-                            2,
-                            &DescriptorBufferInfo {
-                                buffer: Some(push_buf.buffer()),
-                                offset: push_buf.offset(),
-                                range: None,
-                            },
-                        ),
-                    ],
-                    &[],
-                )?;
 
                 primitives.push(MeshPrimitive {
                     first_index,
                     index_count,
                     vertex_offset,
                     double_sided: mat.double_sided(),
-                    mat_ds,
                 });
             }
         }
@@ -757,9 +741,6 @@ fn load_glb_variant(
                 child,
                 world,
                 buffers,
-                context,
-                mat_layout,
-                tex_sampler,
                 tex_views,
                 white_view,
                 primitives,
@@ -767,6 +748,8 @@ fn load_glb_variant(
                 bounds_max,
                 merged_vertices,
                 merged_indices,
+                materials,
+                base_textures,
             )?;
         }
         Ok(())
@@ -778,9 +761,6 @@ fn load_glb_variant(
                 node,
                 mat4_identity(),
                 &buffers,
-                context,
-                mat_layout,
-                tex_sampler,
                 &tex_views,
                 white_view,
                 &mut primitives,
@@ -788,6 +768,8 @@ fn load_glb_variant(
                 &mut bounds_max,
                 merged_vertices,
                 merged_indices,
+                materials,
+                base_textures,
             )?;
         }
     }
@@ -940,17 +922,19 @@ impl Mesh3dRenderer {
         let mut variants = Vec::with_capacity(TILE_VARIANT_DIRS.len());
         let mut merged_vertices = Vec::new();
         let mut merged_indices = Vec::new();
+        let mut materials = Vec::new();
+        let mut base_textures = vec![white_view.clone()];
         for &name in &TILE_VARIANT_DIRS {
             let glb_path = glb_root.join(format!("{name}.glb"));
             variants.push(load_glb_variant(
                 context,
                 commands,
                 &glb_path,
-                &set2_mat_layout,
-                &tex_sampler,
                 &white_view,
                 &mut merged_vertices,
                 &mut merged_indices,
+                &mut materials,
+                &mut base_textures,
             )?);
         }
         let merged_vb = Buffer::from_iter(
@@ -979,6 +963,45 @@ impl Mesh3dRenderer {
             },
             merged_indices,
         )?;
+        if materials.is_empty() {
+            materials.push(Mesh3dMaterial {
+                base_color: [1.0; 4],
+                alpha_cutoff: 0.5,
+                is_masked: 0,
+                tex_id: 0,
+                _pad: 0,
+            });
+        }
+        let mat_buf = from_iter(context, BufferUsage::STORAGE_BUFFER, materials)?;
+        let base_tex_infos: Vec<DescriptorImageInfo<'_>> = (0..256usize)
+            .map(|i| DescriptorImageInfo {
+                image_view: Some(base_textures.get(i).unwrap_or(&white_view)),
+                ..default()
+            })
+            .collect();
+        let mat_ds = DescriptorSet::new(
+            &context.descriptor_set_allocator,
+            &set2_mat_layout,
+            &[
+                WriteDescriptorSet::image_array(0, 0, &base_tex_infos),
+                WriteDescriptorSet::image(
+                    1,
+                    &DescriptorImageInfo {
+                        sampler: Some(&tex_sampler),
+                        ..default()
+                    },
+                ),
+                WriteDescriptorSet::buffer(
+                    2,
+                    &DescriptorBufferInfo {
+                        buffer: Some(mat_buf.buffer()),
+                        offset: mat_buf.offset(),
+                        range: None,
+                    },
+                ),
+            ],
+            &[],
+        )?;
 
         Ok(Self {
             shadow_cull_none,
@@ -996,6 +1019,7 @@ impl Mesh3dRenderer {
             cached_set1: RefCell::new(None),
             merged_vb,
             merged_ib,
+            mat_ds,
             variants,
         })
     }
@@ -1011,7 +1035,7 @@ impl Mesh3dRenderer {
         glb_to_world: f32,
         view_proj: [[f32; 4]; 4],
     ) -> Result<(Option<Subbuffer<[Mesh3dInstance]>>, Vec<(usize, u32, u32)>)> {
-        let mut buckets: Vec<Vec<Mesh3dInstance>> = vec![Vec::new(); self.variants.len()];
+        let mut buckets: Vec<Vec<(f32, Mesh3dInstance)>> = vec![Vec::new(); self.variants.len()];
         let mut total = 0usize;
         for cell in cells {
             let Some(variant) = self.variants.get(cell.variant_index) else {
@@ -1028,27 +1052,42 @@ impl Mesh3dRenderer {
             ) {
                 continue;
             }
-            buckets[cell.variant_index].push(Mesh3dInstance {
-                inst_world_pos: cell.world_pos,
-                inst_yaw_radians: yaw_radians,
-                proj_tex_ids: cell.proj_tex_ids,
-                proj_rect_a: cell.proj_rect_a,
-                proj_rect_b: cell.proj_rect_b,
-                proj_height_ids: cell.proj_height_ids,
-                proj_shadow_ids: cell.proj_shadow_ids,
-            });
+            let p = cell.world_pos;
+            let depth_z = view_proj[0][2] * p[0] + view_proj[1][2] * p[1] + view_proj[2][2] * p[2];
+            buckets[cell.variant_index].push((
+                depth_z,
+                Mesh3dInstance {
+                    inst_world_pos: cell.world_pos,
+                    inst_yaw_radians: yaw_radians,
+                    proj_tex_ids: cell.proj_tex_ids,
+                    proj_rect_a: cell.proj_rect_a,
+                    proj_rect_b: cell.proj_rect_b,
+                    proj_height_ids: cell.proj_height_ids,
+                    proj_shadow_ids: cell.proj_shadow_ids,
+                },
+            ));
             total += 1;
         }
 
+        let mut non_empty: Vec<(f32, usize, Vec<(f32, Mesh3dInstance)>)> = buckets
+            .into_iter()
+            .enumerate()
+            .filter_map(|(variant_idx, mut bucket)| {
+                if bucket.is_empty() {
+                    return None;
+                }
+                bucket.sort_by(|a, b| a.0.total_cmp(&b.0));
+                Some((bucket[0].0, variant_idx, bucket))
+            })
+            .collect();
+        non_empty.sort_by(|a, b| a.0.total_cmp(&b.0));
+
         let mut flat_instances = Vec::with_capacity(total);
-        let mut ranges: Vec<(usize, u32, u32)> = Vec::new();
-        for (variant_idx, bucket) in buckets.into_iter().enumerate() {
-            if bucket.is_empty() {
-                continue;
-            }
+        let mut ranges: Vec<(usize, u32, u32)> = Vec::with_capacity(non_empty.len());
+        for (_, variant_idx, bucket) in non_empty {
             let first = flat_instances.len() as u32;
             let count = bucket.len() as u32;
-            flat_instances.extend(bucket);
+            flat_instances.extend(bucket.into_iter().map(|(_, inst)| inst));
             ranges.push((variant_idx, first, count));
         }
 
@@ -1145,33 +1184,39 @@ impl Mesh3dRenderer {
                 uniforms.shadow_view_proj,
             )?;
             if let Some(inst_vb) = &shadow_instance_vb {
-                commands
-                    .bind_pipeline_graphics(self.shadow_cull_none.clone())?
-                    .bind_descriptor_sets(
-                        PipelineBindPoint::Graphics,
-                        self.pipeline_layout.clone(),
-                        0,
-                        set0.clone(),
-                    )?
-                    .bind_vertex_buffers(0, (self.merged_vb.clone(), inst_vb.clone()))?
-                    .bind_index_buffer(IndexBuffer::U32(self.merged_ib.clone()))?;
+                let mut indirect_cmds = Vec::new();
                 for &(variant_idx, first_inst, inst_count) in &shadow_ranges {
                     for prim in &self.variants[variant_idx].primitives {
-                        commands.bind_descriptor_sets(
+                        indirect_cmds.push(DrawIndexedIndirectCommand {
+                            index_count: prim.index_count,
+                            instance_count: inst_count,
+                            first_index: prim.first_index,
+                            vertex_offset: prim.vertex_offset,
+                            first_instance: first_inst,
+                        });
+                    }
+                }
+                if !indirect_cmds.is_empty() {
+                    let indirect_buf =
+                        from_iter(context, BufferUsage::INDIRECT_BUFFER, indirect_cmds)?;
+                    commands
+                        .bind_pipeline_graphics(self.shadow_cull_none.clone())?
+                        .bind_descriptor_sets(
+                            PipelineBindPoint::Graphics,
+                            self.pipeline_layout.clone(),
+                            0,
+                            set0.clone(),
+                        )?
+                        .bind_descriptor_sets(
                             PipelineBindPoint::Graphics,
                             self.pipeline_layout.clone(),
                             2,
-                            prim.mat_ds.clone(),
-                        )?;
-                        unsafe {
-                            commands.draw_indexed(
-                                prim.index_count,
-                                inst_count,
-                                prim.first_index,
-                                prim.vertex_offset,
-                                first_inst,
-                            )?;
-                        }
+                            self.mat_ds.clone(),
+                        )?
+                        .bind_vertex_buffers(0, (self.merged_vb.clone(), inst_vb.clone()))?
+                        .bind_index_buffer(IndexBuffer::U32(self.merged_ib.clone()))?;
+                    unsafe {
+                        commands.draw_indexed_indirect(indirect_buf)?;
                     }
                 }
             }
@@ -1313,42 +1358,45 @@ impl Mesh3dRenderer {
             )?;
 
         if let Some(inst_vb) = &main_instance_vb {
+            let mut cmds_back = Vec::new();
+            let mut cmds_none = Vec::new();
+            for &(variant_idx, first_inst, inst_count) in &main_ranges {
+                for prim in &self.variants[variant_idx].primitives {
+                    let cmd = DrawIndexedIndirectCommand {
+                        index_count: prim.index_count,
+                        instance_count: inst_count,
+                        first_index: prim.first_index,
+                        vertex_offset: prim.vertex_offset,
+                        first_instance: first_inst,
+                    };
+                    if prim.double_sided {
+                        cmds_none.push(cmd);
+                    } else {
+                        cmds_back.push(cmd);
+                    }
+                }
+            }
             commands
                 .bind_descriptor_sets(
                     PipelineBindPoint::Graphics,
                     self.pipeline_layout.clone(),
                     0,
-                    (set0.clone(), shadow_set1.clone()),
+                    (set0.clone(), shadow_set1.clone(), self.mat_ds.clone()),
                 )?
                 .bind_vertex_buffers(0, (self.merged_vb.clone(), inst_vb.clone()))?
                 .bind_index_buffer(IndexBuffer::U32(self.merged_ib.clone()))?;
-            let mut current_cull: Option<bool> = None;
-            for &(variant_idx, first_inst, inst_count) in &main_ranges {
-                for prim in &self.variants[variant_idx].primitives {
-                    if current_cull != Some(prim.double_sided) {
-                        let pipe = if prim.double_sided {
-                            self.main_cull_none.clone()
-                        } else {
-                            self.main_cull_back.clone()
-                        };
-                        commands.bind_pipeline_graphics(pipe)?;
-                        current_cull = Some(prim.double_sided);
-                    }
-                    commands.bind_descriptor_sets(
-                        PipelineBindPoint::Graphics,
-                        self.pipeline_layout.clone(),
-                        2,
-                        prim.mat_ds.clone(),
-                    )?;
-                    unsafe {
-                        commands.draw_indexed(
-                            prim.index_count,
-                            inst_count,
-                            prim.first_index,
-                            prim.vertex_offset,
-                            first_inst,
-                        )?;
-                    }
+            if !cmds_back.is_empty() {
+                let indirect_buf = from_iter(context, BufferUsage::INDIRECT_BUFFER, cmds_back)?;
+                commands.bind_pipeline_graphics(self.main_cull_back.clone())?;
+                unsafe {
+                    commands.draw_indexed_indirect(indirect_buf)?;
+                }
+            }
+            if !cmds_none.is_empty() {
+                let indirect_buf = from_iter(context, BufferUsage::INDIRECT_BUFFER, cmds_none)?;
+                commands.bind_pipeline_graphics(self.main_cull_none.clone())?;
+                unsafe {
+                    commands.draw_indexed_indirect(indirect_buf)?;
                 }
             }
         }
@@ -1363,6 +1411,14 @@ fn mat4_mul_point(m: [[f32; 4]; 4], p: [f32; 3]) -> [f32; 3] {
         m[0][0] * p[0] + m[1][0] * p[1] + m[2][0] * p[2] + m[3][0],
         m[0][1] * p[0] + m[1][1] * p[1] + m[2][1] * p[2] + m[3][1],
         m[0][2] * p[0] + m[1][2] * p[1] + m[2][2] * p[2] + m[3][2],
+    ]
+}
+
+fn mat4_mul_dir(m: [[f32; 4]; 4], d: [f32; 3]) -> [f32; 3] {
+    [
+        m[0][0] * d[0] + m[1][0] * d[1] + m[2][0] * d[2],
+        m[0][1] * d[0] + m[1][1] * d[1] + m[2][1] * d[2],
+        m[0][2] * d[0] + m[1][2] * d[1] + m[2][2] * d[2],
     ]
 }
 

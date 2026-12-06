@@ -19,6 +19,7 @@ struct ScatterUniforms {
     cos_pitch: f32,
     has_impostor_depth: u32,
     shadow_flags: u32,
+    caster_rot_sin_cos: vec2<f32>,
 };
 
 struct ScatterTile {
@@ -37,9 +38,8 @@ struct ScatterTile {
 
 @group(0) @binding(0) var<uniform> u: ScatterUniforms;
 @group(0) @binding(1) var<storage, read> tiles: array<ScatterTile>;
-@group(0) @binding(2) var<storage, read_write> depth_buf: array<atomic<u32>>;
-@group(0) @binding(3) var<storage, read_write> color_buf: array<u32>;
-@group(0) @binding(4) var<storage, read> foliage_points: array<u32>;
+@group(0) @binding(2) var<storage, read_write> scatter_buf: array<atomic<u64>>;
+@group(0) @binding(3) var<storage, read> foliage_points: array<u32>;
 
 @group(1) @binding(0) var textures: binding_array<texture_2d<f32>, 2048>;
 @group(1) @binding(1) var linear_sampler: sampler;
@@ -161,23 +161,14 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
 }
 
 @compute @workgroup_size(64, 1, 1)
-fn scatter_depth(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn scatter_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let p = project_texel(gid);
     if (!p.valid) {
         return;
     }
     let idx = u32(p.pixel.y) * u.viewport_size.x + u32(p.pixel.x);
-    atomicMin(&depth_buf[idx], p.depth_u32);
-}
-
-@compute @workgroup_size(64, 1, 1)
-fn scatter_color(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let p = project_texel(gid);
-    if (!p.valid) {
-        return;
-    }
-    let idx = u32(p.pixel.y) * u.viewport_size.x + u32(p.pixel.x);
-    if (p.depth_u32 > atomicLoad(&depth_buf[idx])) {
+    let depth64 = u64(p.depth_u32);
+    if (depth64 > (atomicLoad(&scatter_buf[idx]) >> 32u)) {
         return;
     }
 
@@ -206,7 +197,11 @@ fn scatter_color(@builtin(global_invocation_id) gid: vec3<u32>) {
                 let biased_xz = p.world_xz + world_normal.xz * 0.025;
                 let biased_y = tile.world_pos.y + p.local_y * sqrt(3.0) + world_normal.y * 0.025;
                 let sun_horiz = u.sun_dir.xz / max(u.sun_dir.y, 0.15);
-                let sample_world_xz = biased_xz - sun_horiz * biased_y;
+                let rel_xz = biased_xz - sun_horiz * biased_y;
+                let sample_world_xz = vec2<f32>(
+                    rel_xz.x * u.caster_rot_sin_cos.y - rel_xz.y * u.caster_rot_sin_cos.x,
+                    rel_xz.x * u.caster_rot_sin_cos.x + rel_xz.y * u.caster_rot_sin_cos.y,
+                );
                 let shadow_uv = sample_world_xz * u.world_to_shadow_uv.xy + u.world_to_shadow_uv.zw;
                 let shadow_sample = textureSampleLevel(shadow_buffer, linear_sampler, shadow_uv, 0.0).rg;
                 let caster_top_y = shadow_sample.g * 2.0;
@@ -228,5 +223,7 @@ fn scatter_color(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     let srgb = linear_to_srgb(lit_rgb);
-    color_buf[idx] = pack4x8unorm(vec4<f32>(srgb, p.albedo.a));
+    let color_u32 = pack4x8unorm(vec4<f32>(srgb, p.albedo.a));
+    let packed = (depth64 << 32u) | u64(color_u32);
+    atomicMin(&scatter_buf[idx], packed);
 }
