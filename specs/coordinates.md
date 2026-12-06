@@ -22,18 +22,21 @@ Quick reference for axis signs, Y-flips, rotations, and shadow/projection transf
   - `Sprite` / `Scatter`: selects `yaw_textures[(cell.yaw_index + yaw_idx) % 6]`.
   - **Baked normals (`*_normal.ktx2`)**: `shaders/baker.wgsl` packs 3D world normals (`+Z` = South), matching the unified 2.5D/3D space directly (`rot_nx = n_xz.x * cos_yaw - n_xz.y * sin_yaw`, `rot_nz = n_xz.x * sin_yaw + n_xz.y * cos_yaw`).
 
-## 3. Screen Space, Panning, & Vulkan NDC
+## 3. Screen Space, Panning, & Vulkan Negative Viewport
 
 - **Screen pixels**: origin at viewport center (`vp_half` added in `scatter.wgsl`), `+X` right, `+Y` **down**.
   ```text
   sx = px_per_world * wx                                        (px_per_world = tile_px / sqrt(3))
   sy = (px_per_world * sin(pitch)) * wz + (px_per_world * cos(pitch)) * wy
   ```
-- **Vulkan NDC vs. WGSL `clip_pos.y`**: `build.rs` disables `naga::back::spv::WriterFlags::ADJUST_COORDINATE_SPACE`, so WGSL `clip_pos.y` emits unmodified as Cartesian `+Y`-up (`+1` = top, `-1` = bottom), and all graphics pipelines use Vulkan negative viewport height (`offset = [0, height]`, `extent = [width, -height]`) to map `+1` to framebuffer top (`y = 0`) and `-1` to framebuffer bottom (`y = height`). Always verify render-target Y against `textureSampleLevel` UV (`uv.y = 0` top): `shadow_pass.wgsl` uses `1.0 - shadow_uv.y * 2.0` so `shadow_uv.y = 0` maps to `+1` (top of `shadow_buffer`).
+- **Vulkan Negative Viewport & NDC**:
+  - All Vulkan pipelines configure `vk::Viewport { y: height, height: -height }`. This handles the Y-inversion in hardware rasterization without compiler hacks (`WriterFlags::ADJUST_COORDINATE_SPACE` is disabled in `build.rs`).
+  - Shaders operate in standard Cartesian clip space: `clip_pos.y = +1` is **top**, `clip_pos.y = -1` is **bottom**, and `clip_pos.z in [0, 1]` is near to far.
+  - Front-face winding in pipeline rasterization state remains `FrontFace::CounterClockwise` (`vk::FrontFace::COUNTER_CLOCKWISE`), because Vulkan evaluates triangle winding in framebuffer space after the negative-height viewport transform (matching the prior Naga-flipped + positive-viewport framebuffer orientation).
 - **Vertical pan (`cam_off_px[1]`)**:
   - Semantic: `+cam_off_px[1]` shifts the camera downward relative to the world, causing rendered geometry to move **up** on screen (`-y` screen displacement).
-  - `shaders/hex_tile.wgsl` (`sprite`): `pixel_pos = screen_pos - camera_offset`, `ndc.y = -pixel_pos.y * (2 / height)` -> adds `+cam_off_px[1] * (2 / height)` in Cartesian `+Y`-up `ndc.y` (upward on screen).
-  - `build_iso_ortho_view_proj` (`3d` / `impostor`): `view[3][1] = +cam_off_px[1] / px_per_world` -> adds `+cam_off_px[1] * (2 / height)` in Cartesian `+Y`-up `clip_y` (upward on screen).
+  - `shaders/hex_tile.wgsl` (`sprite`): `pixel_pos = screen_pos - camera_offset`, `ndc.y = -pixel_pos.y * (2 / height)` -> maps to `+cam_off_px[1] * (2 / height)` in Cartesian `ndc.y` (upward on screen).
+  - `build_iso_ortho_view_proj` (`3d` / `impostor`): `view[3][1] = +cam_off_px[1] / px_per_world` -> applies `+cam_off_px[1] * (2 / height)` in Cartesian `clip_y` (upward on screen).
   - `shaders/scatter.wgsl` (`scatter`): `dst_px.y = screen_pos.y - u.camera_offset.y + vp_half.y` with `scatter_cam_off[1] = +(cam_off_px[1] * sy_scale)` (screen-pixel space, `0` at top).
 
 ## 4. Sun Direction & Shadow Buffer
@@ -44,8 +47,8 @@ Quick reference for axis signs, Y-flips, rotations, and shadow/projection transf
 - **Shadow buffer window (`world_to_shadow_uv`)**:
   - Camera center in view-space XZ: `cam_wx = cam_off_px[0] / px_per_world`, `cam_wz = cam_off_px[1] / (px_per_world * sin(pitch))`.
   - `world_to_shadow_uv = [inv_x, inv_z, 0.5 - cx * inv_x, 0.5 - cz * inv_z]` (`build_caster_shadow_uv`, view-dependent bounds & 64px-aligned extent via `snap_shadow_bounds`).
-- **`shaders/shadow_pass.wgsl` Y-flip & bake yaw**:
-  - Output clip position: `clip_pos = vec4(shadow_uv.x * 2.0 - 1.0, 1.0 - shadow_uv.y * 2.0, 0.0, 1.0)` so `-wz` (North) writes to the top of `shadow_buffer` (`uv.y = 0`), matching `textureSampleLevel(..., shadow_uv)` in `mesh3d.wgsl`, `scatter.wgsl`, and `hex_tile.wgsl`.
+- **`shaders/shadow_pass.wgsl` & bake yaw**:
+  - Output clip position: `clip_pos = vec4(shadow_uv.x * 2.0 - 1.0, 1.0 - shadow_uv.y * 2.0, 0.0, 1.0)` so `-wz` (North, `shadow_uv.y = 0`) writes to the top of `shadow_buffer` in Cartesian NDC (`+1.0`), matching `textureSampleLevel(..., shadow_uv)` in `mesh3d.wgsl`, `scatter.wgsl`, and `hex_tile.wgsl`.
   - `sun_caster_{sun_rel}.ktx2` (`sun_rel = cell.yaw_index % 6`) is baked at `--sun-view 0,<sun_elev>` (`scripts/bake.fish`: `77°` for mangrove, `45°` for `debug_tile`) with the camera rotated by `Quat::from_rotation_y(sun_rel * 60°)` so tile yaw is baked under the fixed sun (`ShadowCasterInstance::yaw_radians = view_angle`).
   - **Sun-view foreshortening unscale (`App::make_shadow_caster`)**: because `baker` renders `sun_caster` from an orthographic camera pitched at `sun_elev`, its vertical (`v`) axis is foreshortened by `sin(sun_elev)` (`screen_y = z_shadow_on_y0 * sin(sun_elev)`). Both `quad_size.y` and `center_offset.y` must be divided by `sin(sun_elev)` (`sun_z_scale = sun_world_scale / sin(sun_elev)`) to map back to world Z on the `Y = 0` plane; omitting this squashes Z anisotropically and shifts shadows differently per tile yaw.
   - Because `quad_size` is non-square, `shadow_pass.wgsl` rotates `center_offset` from local sun space to view-world XZ in the vertex shader (`rot_offset`, matching `wx = x*c - z*s, wz = x*s + z*c`), expands the quad to the rotated AABB, and applies the inverse rotation (`local_xy`) in the fragment shader before dividing by `quad_size`:
