@@ -42,3 +42,4 @@
 - **Offline tile baker**: `src/bin/baker.rs`, `shaders/baker.wgsl`, `scripts/bake.fish`
 - **Asset prep, impostors, visual diffing & E2E**: `tools/src/main.rs` (`align`, `assert-seamless`, `optimize-3d`, `optimize-impostors`, `compare`, `e2e`)
 - **Architecture & domain specifications**: `specs/baking.md`, `specs/rendering.md`, `specs/coordinates.md`, `specs/thinking-levels.md`
+- **Audit reports**: `specs/audits/`
