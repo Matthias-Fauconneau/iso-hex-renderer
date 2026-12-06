@@ -652,7 +652,7 @@ struct DrawPush {
     base_color: [f32; 4],
     alpha_cutoff: f32,
     is_masked: u32,
-    _pad0: u32,
+    is_receiver: u32,
     _pad1: u32,
 }
 
@@ -686,6 +686,7 @@ enum SaveKind {
         mode: RenderMode,
         ktx2: Ktx2Options,
         meta: (u32, u32, u32, [f32; 2]),
+        receiver_mask: Option<Arc<Vec<bool>>>,
     },
     SunCaster {
         bytes: Vec<u8>,
@@ -806,6 +807,7 @@ fn save_pass_kind(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Send
         mode,
         ktx2,
         meta,
+        receiver_mask,
     } = job
     else {
         unreachable!()
@@ -814,15 +816,38 @@ fn save_pass_kind(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Send
         fs::create_dir_all(parent)?;
     }
 
+    let mut dilated;
+    let src_bytes: &[u8] = if let Some(mask) = receiver_mask {
+        dilated = bytes.clone();
+        let (stride, alpha_off, opaque_alpha): (usize, usize, &[u8]) = if *is_rgba16f {
+            (8, 6, &0x3C00u16.to_le_bytes())
+        } else {
+            (4, 3, &[255u8])
+        };
+        dilate_receiver_edges(
+            *width as usize,
+            *height as usize,
+            &mut dilated,
+            stride,
+            alpha_off,
+            mask,
+            opaque_alpha,
+            2,
+        );
+        &dilated
+    } else {
+        bytes
+    };
+
     let is_ktx2 = output
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("ktx2"));
 
     if is_ktx2 {
-        save_ktx2(bytes, *width, *height, *is_rgba16f, output, *mode, ktx2)?;
+        save_ktx2(src_bytes, *width, *height, *is_rgba16f, output, *mode, ktx2)?;
     } else {
-        save_png(bytes, *width, *height, *is_rgba16f, output, *mode)?;
+        save_png(src_bytes, *width, *height, *is_rgba16f, output, *mode)?;
     }
 
     write_meta_json(&output.with_extension("json"), *meta)?;
@@ -872,6 +897,121 @@ fn dilate_octagon_8(w: usize, h: usize, src: &[u16]) -> Vec<u16> {
         }
     }
     dst
+}
+
+/// Dilate color/data AND full alpha from `receiver_*` (`mask == true`) pixels into adjacent
+/// transparent (`alpha == 0`) pixels over `passes` iterations. Ensures full coverage at
+/// ground/water tile boundaries without fattening non-receiver (foliage/trunk) silhouettes.
+fn dilate_receiver_edges(
+    w: usize,
+    h: usize,
+    bytes: &mut [u8],
+    stride: usize,
+    alpha_off: usize,
+    receiver_mask: &[bool],
+    opaque_alpha: &[u8],
+    passes: usize,
+) {
+    let n = w * h;
+    if n == 0 || bytes.len() < n * stride || receiver_mask.len() < n {
+        return;
+    }
+    let mut mask = receiver_mask.to_vec();
+    let mut next_bytes = bytes.to_vec();
+    let mut next_mask = mask.clone();
+    const DIRS_4: [(isize, isize); 4] = [(0, -1), (0, 1), (-1, 0), (1, 0)];
+    const DIRS_8: [(isize, isize); 4] = [(-1, -1), (1, -1), (-1, 1), (1, 1)];
+
+    for _ in 0..passes {
+        let mut changed = false;
+        for y in 0..h {
+            for x in 0..w {
+                let idx = y * w + x;
+                let a_slice = &bytes[idx * stride + alpha_off..(idx + 1) * stride];
+                if a_slice.iter().any(|&b| b != 0) {
+                    continue;
+                }
+                let mut src_idx = None;
+                for (dx, dy) in DIRS_4.into_iter().chain(DIRS_8) {
+                    let nx = x as isize + dx;
+                    let ny = y as isize + dy;
+                    if nx >= 0 && nx < w as isize && ny >= 0 && ny < h as isize {
+                        let nidx = ny as usize * w + nx as usize;
+                        if mask[nidx] {
+                            src_idx = Some(nidx);
+                            break;
+                        }
+                    }
+                }
+                if let Some(nidx) = src_idx {
+                    next_bytes[idx * stride..idx * stride + alpha_off]
+                        .copy_from_slice(&bytes[nidx * stride..nidx * stride + alpha_off]);
+                    next_bytes[idx * stride + alpha_off..(idx + 1) * stride]
+                        .copy_from_slice(opaque_alpha);
+                    next_mask[idx] = true;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+        bytes.copy_from_slice(&next_bytes);
+        mask.copy_from_slice(&next_mask);
+    }
+}
+
+/// Dilate RGB from opaque/non-transparent (`alpha > 0`) pixels into transparent (`alpha == 0`)
+/// pixels over `passes` 8-connected iterations, leaving `alpha` and non-transparent pixels intact.
+/// Prevents BC7 4x4 block compression, mipmaps, and bilinear filtering from bleeding clear-color RGB.
+fn dilate_rgba_rgb(w: usize, h: usize, rgba: &mut [u8], passes: usize) {
+    let n = w * h;
+    if n == 0 || rgba.len() < n * 4 {
+        return;
+    }
+    let mut filled: Vec<bool> = (0..n).map(|i| rgba[i * 4 + 3] > 0).collect();
+    let mut next_rgba = rgba.to_vec();
+    let mut next_filled = filled.clone();
+
+    for _ in 0..passes {
+        let mut changed = false;
+        for y in 0..h {
+            let y0 = y.saturating_sub(1);
+            let y1 = (y + 1).min(h - 1);
+            for x in 0..w {
+                let idx = y * w + x;
+                if filled[idx] {
+                    continue;
+                }
+                let x0 = x.saturating_sub(1);
+                let x1 = (x + 1).min(w - 1);
+                let (mut sr, mut sg, mut sb, mut count) = (0u32, 0u32, 0u32, 0u32);
+                for ny in y0..=y1 {
+                    for nx in x0..=x1 {
+                        let nidx = ny * w + nx;
+                        if filled[nidx] {
+                            sr += rgba[nidx * 4] as u32;
+                            sg += rgba[nidx * 4 + 1] as u32;
+                            sb += rgba[nidx * 4 + 2] as u32;
+                            count += 1;
+                        }
+                    }
+                }
+                if count > 0 {
+                    next_rgba[idx * 4] = (sr / count) as u8;
+                    next_rgba[idx * 4 + 1] = (sg / count) as u8;
+                    next_rgba[idx * 4 + 2] = (sb / count) as u8;
+                    next_filled[idx] = true;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+        rgba.copy_from_slice(&next_rgba);
+        filled.copy_from_slice(&next_filled);
+    }
 }
 
 fn encode_ktx2_bytes(
@@ -1050,8 +1190,12 @@ fn save_ktx2(
         }
     } else {
         let is_srgb = mode == RenderMode::Albedo;
+        let mut bytes = raw_bytes.to_vec();
+        if mode == RenderMode::Albedo {
+            dilate_rgba_rgb(width as usize, height as usize, &mut bytes, 8);
+        }
         (
-            raw_bytes.to_vec(),
+            bytes,
             if is_srgb {
                 ctt::Format::R8G8B8A8_SRGB
             } else {
@@ -1501,7 +1645,7 @@ fn load_glb(
                         base_color: pbr.base_color_factor(),
                         alpha_cutoff,
                         is_masked: u32::from(is_masked),
-                        _pad0: 0,
+                        is_receiver: u32::from(!casts_shadow),
                         _pad1: 0,
                     },
                 );
@@ -1918,6 +2062,28 @@ fn run_baker(args: CliArgs) {
             None,
         ),
     ];
+    let pipe_receiver_mask = [
+        create_pipeline(
+            &device,
+            &pipeline_layout,
+            &shader_mod,
+            "vs_main",
+            "fs_receiver_mask",
+            Some(Format::R8_UNORM),
+            CullMode::Back,
+            None,
+        ),
+        create_pipeline(
+            &device,
+            &pipeline_layout,
+            &shader_mod,
+            "vs_main",
+            "fs_receiver_mask",
+            Some(Format::R8_UNORM),
+            CullMode::None,
+            None,
+        ),
+    ];
 
     let model = load_glb(
         &args.model,
@@ -2109,6 +2275,7 @@ fn run_baker(args: CliArgs) {
     let pool = SavePool::new();
 
     // Render every pass
+    let mut receiver_masks: HashMap<(u32, u32), Arc<Vec<bool>>> = HashMap::new();
     for pass in &passes {
         let view_rot = if let Some(sun_rel) = pass.sun_rel {
             let theta = (sun_rel as f32) * std::f32::consts::FRAC_PI_3;
@@ -2321,9 +2488,142 @@ fn run_baker(args: CliArgs) {
                     fit.base_resolution,
                     fit.center_offset_px,
                 ),
+                receiver_mask: None,
             });
             continue;
         }
+
+        let view_key = (pass.view.yaw_deg.to_bits(), pass.view.pitch_deg.to_bits());
+        let receiver_mask = if pass.sun_rel.is_none() {
+            Some(
+                if let Some(existing) = receiver_masks.get(&view_key) {
+                    existing.clone()
+                } else {
+                    let mask_img = Image::new(
+                        &mem,
+                        &ImageCreateInfo {
+                            image_type: ImageType::Dim2d,
+                            format: Format::R8_UNORM,
+                            extent: [fit.width, fit.height, 1],
+                            usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::TRANSFER_SRC,
+                            ..Default::default()
+                        },
+                        &AllocationCreateInfo::default(),
+                    )
+                    .unwrap();
+                    let mask_view = ImageView::new_default(&mask_img).unwrap();
+                    let mask_depth_img = Image::new(
+                        &mem,
+                        &ImageCreateInfo {
+                            image_type: ImageType::Dim2d,
+                            format: Format::D32_SFLOAT,
+                            extent: [fit.width, fit.height, 1],
+                            usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT,
+                            ..Default::default()
+                        },
+                        &AllocationCreateInfo::default(),
+                    )
+                    .unwrap();
+                    let mask_depth_view = ImageView::new_default(&mask_depth_img).unwrap();
+                    let mask_readback = Buffer::new_slice::<u8>(
+                        &mem,
+                        &BufferCreateInfo {
+                            usage: BufferUsage::TRANSFER_DST,
+                            ..Default::default()
+                        },
+                        &AllocationCreateInfo {
+                            memory_type_filter: MemoryTypeFilter::PREFER_HOST
+                                | MemoryTypeFilter::HOST_RANDOM_ACCESS,
+                            ..Default::default()
+                        },
+                        (fit.width as u64) * (fit.height as u64),
+                    )
+                    .unwrap();
+
+                    let mut mb = AutoCommandBufferBuilder::primary(
+                        cmd_alloc.clone(),
+                        queue.queue_family_index(),
+                        CommandBufferUsage::OneTimeSubmit,
+                    )
+                    .unwrap();
+                    mb.begin_rendering(RenderingInfo {
+                        color_attachments: vec![Some(RenderingAttachmentInfo {
+                            load_op: AttachmentLoadOp::Clear,
+                            store_op: AttachmentStoreOp::Store,
+                            clear_value: Some([0.0f32, 0.0, 0.0, 0.0].into()),
+                            ..RenderingAttachmentInfo::new(mask_view)
+                        })],
+                        depth_attachment: Some(RenderingAttachmentInfo {
+                            load_op: AttachmentLoadOp::Clear,
+                            store_op: AttachmentStoreOp::DontCare,
+                            clear_value: Some(1.0f32.into()),
+                            ..RenderingAttachmentInfo::new(mask_depth_view)
+                        }),
+                        ..Default::default()
+                    })
+                    .unwrap()
+                    .set_viewport(
+                        0,
+                        [Viewport {
+                            offset: [0.0, 0.0],
+                            extent: [fit.width as f32, fit.height as f32],
+                            min_depth: 0.0,
+                            max_depth: 1.0,
+                        }]
+                        .into_iter()
+                        .collect(),
+                    )
+                    .unwrap();
+                    for prim in &model.primitives {
+                        let pipe = &pipe_receiver_mask[usize::from(prim.double_sided)];
+                        mb.bind_pipeline_graphics(pipe.clone())
+                            .unwrap()
+                            .bind_descriptor_sets(
+                                PipelineBindPoint::Graphics,
+                                pipeline_layout.clone(),
+                                0,
+                                vec![pass_ds.clone(), prim.mat_ds.clone()],
+                            )
+                            .unwrap()
+                            .bind_vertex_buffers(0, prim.vb.clone())
+                            .unwrap()
+                            .bind_index_buffer(IndexBuffer::U32(prim.ib.clone()))
+                            .unwrap();
+                        unsafe {
+                            mb.draw_indexed(prim.index_count, 1, 0, 0, 0).unwrap();
+                        }
+                    }
+                    mb.end_rendering()
+                        .unwrap()
+                        .copy_image_to_buffer(CopyImageToBufferInfo::new(
+                            mask_img,
+                            mask_readback.clone(),
+                        ))
+                        .unwrap();
+                    mb.build()
+                        .unwrap()
+                        .execute(queue.clone())
+                        .unwrap()
+                        .then_signal_fence_and_flush()
+                        .unwrap()
+                        .wait(None)
+                        .unwrap();
+
+                    let mask_vec: Arc<Vec<bool>> = Arc::new(
+                        mask_readback
+                            .read()
+                            .unwrap()
+                            .iter()
+                            .map(|&v| v > 127)
+                            .collect(),
+                    );
+                    receiver_masks.insert(view_key, mask_vec.clone());
+                    mask_vec
+                },
+            )
+        } else {
+            None
+        };
 
         let (color_fmt, is_rgba16f, pipes, clear_rgba) = match pass.mode {
             RenderMode::Albedo => (
@@ -2510,6 +2810,7 @@ fn run_baker(args: CliArgs) {
                     fit.base_resolution,
                     fit.center_offset_px,
                 ),
+                receiver_mask,
             });
         }
     }
@@ -2546,6 +2847,37 @@ mod tests {
         assert_eq!(dil[12 * 25 + 20], 50000); // dx = 8
         assert_eq!(dil[12 * 25 + 21], 0);     // dx = 9
         assert_eq!(dil[20 * 25 + 20], 0);     // |dx|+|dy| = 16 > 11
+    }
+
+    #[test]
+    fn dilate_receiver_edges_expands_only_receiver_alpha() {
+        // 5x3 image: (0,1) is non-receiver opaque, (4,1) is receiver opaque.
+        let mut rgba = vec![0u8; 5 * 3 * 4];
+        rgba[5 * 4..5 * 4 + 4].copy_from_slice(&[10, 20, 30, 255]);
+        rgba[9 * 4..9 * 4 + 4].copy_from_slice(&[40, 80, 120, 255]);
+        let mut mask = vec![false; 15];
+        mask[9] = true;
+
+        dilate_receiver_edges(5, 3, &mut rgba, 4, 3, &mask, &[255], 1);
+
+        // Non-receiver neighbor (1,1) = idx 6 remains transparent.
+        assert_eq!(rgba[6 * 4 + 3], 0);
+        // Receiver neighbor (3,1) = idx 8 becomes opaque with receiver color.
+        assert_eq!(&rgba[8 * 4..8 * 4 + 4], &[40, 80, 120, 255]);
+    }
+
+    #[test]
+    fn dilate_rgba_rgb_pads_transparent_without_touching_opaque() {
+        let mut rgba = vec![
+            0, 0, 0, 0,   0, 0, 0, 0,   0, 0, 0, 0,
+            0, 0, 0, 0,  80, 120, 40, 255, 0, 0, 0, 0,
+            0, 0, 0, 0,   0, 0, 0, 0,   0, 0, 0, 0,
+        ];
+        dilate_rgba_rgb(3, 3, &mut rgba, 1);
+        for i in 0..9 {
+            assert_eq!(&rgba[i * 4..i * 4 + 3], &[80, 120, 40]);
+            assert_eq!(rgba[i * 4 + 3], if i == 4 { 255 } else { 0 });
+        }
     }
 
     #[test]

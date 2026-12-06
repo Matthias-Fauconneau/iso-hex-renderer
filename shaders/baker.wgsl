@@ -16,7 +16,7 @@ struct DrawPush {
     base_color: vec4<f32>,
     alpha_cutoff: f32,
     is_masked: u32,
-    _pad0: u32,
+    is_receiver: u32,
     _pad1: u32,
 };
 
@@ -144,4 +144,13 @@ fn fs_shadow_depth(in: VertexOutput) {
     if (pc.is_masked != 0u && tex.a * pc.base_color.a < pc.alpha_cutoff) {
         discard;
     }
+}
+
+@fragment
+fn fs_receiver_mask(in: VertexOutput) -> @location(0) vec4<f32> {
+    let tex = textureSample(base_color_tex, base_color_sampler, in.uv);
+    if (pc.is_masked != 0u && tex.a * pc.base_color.a < pc.alpha_cutoff) {
+        discard;
+    }
+    return vec4<f32>(f32(pc.is_receiver), 0.0, 0.0, 1.0);
 }
