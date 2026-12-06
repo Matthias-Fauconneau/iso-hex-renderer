@@ -1,0 +1,593 @@
+mod paint;
+
+use std::{
+    f32::consts::FRAC_PI_3,
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use ui::{
+    int2, size,
+    vulkan::{Commands, Context, ImageView},
+    Event, EventContext, Result, Widget,
+};
+
+use crate::{
+    modes::{ImpostorShadingMode, LightingMode, RendererMode, Shadow3dMode},
+    renderer::{
+        mesh3d::{Mesh3dCell, Mesh3dRenderer},
+        HexRenderer, ShadowCasterInstance, TileMeta,
+    },
+    world::{build_debug_grid, build_river_grid, HexCell, DEFAULT_WORLD_RADIUS},
+};
+
+pub const REF_HEIGHT: f32 = 2400.0;
+pub const REF_TILE_PX: f32 = 512.0;
+
+struct YawTransition {
+    from_angle: f32,
+    to_angle: f32,
+    start_time: Instant,
+    duration: Duration,
+}
+
+impl YawTransition {
+    fn progress(&self, now: Instant) -> f32 {
+        let secs = now.saturating_duration_since(self.start_time).as_secs_f32();
+        let dur = self.duration.as_secs_f32().max(1e-6);
+        (secs / dur).clamp(0.0, 1.0)
+    }
+
+    fn current_angle(&self, now: Instant) -> f32 {
+        let t = self.progress(now);
+        let eased = t * t * (3.0 - 2.0 * t);
+        self.from_angle + (self.to_angle - self.from_angle) * eased
+    }
+}
+
+pub fn rotate_iso(v: [f32; 2], angle: f32, sin_pitch: f32) -> [f32; 2] {
+    let sin_p = sin_pitch.max(1e-4);
+    let (sin_a, cos_a) = angle.sin_cos();
+    let uy = v[1] / sin_p;
+    [
+        v[0] * cos_a - uy * sin_a,
+        (v[0] * sin_a + uy * cos_a) * sin_p,
+    ]
+}
+
+fn normalize3(v: [f32; 3]) -> [f32; 3] {
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6);
+    [v[0] / len, v[1] / len, v[2] / len]
+}
+
+pub struct App {
+    renderer: HexRenderer,
+    mesh3d_renderer: Option<Mesh3dRenderer>,
+    impostor_renderer: Option<Mesh3dRenderer>,
+    renderer_mode: RendererMode,
+    shadow_3d_mode: Shadow3dMode,
+    impostor_shading: ImpostorShadingMode,
+    cells: Vec<HexCell>,
+    debug_world: bool,
+    supersample: bool,
+    /// Camera pan stored in base (yaw = 0, zoom = 1.0) screen-pixel space.
+    pub camera_offset: [f32; 2],
+    pub zoom: f32,
+    view_yaw_index: usize,
+    free_yaw: f32,
+    yaw_transition: Option<YawTransition>,
+    dragging: bool,
+    rotating: bool,
+    drag_angle: f32,
+    last_pointer: Option<int2>,
+    sun_dir: [f32; 3],
+    lighting_mode: LightingMode,
+}
+
+impl App {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        context: &Context,
+        commands: &mut Commands,
+        lighting_mode: LightingMode,
+        renderer_mode: RendererMode,
+        shadow_3d_mode: Shadow3dMode,
+        impostor_shading: ImpostorShadingMode,
+        initial_yaw_deg: f32,
+        debug_world: bool,
+        supersample: bool,
+    ) -> Result<Self> {
+        let props = context.device.physical_device().properties();
+        println!("Using GPU: {} ({:?})", props.device_name, props.device_type);
+        let renderer = HexRenderer::new(context, commands, Path::new("assets/baked"))?;
+        let mesh3d_renderer = if renderer_mode == RendererMode::Mesh3d {
+            Some(Mesh3dRenderer::new(context, commands, Path::new("assets"))?)
+        } else {
+            None
+        };
+        let impostor_renderer = if matches!(
+            renderer_mode,
+            RendererMode::Impostor3d | RendererMode::Scatter
+        ) {
+            Some(Mesh3dRenderer::new_impostors(
+                context,
+                commands,
+                Path::new("assets"),
+            )?)
+        } else {
+            None
+        };
+        let cells = if debug_world {
+            build_debug_grid(1)
+        } else {
+            build_river_grid(DEFAULT_WORLD_RADIUS)
+        };
+        // Sun at 13 deg zenith angle (77 deg elevation) for natural world, 45 deg for debug_tile
+        let expected_elev = (90.0f32 - 13.0f32).to_radians();
+        assert!(
+            (renderer.sun_elev - expected_elev).abs() < 1e-3,
+            "Baked sun_elev ({:.2} deg) does not match runtime sun elevation ({:.2} deg)",
+            renderer.sun_elev.to_degrees(),
+            expected_elev.to_degrees()
+        );
+        let elev = if debug_world {
+            renderer.debug_sun_elev
+        } else {
+            renderer.sun_elev
+        };
+        let sun_dir = normalize3([0.0, elev.sin(), elev.cos()]);
+
+        let nearest_step = (initial_yaw_deg / 60.0).round() as isize;
+        let snapped_deg = (nearest_step as f32) * 60.0;
+        let is_exact_step = (initial_yaw_deg - snapped_deg).abs() < 1e-3;
+        let view_yaw_index = nearest_step.rem_euclid(6) as usize;
+        let drag_angle = initial_yaw_deg.to_radians();
+
+        Ok(Self {
+            renderer,
+            mesh3d_renderer,
+            impostor_renderer,
+            renderer_mode,
+            shadow_3d_mode,
+            impostor_shading,
+            cells,
+            debug_world,
+            supersample,
+            camera_offset: [0.0, 0.0],
+            // Initial camera zoom must stay 1.0; frame the grid by adjusting BASE_TILE_PX instead.
+            zoom: 1.0,
+            view_yaw_index,
+            free_yaw: drag_angle,
+            yaw_transition: None,
+            dragging: false,
+            rotating: !is_exact_step && !renderer_mode.has_free_yaw(),
+            drag_angle,
+            last_pointer: None,
+            sun_dir,
+            lighting_mode,
+        })
+    }
+
+    pub(super) fn build_proj_mesh_cells(
+        renderer: &mut HexRenderer,
+        cells: &[HexCell],
+        context: &Context,
+        commands: &mut Commands,
+        yaw_a_idx: usize,
+        yaw_b_idx: usize,
+        use_proj: bool,
+    ) -> Result<Vec<Mesh3dCell>> {
+        let sqrt3 = 3.0f32.sqrt();
+        let mut mesh_cells = Vec::with_capacity(cells.len());
+        for c in cells {
+            let (
+                tex_a_albedo,
+                tex_a_height,
+                tex_a_shadow,
+                rect_a,
+                tex_b_albedo,
+                tex_b_height,
+                tex_b_shadow,
+                rect_b,
+            ) = if use_proj {
+                let sun_rel = c.yaw_index % 6;
+                let a = renderer.ensure_sprite_textures(
+                    context,
+                    commands,
+                    c.variant_index,
+                    (c.yaw_index + yaw_a_idx) % 6,
+                    sun_rel,
+                )?;
+                let b = renderer.ensure_sprite_textures(
+                    context,
+                    commands,
+                    c.variant_index,
+                    (c.yaw_index + yaw_b_idx) % 6,
+                    sun_rel,
+                )?;
+                let ppw_a = a.meta.base_resolution.max(1) as f32 / sqrt3;
+                let ppw_b = b.meta.base_resolution.max(1) as f32 / sqrt3;
+                (
+                    a.albedo_id,
+                    a.height_id,
+                    a.shadow_id,
+                    [
+                        a.meta.width as f32 / ppw_a,
+                        a.meta.height as f32 / ppw_a,
+                        a.meta.center_offset_px[0] / ppw_a,
+                        a.meta.center_offset_px[1] / ppw_a,
+                    ],
+                    b.albedo_id,
+                    b.height_id,
+                    b.shadow_id,
+                    [
+                        b.meta.width as f32 / ppw_b,
+                        b.meta.height as f32 / ppw_b,
+                        b.meta.center_offset_px[0] / ppw_b,
+                        b.meta.center_offset_px[1] / ppw_b,
+                    ],
+                )
+            } else {
+                (0, 0, 0, [1.0, 1.0, 0.0, 0.0], 0, 0, 0, [1.0, 1.0, 0.0, 0.0])
+            };
+            mesh_cells.push(Mesh3dCell {
+                variant_index: c.variant_index,
+                world_pos: c.world_pos,
+                yaw_index: c.yaw_index,
+                proj_tex_ids: [tex_a_albedo, tex_b_albedo],
+                proj_rect_a: rect_a,
+                proj_rect_b: rect_b,
+                proj_height_ids: [tex_a_height, tex_b_height],
+                proj_shadow_ids: [tex_a_shadow, tex_b_shadow],
+            });
+        }
+        Ok(mesh_cells)
+    }
+
+    pub(super) fn make_shadow_caster(
+        caster_pos: [f32; 3],
+        caster_height: f32,
+        sdf_tex_id: u32,
+        sun_meta: &TileMeta,
+        yaw_radians: f32,
+        sin_sun_elev: f32,
+    ) -> ShadowCasterInstance {
+        let sun_base_res = sun_meta.base_resolution.max(1) as f32;
+        let sun_world_scale = 3.0f32.sqrt() / sun_base_res;
+        // Sun-view vertical axis is foreshortened by sin(sun_elev); unscale to world Z on Y=0.
+        let sun_z_scale = sun_world_scale / sin_sun_elev.max(1e-4);
+        ShadowCasterInstance {
+            caster_pos,
+            caster_height,
+            quad_size: [
+                (sun_meta.width + 40) as f32 * sun_world_scale,
+                (sun_meta.height + 40) as f32 * sun_z_scale,
+            ],
+            center_offset: [
+                sun_meta.center_offset_px[0] * sun_world_scale,
+                sun_meta.center_offset_px[1] * sun_z_scale,
+            ],
+            sdf_tex_id,
+            receiver_h_tex_id: u32::MAX,
+            yaw_radians,
+        }
+    }
+
+    pub(super) fn build_shadow_casters(
+        renderer: &mut HexRenderer,
+        cells: &[HexCell],
+        context: &Context,
+        commands: &mut Commands,
+        view_angle: f32,
+        sin_sun_elev: f32,
+    ) -> Result<Vec<ShadowCasterInstance>> {
+        let sqrt3 = 3.0f32.sqrt();
+        let (sin_v, cos_v) = view_angle.sin_cos();
+        let mut casters = Vec::with_capacity(cells.len());
+        for cell in cells {
+            let wx0 = sqrt3 * (cell.q as f32 + cell.r as f32 * 0.5);
+            let wz0 = -1.5 * cell.r as f32;
+            let wx = wx0 * cos_v - wz0 * sin_v;
+            let wz = wx0 * sin_v + wz0 * cos_v;
+            let sun_rel = cell.yaw_index % 6;
+            let (sdf_tex_id, sun_meta) =
+                renderer.ensure_sdf(context, commands, cell.variant_index, sun_rel)?;
+            casters.push(Self::make_shadow_caster(
+                [wx, cell.world_pos[1], wz],
+                cell.caster_height,
+                sdf_tex_id,
+                &sun_meta,
+                view_angle,
+                sin_sun_elev,
+            ));
+        }
+        Ok(casters)
+    }
+
+    fn current_view_angle(&self, now: Instant) -> f32 {
+        if self.rotating {
+            self.drag_angle
+        } else {
+            match &self.yaw_transition {
+                Some(tr) => tr.current_angle(now),
+                None if self.renderer_mode.has_free_yaw() => self.free_yaw,
+                None => (self.view_yaw_index as f32) * FRAC_PI_3,
+            }
+        }
+    }
+
+    fn rotate_view_yaw(&mut self, delta_steps: isize) {
+        if delta_steps == 0 {
+            return;
+        }
+        let now = Instant::now();
+        let from_angle = self.current_view_angle(now);
+        self.rotating = false;
+        if self.renderer_mode.has_free_yaw() {
+            let base_target = match &self.yaw_transition {
+                Some(tr) => tr.to_angle,
+                None => self.free_yaw,
+            };
+            let to_angle = base_target + (delta_steps as f32) * FRAC_PI_3;
+            self.free_yaw = to_angle;
+            self.yaw_transition = Some(YawTransition {
+                from_angle,
+                to_angle,
+                start_time: now,
+                duration: Duration::from_millis(240),
+            });
+            return;
+        }
+        let base_target = match &self.yaw_transition {
+            Some(tr) => tr.to_angle,
+            None => (self.view_yaw_index as f32) * FRAC_PI_3,
+        };
+        let to_angle = base_target + (delta_steps as f32) * FRAC_PI_3;
+        self.view_yaw_index = (self.view_yaw_index as isize + delta_steps).rem_euclid(6) as usize;
+        self.yaw_transition = Some(YawTransition {
+            from_angle,
+            to_angle,
+            start_time: now,
+            duration: Duration::from_millis(240),
+        });
+    }
+}
+
+impl Widget for App {
+    fn paint(
+        &mut self,
+        context: &Context,
+        commands: &mut Commands,
+        target: Arc<ImageView>,
+        size: size,
+        _offset: int2,
+    ) -> Result {
+        self.paint_frame(context, commands, target, size)
+    }
+
+    fn event(
+        &mut self,
+        _context: &Context,
+        _commands: &mut Commands,
+        size: size,
+        _event_context: &mut EventContext,
+        event: &Event,
+    ) -> Result<bool> {
+        let viewport_scale = (size.y as f32 / REF_HEIGHT).max(1e-3);
+        let sin_pitch = self.renderer.pitch.sin();
+        let view_angle = self.current_view_angle(Instant::now());
+        match *event {
+            Event::Idle => {
+                if let Some(tr) = &self.yaw_transition {
+                    if tr.progress(Instant::now()) >= 1.0 {
+                        self.yaw_transition = None;
+                    }
+                    Ok(true)
+                } else {
+                    Ok(false)
+                }
+            }
+            Event::Button {
+                position,
+                button: 0,
+                state,
+            } => {
+                self.dragging = state != 0;
+                self.last_pointer = if self.dragging || self.rotating {
+                    Some(position)
+                } else {
+                    None
+                };
+                Ok(false)
+            }
+            Event::Button {
+                position,
+                button: 1,
+                state,
+            } => {
+                let now = Instant::now();
+                if state != 0 {
+                    self.drag_angle = self.current_view_angle(now);
+                    self.yaw_transition = None;
+                    self.rotating = true;
+                    self.last_pointer = Some(position);
+                    Ok(false)
+                } else if self.rotating {
+                    self.rotating = false;
+                    self.last_pointer = if self.dragging { Some(position) } else { None };
+                    if self.renderer_mode.has_free_yaw() {
+                        self.free_yaw = self.drag_angle;
+                        self.yaw_transition = None;
+                    } else {
+                        let nearest_step = (self.drag_angle / FRAC_PI_3).round() as isize;
+                        self.view_yaw_index = nearest_step.rem_euclid(6) as usize;
+                        let to_angle = (nearest_step as f32) * FRAC_PI_3;
+                        self.yaw_transition = Some(YawTransition {
+                            from_angle: self.drag_angle,
+                            to_angle,
+                            start_time: now,
+                            duration: Duration::from_millis(180),
+                        });
+                    }
+                    Ok(true)
+                } else {
+                    Ok(false)
+                }
+            }
+            Event::Motion { position, .. } if self.dragging || self.rotating => {
+                if let Some(prev) = self.last_pointer {
+                    if self.dragging {
+                        let delta = [
+                            -(position.x - prev.x) as f32 / (viewport_scale * self.zoom),
+                            -(position.y - prev.y) as f32 / (viewport_scale * self.zoom),
+                        ];
+                        let base_delta = rotate_iso(delta, -view_angle, sin_pitch);
+                        self.camera_offset[0] += base_delta[0];
+                        self.camera_offset[1] += base_delta[1];
+                    }
+                    if self.rotating {
+                        let dx = (position.x - prev.x) as f32 / viewport_scale;
+                        self.drag_angle += dx * 0.006;
+                    }
+                }
+                self.last_pointer = Some(position);
+                Ok(true)
+            }
+            Event::Scroll(delta) => {
+                let factor = if delta < 0 { 1.1 } else { 1.0 / 1.1 };
+                self.zoom = (self.zoom * factor).clamp(0.25, 4.0);
+                Ok(true)
+            }
+            Event::Key(ch) => {
+                let step = 4.0 * (REF_HEIGHT / 720.0) / self.zoom;
+                let mut pan_screen = None;
+                match ch {
+                    'w' => pan_screen = Some([0.0, step]),
+                    's' => pan_screen = Some([0.0, -step]),
+                    'a' => pan_screen = Some([-step, 0.0]),
+                    'd' => pan_screen = Some([step, 0.0]),
+                    '=' | '+' => self.zoom = (self.zoom * 1.05).clamp(0.25, 4.0),
+                    '-' => self.zoom = (self.zoom / 1.05).clamp(0.25, 4.0),
+                    'q' | 'Q' => self.rotate_view_yaw(-1),
+                    'e' | 'E' => self.rotate_view_yaw(1),
+                    'm' => {
+                        self.lighting_mode = self.lighting_mode.next();
+                    }
+                    'g' => {
+                        self.shadow_3d_mode = self.shadow_3d_mode.toggle();
+                        println!("3D shadow mode: {}", self.shadow_3d_mode.as_str());
+                    }
+                    'p' => {
+                        self.impostor_shading = self.impostor_shading.next();
+                        println!("Impostor shading: {}", self.impostor_shading.as_str());
+                    }
+                    'r' => {
+                        let now = Instant::now();
+                        let cur_angle = self.current_view_angle(now);
+                        let next_mode = self.renderer_mode.next();
+                        if next_mode.has_free_yaw() {
+                            self.free_yaw = cur_angle;
+                        } else if self.renderer_mode.has_free_yaw() {
+                            let nearest_step = (cur_angle / FRAC_PI_3).round() as isize;
+                            self.view_yaw_index = nearest_step.rem_euclid(6) as usize;
+                        }
+                        self.rotating = false;
+                        self.yaw_transition = None;
+                        self.renderer_mode = next_mode;
+                        println!("Renderer: {}", self.renderer_mode.as_str());
+                    }
+                    'f' => {
+                        self.supersample = !self.supersample;
+                        println!(
+                            "2x2 supersampling: {}",
+                            if self.supersample { "on" } else { "off" }
+                        );
+                    }
+                    't' => {
+                        self.debug_world = !self.debug_world;
+                        self.cells = if self.debug_world {
+                            build_debug_grid(1)
+                        } else {
+                            build_river_grid(DEFAULT_WORLD_RADIUS)
+                        };
+                        let elev = if self.debug_world {
+                            self.renderer.debug_sun_elev
+                        } else {
+                            self.renderer.sun_elev
+                        };
+                        self.sun_dir = normalize3([0.0, elev.sin(), elev.cos()]);
+                    }
+                    _ => return Ok(false),
+                }
+                if let Some(delta) = pan_screen {
+                    let base_delta = rotate_iso(delta, -view_angle, sin_pitch);
+                    self.camera_offset[0] += base_delta[0];
+                    self.camera_offset[1] += base_delta[1];
+                }
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::renderer::mesh3d::build_iso_ortho_view_proj;
+
+    #[test]
+    fn yaw_transition_interpolates_and_clamps() {
+        let start = Instant::now();
+        let tr = YawTransition {
+            from_angle: 0.0,
+            to_angle: FRAC_PI_3,
+            start_time: start,
+            duration: Duration::from_millis(200),
+        };
+        assert!((tr.current_angle(start) - 0.0).abs() < 1e-6);
+        assert!((tr.current_angle(start + Duration::from_millis(100)) - FRAC_PI_3 * 0.5).abs() < 1e-5);
+        assert!((tr.current_angle(start + Duration::from_millis(200)) - FRAC_PI_3).abs() < 1e-6);
+        assert!((tr.current_angle(start + Duration::from_millis(500)) - FRAC_PI_3).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rotate_iso_roundtrips_and_matches_60_deg() {
+        let sin_pitch = std::f32::consts::FRAC_PI_4.sin();
+        let v = [10.0, -5.0];
+        let r = rotate_iso(v, FRAC_PI_3, sin_pitch);
+        let back = rotate_iso(r, -FRAC_PI_3, sin_pitch);
+        assert!((back[0] - v[0]).abs() < 1e-4);
+        assert!((back[1] - v[1]).abs() < 1e-4);
+    }
+
+    #[test]
+    fn ortho_view_proj_matches_25d_screen_mapping() {
+        let width = 1280.0;
+        let height = 720.0;
+        let tile_px = 512.0 * (height / REF_HEIGHT);
+        let pitch = std::f32::consts::FRAC_PI_4;
+        let view_angle = 0.42f32;
+        let cam_off = [15.0f32, -8.0f32];
+        let vp = build_iso_ortho_view_proj(width, height, tile_px, pitch, view_angle, cam_off);
+
+        let world = [2.3f32, 0.7f32, -1.5f32];
+        let world_3d = [world[0], world[1], -world[2]];
+        let (sin_v, cos_v) = view_angle.sin_cos();
+        let vx = world[0] * cos_v + world[2] * sin_v;
+        let vz = -world[0] * sin_v + world[2] * cos_v;
+        let sqrt3 = 3.0f32.sqrt();
+        let sx = (tile_px / sqrt3) * vx;
+        let sy = (tile_px * sqrt3 * 0.5 * pitch.sin() / 1.5) * vz
+            + world[1] * (tile_px / sqrt3) * pitch.cos();
+        let expected_ndc_x = (sx - cam_off[0]) * (2.0 / width);
+        let expected_clip_y = (sy + cam_off[1]) * (2.0 / height);
+
+        let clip_x =
+            vp[0][0] * world_3d[0] + vp[1][0] * world_3d[1] + vp[2][0] * world_3d[2] + vp[3][0];
+        let clip_y =
+            vp[0][1] * world_3d[0] + vp[1][1] * world_3d[1] + vp[2][1] * world_3d[2] + vp[3][1];
+        assert!((clip_x - expected_ndc_x).abs() < 1e-5);
+        assert!((clip_y - expected_clip_y).abs() < 1e-5);
+    }
+}
