@@ -60,7 +60,6 @@ pub struct HexCell {
     pub variant_index: usize,
     pub yaw_index: usize,
     pub caster_height: f32,
-    pub coast_factor: f32,
 }
 
 /// Rotate a 6-bit mask left (clockwise in screen-space yaw) by `steps` (mod 6).
@@ -278,7 +277,6 @@ pub fn build_water_grid(radius: i32) -> Vec<HexCell> {
                 variant_index: WATER_VARIANT_INDEX,
                 yaw_index,
                 caster_height: 1.0,
-                coast_factor: 0.0,
             });
         }
     }
@@ -306,7 +304,6 @@ pub fn build_shrub_grid(radius: i32) -> Vec<HexCell> {
                 variant_index,
                 yaw_index,
                 caster_height: 1.0,
-                coast_factor: 0.5,
             });
         }
     }
@@ -341,7 +338,6 @@ pub fn build_debug_grid(radius: i32) -> Vec<HexCell> {
                 variant_index: DEBUG_VARIANT_INDEX,
                 yaw_index,
                 caster_height: 1.0,
-                coast_factor: 0.5,
             });
         }
     }
@@ -504,7 +500,6 @@ mod tests {
             variant_index,
             yaw_index,
             caster_height: 1.0,
-            coast_factor: 0.5,
         };
 
         // Full land bordering full water (water/land mismatch)

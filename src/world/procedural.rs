@@ -10,7 +10,6 @@ use crate::renderer::{
     mesh3d::GLB_TO_WORLD_SCALE,
     ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, DEADWOOD_FEATURE_COUNT, DEADWOOD_FEATURE_START,
     FULL_LAND_VARIANTS, MANGROVE_BUSH_FEATURE_COUNT, MANGROVE_BUSH_FEATURE_START,
-    WATER_VARIANT_INDEX,
     MANGROVE_FEATURE_COUNT, MANGROVE_FEATURE_START, MANGROVE_ISLET_FEATURE_COUNT,
     MANGROVE_ISLET_FEATURE_START, SCRUB_TREE_FEATURE_COUNT, SCRUB_TREE_FEATURE_START,
 };
@@ -460,6 +459,75 @@ impl ProceduralWorld {
         &self.cells
     }
 
+    pub fn sample_biome_savanna_factor(&self, x: f64, z: f64) -> f32 {
+        let p = &self.params;
+        let wx = x + fbm2(x * p.water_warp_scale + 11.3, z * p.water_warp_scale - 7.1, p.seed ^ 0xA1, 2) * p.water_warp_amp;
+        let wz = z + fbm2(x * p.water_warp_scale - 5.7, z * p.water_warp_scale + 19.4, p.seed ^ 0xB2, 2) * p.water_warp_amp;
+        let elev = fbm2(wx * p.water_elev_scale + 3.1, wz * p.water_elev_scale - 2.4, p.seed ^ 0xC3, 3);
+        let c1 = fbm2(wx * p.channel1_scale + 0.4, wz * p.channel1_scale - 0.8, p.seed ^ 0xD4, 2).abs();
+        let c2 = fbm2(wx * p.channel2_scale - 17.2, wz * p.channel2_scale + 9.6, p.seed ^ 0xE5, 2).abs();
+
+        let coast_elev = ((elev - p.water_elev_threshold) / 0.28).clamp(0.0, 1.0);
+        let c_min = (c1 - p.channel1_width).min(c2 - p.channel2_width);
+        let chan_factor = (c_min / 0.08).clamp(0.0, 1.0);
+        let coast_factor = coast_elev * chan_factor;
+        let n = (fbm2(x * 0.055 + 3.7, z * 0.055 - 5.1, p.seed ^ 0xF7, 3) * 0.5 + 0.5).clamp(0.0, 1.0);
+        (coast_factor * 0.45 + n * 0.55).clamp(0.0, 1.0) as f32
+    }
+
+    pub fn build_biome_map(
+        cells: &[HexCell],
+        world: Option<&Self>,
+        size: u32,
+        short_wavelength: bool,
+    ) -> (Vec<u8>, [f32; 4]) {
+        let mut min_x = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut min_z = f32::INFINITY;
+        let mut max_z = f32::NEG_INFINITY;
+        for c in cells {
+            min_x = min_x.min(c.world_pos[0]);
+            max_x = max_x.max(c.world_pos[0]);
+            min_z = min_z.min(c.world_pos[2]);
+            max_z = max_z.max(c.world_pos[2]);
+        }
+        if !min_x.is_finite() {
+            min_x = -2.0;
+            max_x = 2.0;
+            min_z = -2.0;
+            max_z = 2.0;
+        }
+        let pad = 2.0f32;
+        min_x -= pad;
+        max_x += pad;
+        min_z -= pad;
+        max_z += pad;
+        let span_x = (max_x - min_x).max(1.0);
+        let span_z = (max_z - min_z).max(1.0);
+        let world_to_biome_uv = [
+            1.0 / span_x,
+            1.0 / span_z,
+            -min_x / span_x,
+            -min_z / span_z,
+        ];
+        let mut data = vec![128u8; (size * size) as usize];
+        let freq = if short_wavelength { 0.45 } else { 0.055 };
+        for py in 0..size {
+            let v = (py as f64 + 0.5) / size as f64;
+            let z = min_z as f64 + v * span_z as f64;
+            for px in 0..size {
+                let u = (px as f64 + 0.5) / size as f64;
+                let x = min_x as f64 + u * span_x as f64;
+                let t = match (world, short_wavelength) {
+                    (Some(w), false) => w.sample_biome_savanna_factor(x, z),
+                    _ => (fbm2(x * freq + 3.7, z * freq - 5.1, 42, 3) * 0.5 + 0.5).clamp(0.0, 1.0) as f32,
+                };
+                data[(py * size + px) as usize] = (t * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+            }
+        }
+        (data, world_to_biome_uv)
+    }
+
     fn is_water_at(&self, x: f64, z: f64) -> bool {
         let p = &self.params;
         let wx = x + fbm2(x * p.water_warp_scale + 11.3, z * p.water_warp_scale - 7.1, p.seed ^ 0xA1, 2) * p.water_warp_amp;
@@ -592,15 +660,6 @@ impl ProceduralWorld {
         let x = sqrt3 * (q as f32 + r as f32 * 0.5);
         let z = -1.5 * r as f32;
         let (variant_index, yaw_index) = self.resolve_tile(q, r);
-        let coast_factor = if variant_index == WATER_VARIANT_INDEX {
-            0.0
-        } else {
-            match self.coastal_ring(q, r) {
-                1 => 0.15,
-                2 => 0.55,
-                _ => 0.90,
-            }
-        };
 
         HexCell {
             q,
@@ -609,7 +668,6 @@ impl ProceduralWorld {
             variant_index,
             yaw_index,
             caster_height: 1.0,
-            coast_factor,
         }
     }
 
@@ -883,7 +941,6 @@ impl ProceduralWorld {
                     variant_index: variant,
                     yaw_index: yaw,
                     caster_height: 1.0,
-                    coast_factor: 0.5,
                 });
             }
         } else if (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) {
@@ -927,7 +984,6 @@ impl ProceduralWorld {
                     variant_index: variant,
                     yaw_index: yaw,
                     caster_height: 1.0,
-                    coast_factor: 0.5,
                 });
             }
         }

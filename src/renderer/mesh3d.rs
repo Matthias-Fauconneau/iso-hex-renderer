@@ -92,8 +92,6 @@ pub struct Mesh3dInstance {
     pub proj_height_ids: [u32; 2],
     #[format(R32G32_UINT)]
     pub proj_shadow_ids: [u32; 2],
-    #[format(R32_SFLOAT)]
-    pub coast_factor: f32,
 }
 
 #[repr(C)]
@@ -119,6 +117,7 @@ pub struct Mesh3dUniforms {
     pub proj_pitch_sc: [f32; 2],
     pub proj_blend: f32,
     pub use_proj_sprites: u32,
+    pub world_to_biome_uv: [f32; 4],
 }
 
 #[repr(C)]
@@ -153,12 +152,12 @@ pub struct Mesh3dCell {
     pub proj_rect_b: [f32; 4],
     pub proj_height_ids: [u32; 2],
     pub proj_shadow_ids: [u32; 2],
-    pub coast_factor: f32,
 }
 
 struct CachedSet1 {
     shadow_view_ptr: usize,
     caster_view_ptr: usize,
+    biome_view_ptr: usize,
     proj_tex_count: Option<usize>,
     ds: Arc<DescriptorSet>,
 }
@@ -551,6 +550,11 @@ fn create_set_layouts(device: &Arc<Device>) -> Result<[Arc<DescriptorSetLayout>;
                     binding: 6,
                     stages: ShaderStages::FRAGMENT,
                     ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler)
+                },
+                DescriptorSetLayoutBinding {
+                    binding: 7,
+                    stages: ShaderStages::FRAGMENT,
+                    ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
                 },
             ],
             ..default()
@@ -1176,7 +1180,6 @@ impl Mesh3dRenderer {
                     proj_rect_b: cell.proj_rect_b,
                     proj_height_ids: cell.proj_height_ids,
                     proj_shadow_ids: cell.proj_shadow_ids,
-                    coast_factor: cell.coast_factor,
                 },
             ));
             total += 1;
@@ -1223,6 +1226,7 @@ impl Mesh3dRenderer {
         scene_key: u64,
         caster_shadow_buf: Option<&Arc<ImageView>>,
         proj_textures: Option<&[Arc<ImageView>]>,
+        biome_map_view: Option<&Arc<ImageView>>,
     ) -> Result {
         let shadow_extent = [
             shadow_size[0].clamp(MIN_SHADOW_MAP_SIZE, MAX_SHADOW_MAP_SIZE),
@@ -1380,8 +1384,10 @@ impl Mesh3dRenderer {
         };
 
         let caster_buf_view = caster_shadow_buf.unwrap_or(&self.dummy_caster_shadow);
+        let biome_buf_view = biome_map_view.unwrap_or(&self.white_view);
         let shadow_view_ptr = Arc::as_ptr(&shadow_view) as usize;
         let caster_view_ptr = Arc::as_ptr(caster_buf_view) as usize;
+        let biome_view_ptr = Arc::as_ptr(biome_buf_view) as usize;
         let proj_tex_count = proj_textures.map(|t| t.len());
 
         let shadow_set1 = {
@@ -1389,6 +1395,7 @@ impl Mesh3dRenderer {
             let cache_hit = slot.as_ref().is_some_and(|c| {
                 c.shadow_view_ptr == shadow_view_ptr
                     && c.caster_view_ptr == caster_view_ptr
+                    && c.biome_view_ptr == biome_view_ptr
                     && c.proj_tex_count == proj_tex_count
             });
             if cache_hit {
@@ -1459,12 +1466,20 @@ impl Mesh3dRenderer {
                                 ..default()
                             },
                         ),
+                        WriteDescriptorSet::image(
+                            7,
+                            &DescriptorImageInfo {
+                                image_view: Some(biome_buf_view),
+                                ..default()
+                            },
+                        ),
                     ],
                     &[],
                 )?;
                 *slot = Some(CachedSet1 {
                     shadow_view_ptr,
                     caster_view_ptr,
+                    biome_view_ptr,
                     proj_tex_count,
                     ds: ds.clone(),
                 });
@@ -1693,7 +1708,6 @@ mod tests {
             proj_rect_b: [0.0; 4],
             proj_height_ids: [0, 0],
             proj_shadow_ids: [0, 0],
-            coast_factor: 0.5,
         };
         let loaded = [false, true, false, false];
         let cells = [

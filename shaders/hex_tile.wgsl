@@ -17,7 +17,9 @@ struct Uniforms {
     height_scale: f32,
     cos_pitch: f32,
     view_sin_cos: vec2<f32>,
-    _pad1: vec2<u32>,
+    biome_map_tex_id: u32,
+    _pad1: u32,
+    world_to_biome_uv: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -37,7 +39,6 @@ struct VertexInput {
     @location(7) height_tex_id: u32,       // Bindless index for _height.ktx2 (BC4)
     @location(8) shadow_tex_id: u32,       // Bindless index for _shadow.ktx2 (BC4, 1=lit, 0=shadow)
     @location(9) biome_mask_tex_id: u32,   // Bindless index for _biome_mask.ktx2 (BC4)
-    @location(10) coast_factor: f32,
 };
 
 struct VertexOutput {
@@ -51,7 +52,6 @@ struct VertexOutput {
     @location(6) @interpolate(flat) shadow_tex_id: u32,
     @location(7) rel_px: vec2<f32>,
     @location(8) @interpolate(flat) biome_mask_tex_id: u32,
-    @location(9) @interpolate(flat) coast_factor: f32,
 };
 
 @vertex
@@ -78,45 +78,16 @@ fn vertex(in: VertexInput) -> VertexOutput {
     out.shadow_tex_id = in.shadow_tex_id;
     out.rel_px = sprite_world_px - tile_origin_px;
     out.biome_mask_tex_id = in.biome_mask_tex_id;
-    out.coast_factor = in.coast_factor;
 
     return out;
 }
 
-fn biome_hash2(p: vec2<f32>) -> f32 {
-    let h = dot(p, vec2<f32>(127.1, 311.7));
-    return fract(sin(h) * 43758.5453123);
-}
-
-fn biome_noise2(p: vec2<f32>) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
-    let u2 = f * f * (3.0 - 2.0 * f);
-    let a = biome_hash2(i);
-    let b = biome_hash2(i + vec2<f32>(1.0, 0.0));
-    let c = biome_hash2(i + vec2<f32>(0.0, 1.0));
-    let d = biome_hash2(i + vec2<f32>(1.0, 1.0));
-    return mix(mix(a, b, u2.x), mix(c, d, u2.x), u2.y);
-}
-
-fn biome_fbm(p: vec2<f32>) -> f32 {
-    var v = 0.0;
-    var amp = 0.5;
-    var freq = 1.0;
-    for (var i = 0; i < 3; i = i + 1) {
-        v = v + amp * biome_noise2(p * freq);
-        freq = freq * 2.03;
-        amp = amp * 0.5;
-    }
-    return v;
-}
-
-fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight: f32, coast_factor: f32) -> vec3<f32> {
+fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight: f32) -> vec3<f32> {
     if (biome_weight <= 0.001) {
         return albedo_rgb;
     }
-    let n = biome_fbm(world_xz * 0.055 + vec2<f32>(3.7, -5.1));
-    let savanna_t = clamp(mix(coast_factor, n, 0.55), 0.0, 1.0);
+    let biome_uv = clamp(world_xz * u.world_to_biome_uv.xy + u.world_to_biome_uv.zw, vec2<f32>(0.0), vec2<f32>(1.0));
+    let savanna_t = textureSampleLevel(textures[u.biome_map_tex_id], linear_sampler, biome_uv, 0.0).r;
     let mud_rgb = albedo_rgb * vec3<f32>(0.56, 0.54, 0.52);
     let savanna_rgb = albedo_rgb * vec3<f32>(1.32, 1.20, 0.84);
     let biome_rgb = mix(mud_rgb, savanna_rgb, smoothstep(0.15, 0.85, savanna_t));
@@ -141,7 +112,7 @@ fn shade_subpixel(
         -view_xz.x * u.view_sin_cos.x + view_xz.y * u.view_sin_cos.y,
     );
     let biome_weight = textureSample(textures[in.biome_mask_tex_id], linear_sampler, uv).r;
-    let albedo = vec4<f32>(apply_biome_shading(raw_albedo.rgb, world_xz, biome_weight, in.coast_factor), raw_albedo.a);
+    let albedo = vec4<f32>(apply_biome_shading(raw_albedo.rgb, world_xz, biome_weight), raw_albedo.a);
     if (u.lighting_mode == 0u) {
         return albedo;
     }

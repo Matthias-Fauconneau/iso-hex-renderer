@@ -307,6 +307,7 @@ impl App {
             proj_pitch_sc: [frame.sin, frame.cos],
             proj_blend,
             use_proj_sprites,
+            world_to_biome_uv: self.renderer.world_to_biome_uv(),
         };
         let mesh_cells = Self::build_proj_mesh_cells(
             &mut self.renderer,
@@ -317,6 +318,7 @@ impl App {
             proj_b,
             use_proj_sprites != 0,
         )?;
+        let biome_view = self.renderer.biome_map_view().clone();
         let proj_tex_descs = (use_proj_sprites != 0).then(|| self.renderer.textures());
         let scene_key = self.scene_key();
         let mesh3d = match effective_mode {
@@ -335,6 +337,7 @@ impl App {
             scene_key,
             caster_shadow_buf.as_ref(),
             proj_tex_descs,
+            Some(&biome_view),
         )
     }
 
@@ -462,6 +465,7 @@ impl App {
             } else {
                 0
             },
+            world_to_biome_uv: self.renderer.world_to_biome_uv(),
         };
         let mesh_cells = Self::build_proj_mesh_cells(
             &mut self.renderer,
@@ -473,6 +477,7 @@ impl App {
             use_proj,
         )?;
         let scene_key = self.scene_key();
+        let biome_view = self.renderer.biome_map_view().clone();
         let proj_tex_descs = use_proj.then(|| self.renderer.textures());
         let impostor = self.impostor_renderer.as_mut().unwrap();
         impostor.render(
@@ -485,6 +490,7 @@ impl App {
             scene_key,
             caster_shadow_buf.as_ref(),
             proj_tex_descs,
+            Some(&biome_view),
         )?;
         let impostor_depth = impostor.depth_view();
 
@@ -616,8 +622,7 @@ impl App {
                         prefix_end: 0,
                         variant_yaw: ((cell.variant_index as u32) << 8) | (yaw_a as u32),
                         biome_mask_id: tex_a.biome_mask_id,
-                        coast_factor: cell.coast_factor,
-                        _pad_biome: [0, 0],
+                        _pad_biome: [0, 0, 0],
                     });
                 }
             }
@@ -670,8 +675,7 @@ impl App {
                         prefix_end: 0,
                         variant_yaw: ((cell.variant_index as u32) << 8) | (yaw_b as u32),
                         biome_mask_id: tex_b.biome_mask_id,
-                        coast_factor: cell.coast_factor,
-                        _pad_biome: [0, 0],
+                        _pad_biome: [0, 0, 0],
                     });
                 }
             }
@@ -706,7 +710,9 @@ impl App {
             height_scale: self.renderer.height_scale,
             tex_lod: (512.0 / scatter_tile_px.max(1.0)).log2().clamp(0.0, 6.0),
             view_sin_cos: [frame.sin_v, frame.cos_v],
-            _pad_view: [0, 0],
+            biome_map_tex_id: self.renderer.biome_map_tex_id(),
+            _pad_view: 0,
+            world_to_biome_uv: self.renderer.world_to_biome_uv(),
         };
 
         let tie_a = if frame.transition_blend < 0.5 { 0 } else { 1 };
@@ -758,7 +764,9 @@ impl App {
             height_scale: self.renderer.height_scale,
             cos_pitch: frame.cos,
             view_sin_cos: [frame.sin_v, frame.cos_v],
-            _pad1: [0, 0],
+            biome_map_tex_id: self.renderer.biome_map_tex_id(),
+            _pad1: 0,
+            world_to_biome_uv: self.renderer.world_to_biome_uv(),
         };
 
         let mut shadow_casters = Vec::with_capacity(self.cells.len());
@@ -807,7 +815,6 @@ impl App {
                 height_tex_id: tex.height_id,
                 shadow_tex_id: tex.shadow_id,
                 biome_mask_tex_id: tex.biome_mask_id,
-                coast_factor: cell.coast_factor,
             });
         }
 

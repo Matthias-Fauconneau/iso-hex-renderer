@@ -23,7 +23,9 @@ struct ScatterUniforms {
     height_scale: f32,
     tex_lod: f32,
     view_sin_cos: vec2<f32>,
-    _pad_view: vec2<u32>,
+    biome_map_tex_id: u32,
+    _pad_view: u32,
+    world_to_biome_uv: vec4<f32>,
 };
 
 struct ScatterTile {
@@ -39,8 +41,7 @@ struct ScatterTile {
     prefix_end: u32,
     variant_yaw: u32,
     biome_mask_id: u32,
-    coast_factor: f32,
-    _pad_biome: vec2<u32>,
+    _pad_biome: vec3<u32>,
 };
 
 @group(0) @binding(0) var<uniform> u: ScatterUniforms;
@@ -173,40 +174,12 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     return pow(clamped, vec3<f32>(1.0 / 2.2));
 }
 
-fn biome_hash2(p: vec2<f32>) -> f32 {
-    let h = dot(p, vec2<f32>(127.1, 311.7));
-    return fract(sin(h) * 43758.5453123);
-}
-
-fn biome_noise2(p: vec2<f32>) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
-    let u2 = f * f * (3.0 - 2.0 * f);
-    let a = biome_hash2(i);
-    let b = biome_hash2(i + vec2<f32>(1.0, 0.0));
-    let c = biome_hash2(i + vec2<f32>(0.0, 1.0));
-    let d = biome_hash2(i + vec2<f32>(1.0, 1.0));
-    return mix(mix(a, b, u2.x), mix(c, d, u2.x), u2.y);
-}
-
-fn biome_fbm(p: vec2<f32>) -> f32 {
-    var v = 0.0;
-    var amp = 0.5;
-    var freq = 1.0;
-    for (var i = 0; i < 3; i = i + 1) {
-        v = v + amp * biome_noise2(p * freq);
-        freq = freq * 2.03;
-        amp = amp * 0.5;
-    }
-    return v;
-}
-
-fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight: f32, coast_factor: f32) -> vec3<f32> {
+fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight: f32) -> vec3<f32> {
     if (biome_weight <= 0.001) {
         return albedo_rgb;
     }
-    let n = biome_fbm(world_xz * 0.055 + vec2<f32>(3.7, -5.1));
-    let savanna_t = clamp(mix(coast_factor, n, 0.55), 0.0, 1.0);
+    let biome_uv = clamp(world_xz * u.world_to_biome_uv.xy + u.world_to_biome_uv.zw, vec2<f32>(0.0), vec2<f32>(1.0));
+    let savanna_t = textureSampleLevel(textures[u.biome_map_tex_id], linear_sampler, biome_uv, 0.0).r;
     let mud_rgb = albedo_rgb * vec3<f32>(0.56, 0.54, 0.52);
     let savanna_rgb = albedo_rgb * vec3<f32>(1.32, 1.20, 0.84);
     let biome_rgb = mix(mud_rgb, savanna_rgb, smoothstep(0.15, 0.85, savanna_t));
@@ -220,7 +193,7 @@ fn shade_projected_texel(p: ProjectedTexel) -> vec3<f32> {
         -p.world_xz.x * u.view_sin_cos.x + p.world_xz.y * u.view_sin_cos.y,
     );
     let biome_weight = textureSampleLevel(textures[tile.biome_mask_id], linear_sampler, p.uv, u.tex_lod).r;
-    let base_rgb = apply_biome_shading(p.albedo.rgb, unrot_xz, biome_weight, tile.coast_factor);
+    let base_rgb = apply_biome_shading(p.albedo.rgb, unrot_xz, biome_weight);
     var lit_rgb = base_rgb;
     if (u.lighting_mode != 0u) {
         let v_xy = textureSampleLevel(textures[tile.tex_ids.y], linear_sampler, p.uv, u.tex_lod).rg * 2.0 - 1.0;

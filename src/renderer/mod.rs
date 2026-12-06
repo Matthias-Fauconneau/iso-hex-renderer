@@ -153,8 +153,6 @@ pub struct HexTileInstance {
     pub shadow_tex_id: u32,
     #[format(R32_UINT)]
     pub biome_mask_tex_id: u32,
-    #[format(R32_SFLOAT)]
-    pub coast_factor: f32,
 }
 
 #[repr(C)]
@@ -186,7 +184,9 @@ pub struct HexTileUniforms {
     pub height_scale: f32,
     pub cos_pitch: f32,
     pub view_sin_cos: [f32; 2],
-    pub _pad1: [u32; 2],
+    pub biome_map_tex_id: u32,
+    pub _pad1: u32,
+    pub world_to_biome_uv: [f32; 4],
 }
 
 #[repr(C)]
@@ -214,7 +214,9 @@ pub struct ScatterUniforms {
     pub height_scale: f32,
     pub tex_lod: f32,
     pub view_sin_cos: [f32; 2],
-    pub _pad_view: [u32; 2],
+    pub biome_map_tex_id: u32,
+    pub _pad_view: u32,
+    pub world_to_biome_uv: [f32; 4],
 }
 
 #[repr(C)]
@@ -232,8 +234,7 @@ pub struct ScatterTile {
     pub prefix_end: u32,
     pub variant_yaw: u32,
     pub biome_mask_id: u32,
-    pub coast_factor: f32,
-    pub _pad_biome: [u32; 2],
+    pub _pad_biome: [u32; 3],
 }
 
 #[repr(C)]
@@ -398,6 +399,8 @@ pub struct HexRenderer {
     foliage_buf_dirty: std::cell::Cell<bool>,
     asset_root: PathBuf,
     textures: Vec<Arc<ImageView>>,
+    biome_map_tex_id: u32,
+    world_to_biome_uv: [f32; 4],
     variants: Vec<LazyTileVariant>,
     pub pitch: f32,
     pub sun_elev: f32,
@@ -492,10 +495,12 @@ fn load_spv_module(device: &Arc<Device>, bytes: &[u8]) -> Result<Arc<ShaderModul
     unsafe { Ok(ShaderModule::new(device, &ShaderModuleCreateInfo::new(&words))?) }
 }
 
-fn create_solid_texture(
+fn upload_2d_texture(
     context: &Context,
     commands: &mut Commands,
     format: Format,
+    width: u32,
+    height: u32,
     bytes: &[u8],
 ) -> Result<Arc<ImageView>> {
     let image = Image::new(
@@ -503,7 +508,7 @@ fn create_solid_texture(
         &ImageCreateInfo {
             image_type: ImageType::Dim2d,
             format,
-            extent: [1, 1, 1],
+            extent: [width.max(1), height.max(1), 1],
             usage: ImageUsage::TRANSFER_DST | ImageUsage::SAMPLED,
             ..default()
         },
@@ -512,6 +517,15 @@ fn create_solid_texture(
     let staging = from_slice(context, BufferUsage::TRANSFER_SRC, bytes)?;
     commands.copy_buffer_to_image(CopyBufferToImageInfo::new(staging, image.clone()))?;
     Ok(ImageView::new_default(&image)?)
+}
+
+fn create_solid_texture(
+    context: &Context,
+    commands: &mut Commands,
+    format: Format,
+    bytes: &[u8],
+) -> Result<Arc<ImageView>> {
+    upload_2d_texture(context, commands, format, 1, 1, bytes)
 }
 
 fn load_texture_or_fallback(
@@ -927,7 +941,10 @@ impl HexRenderer {
 
         let fallback_tex =
             create_solid_texture(context, commands, Format::R8G8B8A8_UNORM, &[0, 0, 0, 0])?;
-        let textures = vec![fallback_tex];
+        let biome_map_tex =
+            create_solid_texture(context, commands, Format::R8_UNORM, &[128])?;
+        let biome_map_tex_id = 1u32;
+        let textures = vec![fallback_tex, biome_map_tex];
         let mut variants = Vec::with_capacity(TILE_VARIANT_DIRS.len());
         let mut pitch = None;
         let mut sun_elev: Option<f32> = None;
@@ -1045,6 +1062,8 @@ impl HexRenderer {
             foliage_buf_dirty: std::cell::Cell::new(true),
             asset_root: asset_root.to_path_buf(),
             textures,
+            biome_map_tex_id,
+            world_to_biome_uv: [0.0, 0.0, 0.5, 0.5],
             variants,
             pitch,
             sun_elev,
@@ -1304,6 +1323,35 @@ impl HexRenderer {
 
     pub fn textures(&self) -> &[Arc<ImageView>] {
         &self.textures
+    }
+
+    pub fn biome_map_tex_id(&self) -> u32 {
+        self.biome_map_tex_id
+    }
+
+    pub fn biome_map_view(&self) -> &Arc<ImageView> {
+        &self.textures[self.biome_map_tex_id as usize]
+    }
+
+    pub fn world_to_biome_uv(&self) -> [f32; 4] {
+        self.world_to_biome_uv
+    }
+
+    pub fn set_biome_map(
+        &mut self,
+        context: &Context,
+        commands: &mut Commands,
+        width: u32,
+        height: u32,
+        data: &[u8],
+        world_to_biome_uv: [f32; 4],
+    ) -> Result {
+        let view = upload_2d_texture(context, commands, Format::R8_UNORM, width, height, data)?;
+        self.textures[self.biome_map_tex_id as usize] = view;
+        self.world_to_biome_uv = world_to_biome_uv;
+        *self.cached_hex_set1.borrow_mut() = None;
+        *self.cached_scatter_set1.borrow_mut() = None;
+        Ok(())
     }
 
     pub fn texture_descriptors(&self) -> Vec<DescriptorImageInfo<'_>> {

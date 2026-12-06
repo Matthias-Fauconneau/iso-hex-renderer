@@ -102,6 +102,7 @@ pub struct App {
     mangrove_world: ProceduralWorld,
     world_params_path: PathBuf,
     world_epoch: u64,
+    biome_map_epoch: Option<u64>,
     /// Camera pan stored in base (yaw = 0, zoom = 1.0) screen-pixel space.
     pub camera_offset: [f32; 2],
     pub rotate_half_res: bool,
@@ -201,6 +202,7 @@ impl App {
             mangrove_world,
             world_params_path,
             world_epoch: 0,
+            biome_map_epoch: None,
             camera_offset: cfg.pan,
             rotate_half_res: cfg.rotate_half_res,
             scatter_accum_tile_px: cfg.scatter_accum_tile_px,
@@ -405,7 +407,6 @@ impl App {
                 proj_rect_b: rect_b,
                 proj_height_ids: [tex_a_height, tex_b_height],
                 proj_shadow_ids: [tex_a_shadow, tex_b_shadow],
-                coast_factor: c.coast_factor,
             });
         }
         Ok(mesh_cells)
@@ -603,6 +604,19 @@ impl Widget for App {
         size: size,
         _offset: int2,
     ) -> Result {
+        if self.biome_map_epoch != Some(self.world_epoch) {
+            let proc_world = (!self.debug_world && !self.water_world && !self.shrub_world)
+                .then_some(&self.mangrove_world);
+            let (data, uv) = ProceduralWorld::build_biome_map(
+                &self.cells,
+                proc_world,
+                256,
+                self.shrub_world,
+            );
+            self.renderer
+                .set_biome_map(context, commands, 256, 256, &data, uv)?;
+            self.biome_map_epoch = Some(self.world_epoch);
+        }
         self.paint_frame(context, commands, target, size)
     }
 
