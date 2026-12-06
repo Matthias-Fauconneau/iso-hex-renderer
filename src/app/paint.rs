@@ -97,6 +97,8 @@ impl App {
             screen_camera_offset[1] * viewport_scale * self.zoom,
         ];
 
+        self.ensure_mangrove_coverage(width, height, px_per_world, sin, view_angle, cam_off_px);
+
         // World bounds -> [0, 1] shadow buffer UV, centered on the camera
         let (world_to_shadow_uv, caster_shadow_size) =
             build_caster_shadow_uv(width, height, px_per_world, sin, cos, cam_off_px);
@@ -213,7 +215,7 @@ impl App {
 
         let (world_to_shadow_uv, _caster_shadow_size, caster_shadow_buf) =
             if use_caster {
-                let scene_key = u64::from(self.debug_world);
+                let scene_key = self.scene_key();
                 if let Some((uv, sz, view)) = self.renderer.cached_caster_shadow(
                     frame.width,
                     frame.height,
@@ -329,7 +331,7 @@ impl App {
             &uniforms,
             shadow_size,
             &mesh_cells,
-            u64::from(self.debug_world),
+            self.scene_key(),
             caster_shadow_buf.as_ref(),
             proj_tex_descs,
         )
@@ -380,7 +382,7 @@ impl App {
 
         let (world_to_shadow_uv, caster_shadow_size, caster_shadow_buf) =
             if use_caster && self.lighting_mode.has_shadows() {
-                let scene_key = u64::from(self.debug_world);
+                let scene_key = self.scene_key();
                 if let Some((uv, sz, view)) = self.renderer.cached_caster_shadow(
                     frame.width,
                     frame.height,
@@ -478,7 +480,7 @@ impl App {
             &imp_uniforms,
             shadow_size,
             &mesh_cells,
-            u64::from(self.debug_world),
+            self.scene_key(),
             caster_shadow_buf.as_ref(),
             proj_tex_descs,
         )?;

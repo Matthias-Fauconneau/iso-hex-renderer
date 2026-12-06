@@ -19,7 +19,9 @@ use crate::{
         mesh3d::{Mesh3dCell, Mesh3dRenderer},
         HexRenderer, ShadowCasterInstance, TileMeta,
     },
-    world::{build_debug_grid, build_river_grid, build_water_grid, HexCell, DEFAULT_WORLD_RADIUS},
+    world::{
+        build_debug_grid, build_water_grid, HexCell, ProceduralWorld, DEFAULT_WORLD_RADIUS,
+    },
 };
 
 pub const REF_HEIGHT: f32 = 2400.0;
@@ -85,6 +87,9 @@ pub struct App {
     impostor_shading: ImpostorShadingMode,
     cells: Vec<HexCell>,
     debug_world: bool,
+    water_world: bool,
+    mangrove_world: ProceduralWorld,
+    world_epoch: u64,
     /// Camera pan stored in base (yaw = 0, zoom = 1.0) screen-pixel space.
     pub camera_offset: [f32; 2],
     pub rotate_half_res: bool,
@@ -133,12 +138,14 @@ impl App {
         } else {
             None
         };
+        let mut mangrove_world = ProceduralWorld::default();
         let cells = if cfg.debug_world {
             build_debug_grid(1)
         } else if cfg.water_world {
             build_water_grid(1)
         } else {
-            build_river_grid(DEFAULT_WORLD_RADIUS)
+            mangrove_world.extend_radius(DEFAULT_WORLD_RADIUS);
+            mangrove_world.cells().to_vec()
         };
         // Sun at 13 deg zenith angle (77 deg elevation) for natural world, 45 deg for debug_tile
         let expected_elev = (90.0f32 - 13.0f32).to_radians();
@@ -173,6 +180,9 @@ impl App {
             impostor_shading: cfg.impostor_shading,
             cells,
             debug_world: cfg.debug_world,
+            water_world: cfg.water_world,
+            mangrove_world,
+            world_epoch: 0,
             camera_offset: cfg.pan,
             rotate_half_res: cfg.rotate_half_res,
             scatter_accum_tile_px: cfg.scatter_accum_tile_px,
@@ -244,6 +254,35 @@ impl App {
             } else {
                 self.yaw_transition = None;
             }
+        }
+    }
+
+    pub(super) fn scene_key(&self) -> u64 {
+        (self.world_epoch << 1) | u64::from(self.debug_world)
+    }
+
+    pub(super) fn ensure_mangrove_coverage(
+        &mut self,
+        width: f32,
+        height: f32,
+        px_per_world: f32,
+        sin_pitch: f32,
+        view_angle: f32,
+        cam_off_px: [f32; 2],
+    ) {
+        if self.debug_world || self.water_world {
+            return;
+        }
+        if self.mangrove_world.extend_for_view(
+            width,
+            height,
+            px_per_world,
+            sin_pitch,
+            view_angle,
+            cam_off_px,
+        ) {
+            self.cells = self.mangrove_world.cells().to_vec();
+            self.world_epoch += 1;
         }
     }
 
@@ -598,9 +637,12 @@ impl Widget for App {
                         self.debug_world = !self.debug_world;
                         self.cells = if self.debug_world {
                             build_debug_grid(1)
+                        } else if self.water_world {
+                            build_water_grid(1)
                         } else {
-                            build_river_grid(DEFAULT_WORLD_RADIUS)
+                            self.mangrove_world.cells().to_vec()
                         };
+                        self.world_epoch += 1;
                         let elev = if self.debug_world {
                             self.renderer.debug_sun_elev
                         } else {

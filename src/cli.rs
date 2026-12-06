@@ -118,7 +118,7 @@ pub struct CliConfig {
     pub profile_rotate: bool,
 
     /// Headless output PNG path
-    #[arg(short = 'o', long = "output", default_value = "output.png")]
+    #[arg(short = 'o', long = "output", alias = "out", default_value = "output.png")]
     pub out_path: PathBuf,
 }
 

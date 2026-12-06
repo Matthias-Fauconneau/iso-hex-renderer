@@ -1,8 +1,10 @@
+mod procedural;
+
+pub use procedural::ProceduralWorld;
+
 use crate::renderer::{
-    COAST_VARIANT_OFFSET, DEBUG_VARIANT_INDEX, DENSE_VARIANT_OFFSET, MOUTH_VARIANT_OFFSET,
-    TILE_VARIANT_DIRS, WATER_VARIANT_INDEX,
+    DEBUG_VARIANT_INDEX, MOUTH_VARIANT_OFFSET, TILE_VARIANT_DIRS, WATER_VARIANT_INDEX,
 };
-use std::collections::HashSet;
 
 pub const DEFAULT_WORLD_RADIUS: i32 = 7;
 
@@ -48,6 +50,7 @@ pub const CANONICAL_MOUTH_SPECS: [(u8, u8); 4] = [
     (0b00_1000, 0b10_0001), // 3: mouth_04_corner_ccw (river W, water E/NE)
 ];
 
+#[derive(Clone)]
 pub struct HexCell {
     pub q: i32,
     pub r: i32,
@@ -107,174 +110,11 @@ pub fn resolve_mouth_variant(river_mask: u8, water_mask: u8) -> Option<(usize, u
     None
 }
 
-/// Build a pointy-top axial hex grid of `radius` containing a meandering river with bends and a junction.
+/// Build a pointy-top axial hex grid of `radius` using the procedural mangrove world.
 pub fn build_river_grid(radius: i32) -> Vec<HexCell> {
-    // Winding main channel (NW -> E -> SE) + tributary junction at (0, 0) from SW
-    let river_coords: HashSet<(i32, i32)> = [
-        // Main channel (NW -> center -> NE coastal bay)
-        (-8, 4), // Off-grid continuation at W map boundary
-        (-7, 4),
-        (-6, 4),
-        (-5, 3),
-        (-4, 3),
-        (-3, 2),
-        (-2, 2),
-        (-1, 1),
-        (0, 0), // 3-way symmetric junction {E, SW, NW}
-        (1, 0),
-        (1, 1),
-        (2, 1),
-        (3, 0),
-        (4, -1),
-        (5, -2),
-        (6, -2),
-        (6, -1), // River mouth emptying into the NE coastal bay
-        // Tributary from SW
-        (0, -1),
-        (0, -2),
-        (-1, -2),
-        (-2, -2),
-        (-2, -3),
-        (-3, -3),
-        (-3, -4),
-        (-3, -5), // Off-grid continuation at SW map boundary
-    ]
-    .into_iter()
-    .collect();
-
-    // Open water coastal bay in the NE
-    let water_coords: HashSet<(i32, i32)> = [
-        (3, 3),
-        (3, 4),
-        (4, 1),
-        (4, 2),
-        (4, 3),
-        (5, 0),
-        (5, 1),
-        (5, 2),
-        (6, 0),
-        (6, 1),
-        (7, -1),
-        (7, 0),
-    ]
-    .into_iter()
-    .collect();
-
-    // Dense mangrove groves (non-river, non-water tiles) with sparse-to-dense transitions around them
-    let dense_coords: HashSet<(i32, i32)> = [
-        // Upper-right dense grove
-        (2, -1),
-        (2, -2),
-        (3, -1),
-        (3, -2),
-        (3, -3),
-        (4, -2),
-        (4, -3),
-        (4, -4),
-        (5, -3),
-        (5, -4),
-        // Upper-left dense pocket
-        (-2, 1),
-        (-3, 1),
-        (-2, 0),
-        (-3, 0),
-        (-4, 1),
-        (-5, 1),
-        (-5, 2),
-        // Lower dense island
-        (1, 2),
-        (2, 2),
-        (0, 2),
-        (1, 3),
-        (2, 3),
-        (0, 3),
-        // Outer southern grove
-        (-4, -2),
-        (-5, -1),
-        (-5, -2),
-        // Isolated single dense grove
-        (-1, -3),
-    ]
-    .into_iter()
-    .filter(|coord| !river_coords.contains(coord) && !water_coords.contains(coord))
-    .collect();
-
-    let sqrt3 = 3.0f32.sqrt();
-    let mut cells = Vec::new();
-
-    for q in -radius..=radius {
-        let r1 = (-radius).max(-q - radius);
-        let r2 = radius.min(-q + radius);
-        for r in r1..=r2 {
-            let x = sqrt3 * (q as f32 + r as f32 * 0.5);
-            let z = -1.5 * r as f32;
-
-            let (variant_index, yaw_index) = if water_coords.contains(&(q, r)) {
-                (WATER_VARIANT_INDEX, 0)
-            } else if river_coords.contains(&(q, r)) {
-                let mut mask = 0u8;
-                let mut water_mask = 0u8;
-                for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
-                    let ncoord = (q + dq, r + dr);
-                    if river_coords.contains(&ncoord) {
-                        mask |= 1 << bit;
-                    }
-                    if water_coords.contains(&ncoord) {
-                        water_mask |= 1 << bit;
-                    }
-                }
-                if water_mask != 0 {
-                    resolve_mouth_variant(mask, water_mask)
-                        .unwrap_or_else(|| resolve_river_variant(mask))
-                } else {
-                    resolve_river_variant(mask)
-                }
-            } else {
-                let mut water_mask = 0u8;
-                for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
-                    if water_coords.contains(&(q + dq, r + dr)) {
-                        water_mask |= 1 << bit;
-                    }
-                }
-                if water_mask != 0 {
-                    let (orbit_index, yaw_index) = resolve_river_variant(water_mask);
-                    (COAST_VARIANT_OFFSET + orbit_index, yaw_index)
-                } else if dense_coords.contains(&(q, r)) {
-                    // Pure dense mangrove tile with deterministic yaw variation
-                    let yaw = ((q * 7 + r * 13).rem_euclid(6)) as usize;
-                    (DENSE_VARIANT_OFFSET, yaw)
-                } else {
-                    // Sparse mangrove tile: transition along edges bordering dense mangrove neighbors
-                    let mut dense_mask = 0u8;
-                    for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
-                        if dense_coords.contains(&(q + dq, r + dr)) {
-                            dense_mask |= 1 << bit;
-                        }
-                    }
-                    if dense_mask == 0 {
-                        let yaw = ((q * 7 + r * 13).rem_euclid(6)) as usize;
-                        (0, yaw)
-                    } else {
-                        let (orbit_index, yaw_index) = resolve_river_variant(dense_mask);
-                        (DENSE_VARIANT_OFFSET + orbit_index, yaw_index)
-                    }
-                }
-            };
-
-            cells.push(HexCell {
-                q,
-                r,
-                world_pos: [x, 0.0, z],
-                variant_index,
-                yaw_index,
-                caster_height: 1.0,
-            });
-        }
-    }
-
-    // Painter's order: top-to-bottom on screen (+r is up on screen, so draw highest r first)
-    cells.sort_by_key(|c| (-c.r, c.q));
-    cells
+    let mut world = ProceduralWorld::default();
+    world.extend_radius(radius);
+    world.cells().to_vec()
 }
 
 /// Build a pointy-top axial hex grid of `radius` using the open water tile.
@@ -420,27 +260,68 @@ mod tests {
 
     #[test]
     fn dense_and_transition_tiles_present_and_valid() {
-        let cells = build_river_grid(4);
-        assert!(cells.iter().all(|c| c.variant_index < TILE_VARIANT_DIRS.len()));
+        use crate::renderer::{COAST_VARIANT_OFFSET, DENSE_VARIANT_OFFSET};
+        let cells = build_river_grid(20);
+        assert!(cells
+            .iter()
+            .all(|c| c.variant_index < TILE_VARIANT_DIRS.len() && c.yaw_index < 6));
         assert!(cells.iter().any(|c| c.variant_index == 0));
+        assert!(cells.iter().any(|c| c.variant_index > 0 && c.variant_index < DENSE_VARIANT_OFFSET));
         assert!(cells.iter().any(|c| c.variant_index == DENSE_VARIANT_OFFSET));
         assert!(cells
             .iter()
             .any(|c| c.variant_index > DENSE_VARIANT_OFFSET && c.variant_index < WATER_VARIANT_INDEX));
-
-        let full_cells = build_river_grid(DEFAULT_WORLD_RADIUS);
-        assert!(full_cells.iter().any(|c| c.variant_index == WATER_VARIANT_INDEX));
-        assert!(full_cells
+        assert!(cells.iter().any(|c| c.variant_index == WATER_VARIANT_INDEX));
+        assert!(cells
             .iter()
             .any(|c| c.variant_index > COAST_VARIANT_OFFSET && c.variant_index < MOUTH_VARIANT_OFFSET));
-        assert!(full_cells
+        assert!(cells
             .iter()
             .any(|c| c.variant_index >= MOUTH_VARIANT_OFFSET && c.variant_index < DEBUG_VARIANT_INDEX));
-        assert!(full_cells.iter().all(|c| c.variant_index != 1));
 
         let summary = summarize_used_tiles(&cells);
         let total_counted: usize = summary.iter().map(|s| s.count).sum();
         assert_eq!(total_counted, cells.len());
+    }
+
+    #[test]
+    fn procedural_world_extends_on_pan_and_zoom_out_without_duplicates() {
+        let mut world = ProceduralWorld::default();
+        let sin_p = std::f32::consts::FRAC_1_SQRT_2;
+
+        // Initial view
+        assert!(world.extend_for_view(1280.0, 720.0, 64.0, sin_p, 0.0, [0.0, 0.0]));
+        let initial_count = world.cells().len();
+        assert!(initial_count > 0);
+        let snapshot: std::collections::HashMap<(i32, i32), (usize, usize)> = world
+            .cells()
+            .iter()
+            .map(|c| ((c.q, c.r), (c.variant_index, c.yaw_index)))
+            .collect();
+
+        // Stationary camera should not generate new cells
+        assert!(!world.extend_for_view(1280.0, 720.0, 64.0, sin_p, 0.0, [0.0, 0.0]));
+        assert_eq!(world.cells().len(), initial_count);
+
+        // Panning far away should extend the world
+        assert!(world.extend_for_view(1280.0, 720.0, 64.0, sin_p, 0.4, [1800.0, -900.0]));
+        let panned_count = world.cells().len();
+        assert!(panned_count > initial_count);
+
+        // Zooming out should extend the world further
+        assert!(world.extend_for_view(1280.0, 720.0, 24.0, sin_p, 0.4, [1800.0, -900.0]));
+        assert!(world.cells().len() > panned_count);
+
+        // No duplicate coordinates and previously generated tiles remain identical
+        let mut seen = std::collections::HashSet::new();
+        for c in world.cells() {
+            assert!(seen.insert((c.q, c.r)), "duplicate cell ({}, {})", c.q, c.r);
+            assert!(c.variant_index < TILE_VARIANT_DIRS.len());
+            assert!(c.yaw_index < 6);
+            if let Some(&(v, y)) = snapshot.get(&(c.q, c.r)) {
+                assert_eq!((c.variant_index, c.yaw_index), (v, y));
+            }
+        }
     }
 
     #[test]
