@@ -1,6 +1,6 @@
-# Impostor, Scatter, & SDF Shadow Pipeline
+# Impostor, Scatter, & Sun-Caster Shadow Pipeline
 
-Architecture and invariants for low-poly impostors, scatter composition, projective sprite shading, and SDF shadow baking. For coordinate conventions and sign math, see [coordinates.md](coordinates.md).
+Architecture and invariants for low-poly impostors, scatter composition, projective sprite shading, and sun-caster shadow baking. For coordinate conventions and sign math, see [coordinates.md](coordinates.md).
 
 - **No runtime raymarching**: Runtime shaders must never raymarch; all shadows and lighting use pre-baked passes and analytical/buffer lookups.
 
@@ -23,14 +23,14 @@ Architecture and invariants for low-poly impostors, scatter composition, project
 - **Nearest-neighbor sampling**: `proj_textures` (both albedo and height) use `Filter::Nearest` (`proj_sampler`) to prevent silhouette and height bleeding across foreground/background edges.
 - **Height & yaw-match gating (`proj-checked`)**: A projected view sample is accepted only when `alpha >= 0.9`, `|sprite_height - local_y| <= 0.03`, and its yaw-match weight (`1 - blend` or `blend`) is `>= 0.25`. Accepted views are weighted by `match^2` and blended with the impostor's own shading (and `min`-combined with `proj_shadow_ids` intra-tile visibility when shadowed) so occluded or mid-rotation surfaces fall back smoothly.
 
-## 4. SDF Shadow Baking & Runtime
+## 4. Sun-Caster Shadow Baking & Runtime
 
-- **Receiver-only material exclusion (`src/bin/baker.rs`)**: `.ulam` scripts tag ground/mud/water surfaces via `material(..., name: "receiver_*")`, and `baker` skips `!prim.casts_shadow` primitives during `--sun-out` so only elevated trunks/foliage/pillars cast SDF shadows without any magic `world_y` threshold.
+- **Receiver-only material exclusion (`src/bin/baker.rs`)**: `.ulam` scripts tag ground/mud/water surfaces via `material(..., name: "receiver_*")`, and `baker` skips `!prim.casts_shadow` primitives during `--sun-out` so only elevated trunks/foliage/pillars cast shadows without any magic `world_y` threshold.
 - **Metadata validation**: `scripts/bake.fish` writes `sun_elev` (`77°`) alongside `pitch` (`45°`), and `HexRenderer` asserts that all baked variants match and agree with the runtime sun elevation.
 - **Shadow modes**:
-  - `scatter` / yaw transitions render `shadow_buffer` once via `render_sdf_shadows` and share it with the impostor background (skipping `Mesh3dRenderer`'s depth shadow pass).
-  - `3d` and `impostor` modes support `--3d-shadow <map|sdf|proj>` (cycle interactively with `g`).
-  - `shadow_buffer` is camera-centered and sized to the visible viewport (`world_to_shadow_uv`), stored as `R16G16_UNORM` (`R = shadow_alpha`, `G = clamp(caster_top_y * 0.5, 0, 1)` with `BlendOp::Max`). `mesh3d.wgsl`'s `sample_sdf_shadow` applies a normal-offset bias (`0.025`) and smooth `caster_top_y` height gate to prevent tall impostors from self-shadowing.
+  - `scatter` / yaw transitions render `shadow_buffer` once via `render_caster_shadows` and share it with the impostor background (skipping `Mesh3dRenderer`'s depth shadow pass).
+  - `3d` and `impostor` modes support `--3d-shadow <map|caster|proj>` (cycle interactively with `g`).
+  - `shadow_buffer` is camera-centered and sized to the visible viewport (`world_to_shadow_uv`), stored as `R16G16_UNORM` (`R = shadow_alpha`, `G = clamp(caster_top_y * 0.5, 0, 1)` with `BlendOp::Max`). `mesh3d.wgsl`'s `sample_caster_shadow` applies a normal-offset bias (`0.025`) and smooth `caster_top_y` height gate to prevent tall impostors from self-shadowing.
 
 ## 5. Baked Texture Layout (`assets/baked/<tile>/`)
 

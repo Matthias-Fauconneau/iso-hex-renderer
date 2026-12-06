@@ -13,8 +13,8 @@ struct Mesh3dUniforms {
     _pad: f32,
     world_to_shadow_uv: vec4<f32>,
     sun_view: vec3<f32>,
-    use_sdf_shadow: u32,
-    sdf_rot_sin_cos: vec2<f32>,
+    use_caster_shadow: u32,
+    caster_rot_sin_cos: vec2<f32>,
     _pad2: vec2<f32>,
     proj_sin_cos_a: vec2<f32>,
     proj_sin_cos_b: vec2<f32>,
@@ -35,8 +35,8 @@ struct Mesh3dPush {
 @group(0) @binding(0) var<uniform> u: Mesh3dUniforms;
 @group(1) @binding(0) var shadow_map: texture_depth_2d;
 @group(1) @binding(1) var shadow_sampler: sampler_comparison;
-@group(1) @binding(2) var sdf_shadow_buf: texture_2d<f32>;
-@group(1) @binding(3) var sdf_shadow_sampler: sampler;
+@group(1) @binding(2) var caster_shadow_buf: texture_2d<f32>;
+@group(1) @binding(3) var caster_shadow_sampler: sampler;
 @group(1) @binding(4) var proj_textures: binding_array<texture_2d<f32>, 2048>;
 @group(1) @binding(5) var proj_sampler: sampler;
 @group(2) @binding(0) var base_color_tex: texture_2d<f32>;
@@ -159,14 +159,14 @@ fn sample_shadow(shadow_clip: vec4<f32>, ndotl: f32) -> f32 {
     return sum / 9.0;
 }
 
-fn sample_sdf_shadow(world_pos: vec3<f32>, world_normal: vec3<f32>) -> f32 {
+fn sample_caster_shadow(world_pos: vec3<f32>, world_normal: vec3<f32>) -> f32 {
     let biased_pos = world_pos + world_normal * 0.025;
-    let wx = biased_pos.x * u.sdf_rot_sin_cos.y - biased_pos.z * u.sdf_rot_sin_cos.x;
-    let wz = biased_pos.x * u.sdf_rot_sin_cos.x + biased_pos.z * u.sdf_rot_sin_cos.y;
+    let wx = biased_pos.x * u.caster_rot_sin_cos.y - biased_pos.z * u.caster_rot_sin_cos.x;
+    let wz = biased_pos.x * u.caster_rot_sin_cos.x + biased_pos.z * u.caster_rot_sin_cos.y;
     let sun_horiz = u.sun_view.xz / max(u.sun_view.y, 0.15);
     let sample_world_xz = vec2<f32>(wx, wz) - sun_horiz * biased_pos.y;
     let shadow_uv = sample_world_xz * u.world_to_shadow_uv.xy + u.world_to_shadow_uv.zw;
-    let s = textureSampleLevel(sdf_shadow_buf, sdf_shadow_sampler, shadow_uv, 0.0).rg;
+    let s = textureSampleLevel(caster_shadow_buf, caster_shadow_sampler, shadow_uv, 0.0).rg;
     let caster_top_y = s.g * 2.0;
     let height_gate = smoothstep(biased_pos.y - 0.01, biased_pos.y + 0.05, caster_top_y);
     return 1.0 - s.r * height_gate;
@@ -274,8 +274,8 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location
 
     var visibility = 1.0;
     if (u.lighting_mode >= 2u) {
-        if (u.use_sdf_shadow != 0u) {
-            visibility = sample_sdf_shadow(in.world_pos, n);
+        if (u.use_caster_shadow != 0u) {
+            visibility = sample_caster_shadow(in.world_pos, n);
         } else {
             visibility = sample_shadow(in.shadow_clip, n_dot_l);
         }

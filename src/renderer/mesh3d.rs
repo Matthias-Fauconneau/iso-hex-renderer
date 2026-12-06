@@ -101,8 +101,8 @@ pub struct Mesh3dUniforms {
     pub _pad: f32,
     pub world_to_shadow_uv: [f32; 4],
     pub sun_view: [f32; 3],
-    pub use_sdf_shadow: u32,
-    pub sdf_rot_sin_cos: [f32; 2],
+    pub use_caster_shadow: u32,
+    pub caster_rot_sin_cos: [f32; 2],
     pub _pad2: [f32; 2],
     pub proj_sin_cos_a: [f32; 2],
     pub proj_sin_cos_b: [f32; 2],
@@ -154,8 +154,8 @@ pub struct Mesh3dRenderer {
     pipeline_layout: Arc<PipelineLayout>,
     shadow_map_view: RefCell<Arc<ImageView>>,
     shadow_sampler: Arc<Sampler>,
-    dummy_sdf_shadow: Arc<ImageView>,
-    sdf_shadow_sampler: Arc<Sampler>,
+    dummy_caster_shadow: Arc<ImageView>,
+    caster_shadow_sampler: Arc<Sampler>,
     proj_sampler: Arc<Sampler>,
     white_view: Arc<ImageView>,
     depth_buffer: RefCell<Option<Arc<ImageView>>>,
@@ -921,8 +921,8 @@ impl Mesh3dRenderer {
         )?;
 
         let white_view = upload_rgba_image(context, commands, 1, 1, &[255, 255, 255, 255])?;
-        let dummy_sdf_shadow = upload_rgba_image(context, commands, 1, 1, &[0, 0, 0, 0])?;
-        let sdf_shadow_sampler = Sampler::new(
+        let dummy_caster_shadow = upload_rgba_image(context, commands, 1, 1, &[0, 0, 0, 0])?;
+        let caster_shadow_sampler = Sampler::new(
             device,
             &SamplerCreateInfo {
                 mag_filter: Filter::Linear,
@@ -962,8 +962,8 @@ impl Mesh3dRenderer {
             pipeline_layout,
             shadow_map_view,
             shadow_sampler,
-            dummy_sdf_shadow,
-            sdf_shadow_sampler,
+            dummy_caster_shadow,
+            caster_shadow_sampler,
             proj_sampler,
             white_view,
             depth_buffer: RefCell::new(None),
@@ -1041,7 +1041,7 @@ impl Mesh3dRenderer {
         shadow_size: [u32; 2],
         cells: &[Mesh3dCell],
         scene_key: u64,
-        sdf_shadow_buf: Option<&Arc<ImageView>>,
+        caster_shadow_buf: Option<&Arc<ImageView>>,
         proj_textures: Option<&[DescriptorImageInfo<'_>]>,
     ) -> Result {
         let shadow_extent = [
@@ -1084,10 +1084,10 @@ impl Mesh3dRenderer {
             &[],
         )?;
 
-        // Pass 1: Directional Shadow Map Pass (only when shadowed lighting is active, SDF shadows are off, and cache is stale)
+        // Pass 1: Directional Shadow Map Pass (only when shadowed lighting is active, caster shadows are off, and cache is stale)
         let shadow_key = (uniforms.shadow_view_proj, shadow_extent, scene_key);
         let shadow_stale = *self.cached_shadow_key.borrow() != Some(shadow_key);
-        if uniforms.lighting_mode >= 2 && uniforms.use_sdf_shadow == 0 && shadow_stale {
+        if uniforms.lighting_mode >= 2 && uniforms.use_caster_shadow == 0 && shadow_stale {
             *self.cached_shadow_key.borrow_mut() = Some(shadow_key);
             commands
                 .begin_rendering(RenderingInfo {
@@ -1171,7 +1171,7 @@ impl Mesh3dRenderer {
             slot.as_ref().unwrap().clone()
         };
 
-        let sdf_buf_view = sdf_shadow_buf.unwrap_or(&self.dummy_sdf_shadow);
+        let caster_buf_view = caster_shadow_buf.unwrap_or(&self.dummy_caster_shadow);
         let fallback_proj: Vec<DescriptorImageInfo<'_>> = if proj_textures.is_none() {
             vec![
                 DescriptorImageInfo {
@@ -1205,14 +1205,14 @@ impl Mesh3dRenderer {
                 WriteDescriptorSet::image(
                     2,
                     &DescriptorImageInfo {
-                        image_view: Some(sdf_buf_view),
+                        image_view: Some(caster_buf_view),
                         ..default()
                     },
                 ),
                 WriteDescriptorSet::image(
                     3,
                     &DescriptorImageInfo {
-                        sampler: Some(&self.sdf_shadow_sampler),
+                        sampler: Some(&self.caster_shadow_sampler),
                         ..default()
                     },
                 ),

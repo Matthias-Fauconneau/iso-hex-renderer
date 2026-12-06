@@ -73,15 +73,15 @@ impl RendererMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Shadow3dMode {
     Map,
-    Sdf,
+    Caster,
     Proj,
 }
 
 impl Shadow3dMode {
     pub fn toggle(self) -> Self {
         match self {
-            Self::Map => Self::Sdf,
-            Self::Sdf => Self::Proj,
+            Self::Map => Self::Caster,
+            Self::Caster => Self::Proj,
             Self::Proj => Self::Map,
         }
     }
@@ -89,7 +89,7 @@ impl Shadow3dMode {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Map => "map",
-            Self::Sdf => "sdf",
+            Self::Caster => "caster",
             Self::Proj => "proj",
         }
     }

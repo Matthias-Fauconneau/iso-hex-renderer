@@ -73,8 +73,8 @@ pub fn snap_shadow_bounds(
     ([cx, cy], [span_x, span_y], [shadow_w, shadow_h])
 }
 
-/// Compute view-dependent `world_to_shadow_uv` and shadow buffer extent for the 2.5D SDF shadow pass.
-pub fn build_sdf_shadow_uv(
+/// Compute view-dependent `world_to_shadow_uv` and shadow buffer extent for the 2.5D sun-caster shadow pass.
+pub fn build_caster_shadow_uv(
     width: f32,
     height: f32,
     px_per_world: f32,
@@ -125,7 +125,7 @@ pub struct ShadowCasterInstance {
     #[format(R32G32_SFLOAT)]
     pub center_offset: [f32; 2],
     #[format(R32_UINT)]
-    pub sdf_tex_id: u32,
+    pub caster_tex_id: u32,
     #[format(R32_UINT)]
     pub receiver_h_tex_id: u32,
     #[format(R32_SFLOAT)]
@@ -238,7 +238,7 @@ struct LazyYawTextures {
 
 #[derive(Default)]
 struct LazyTileVariant {
-    sdf_tex_ids: [Option<u32>; 6],
+    caster_tex_ids: [Option<u32>; 6],
     sun_metas: [Option<TileMeta>; 6],
     yaws: [LazyYawTextures; 6],
 }
@@ -920,7 +920,7 @@ impl HexRenderer {
         Ok(id)
     }
 
-    pub fn ensure_sdf(
+    pub fn ensure_sun_caster(
         &mut self,
         context: &Context,
         commands: &mut Commands,
@@ -953,16 +953,16 @@ impl HexRenderer {
         } else {
             asset_dir.join("sun_sdf_16bit.ktx2")
         };
-        let sdf_tex_id = Self::ensure_cached_texture(
+        let caster_tex_id = Self::ensure_cached_texture(
             &mut self.textures,
-            &mut variant.sdf_tex_ids[sun_rel],
+            &mut variant.caster_tex_ids[sun_rel],
             context,
             commands,
             &sun_tex_path,
             Format::R8G8_UNORM,
             &[0, 0],
         )?;
-        Ok((sdf_tex_id, sun_meta))
+        Ok((caster_tex_id, sun_meta))
     }
 
     pub fn ensure_yaw_meta(&mut self, variant_idx: usize, yaw_idx: usize) -> TileMeta {
@@ -1317,7 +1317,7 @@ impl HexRenderer {
         Ok(())
     }
 
-    pub fn render_sdf_shadows(
+    pub fn render_caster_shadows(
         &self,
         context: &Context,
         commands: &mut Commands,
@@ -1609,18 +1609,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sdf_shadow_uv_scales_dynamically_with_viewport_and_zoom() {
+    fn caster_shadow_uv_scales_dynamically_with_viewport_and_zoom() {
         let sin = std::f32::consts::FRAC_PI_4.sin();
         let cos = std::f32::consts::FRAC_PI_4.cos();
         let ppw_1x = 128.0 / 3.0f32.sqrt();
-        let (uv_1x, size_1x) = build_sdf_shadow_uv(1920.0, 1080.0, ppw_1x, sin, cos, [0.0, 0.0]);
+        let (uv_1x, size_1x) = build_caster_shadow_uv(1920.0, 1080.0, ppw_1x, sin, cos, [0.0, 0.0]);
         assert_eq!(size_1x[0] % 64, 0);
         assert_eq!(size_1x[1] % 64, 0);
         assert!(size_1x[0] > 1024 && size_1x[1] > 1024);
 
         // Zooming in 4x keeps shadow pixel density matched to screen without shrinking resolution
         let (uv_4x, size_4x) =
-            build_sdf_shadow_uv(1920.0, 1080.0, ppw_1x * 4.0, sin, cos, [0.0, 0.0]);
+            build_caster_shadow_uv(1920.0, 1080.0, ppw_1x * 4.0, sin, cos, [0.0, 0.0]);
         assert!(uv_4x[0] > uv_1x[0] * 2.0);
         assert!(size_4x[0] >= 1024);
     }

@@ -16,7 +16,7 @@
 - **Ask before changing agreed design decisions**: If an implementation constraint makes an agreed approach impractical (e.g. switching types, APIs, or conventions from what was discussed), ask the user before deviating.
 - **Document hints**: When the user gives a `[hint]` (architecture, repo boundary, or domain convention), document it in `AGENTS.md` or the relevant `specs/` file so it persists across sessions.
 - **No legacy shims or backwards-compatibility aliases**: Do not keep deprecated CLI aliases, fallback paths, or legacy compatibility shims during refactors—cleanly replace them with the canonical representation.
-- **Isolate one pipeline layer at a time**: When debugging a composite rendering mode, test each pass or layer independently (e.g., lighting/shadow modes or standalone 3D/SDF modes) before inspecting composite frames.
+- **Isolate one pipeline layer at a time**: When debugging a composite rendering mode, test each pass or layer independently (e.g., lighting/shadow modes or standalone 3D/caster modes) before inspecting composite frames.
 - **Avoid tweaking magic constants to mask rendering bugs**: Diagnose the structural cause of a visual/projection bug rather than tuning ad-hoc bias, gate, or scale constants.
 - **Never hardcode irrational constants in code**: Compute irrational values from expressions (e.g., `3.0f32.sqrt()`, `sqrt(3.0)`, `FRAC_PI_3`) rather than literal decimal approximations.
 - **Prefer precomputed high-quality solutions to runtime approximations**: When a visual artifact stems from a coarse or lossy runtime/bake representation, solve it with higher-quality precomputation (e.g., supersampled coverage) rather than runtime sampling hacks.
@@ -29,7 +29,7 @@
 
 - **App, CLI, camera & frame orchestration**: `src/main.rs`, `src/cli.rs`, `src/modes.rs`, `src/headless.rs`, `src/app/mod.rs`, `src/app/paint.rs`
 - **Hex grid & tile variant resolution**: `src/world/mod.rs`
-- **Sprite, scatter & SDF shadow renderer**: `src/renderer/mod.rs`, `src/renderer/ktx2_loader.rs`, `shaders/hex_tile.wgsl`, `shaders/scatter.wgsl`, `shaders/scatter_resolve.wgsl`, `shaders/shadow_pass.wgsl`
+- **Sprite, scatter & sun-caster shadow renderer**: `src/renderer/mod.rs`, `src/renderer/ktx2_loader.rs`, `shaders/hex_tile.wgsl`, `shaders/scatter.wgsl`, `shaders/scatter_resolve.wgsl`, `shaders/shadow_pass.wgsl`
 - **3D & impostor mesh renderer**: `src/renderer/mesh3d.rs`, `shaders/mesh3d.wgsl`
 - **Offline tile baker**: `src/bin/baker.rs`, `shaders/baker.wgsl`, `scripts/bake.fish`
 - **Asset prep, impostors & visual diffing**: `scripts/align_glb_y.py`, `scripts/optimize_impostors.py`, `scripts/compare_modes.py`

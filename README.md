@@ -10,7 +10,7 @@ Procedural `.glb` mangrove and river tiles are pre-baked into GPU-compressed `.k
 
 1. **Deterministic Procedural Modeling ([`ulam`](https://github.com/Matthias-Fauconneau/ulam)):** Synthesizes modular, seamless pointy-top hexagonal mangrove tiles and all 13 edge-connected river topology variants (`river_01_end` through `river_13_open6`) directly into binary `.glb` assets at 6m center-to-side metric scale.
 2. **Offline Isometric Baking (`scripts/bake.fish`):** Renders orthographic multi-pass sprites across 6 rotations (`0°..300°`), encoding them into GPU-compressed `.ktx2` textures via [`ctt`](https://github.com/cwfitzgerald/ctt).
-3. **Bindless Vulkano Runtime (`src/` & `shaders/`):** Assembles a meandering river network via 6-bit neighbor bitmask rotation, accumulates height-tested SDF soft shadows in an offscreen pass, and shades each tile with rotated world-space normals.
+3. **Bindless Vulkano Runtime (`src/` & `shaders/`):** Assembles a meandering river network via 6-bit neighbor bitmask rotation, accumulates height-tested sun-caster shadows in an offscreen pass, and shades each tile with rotated world-space normals.
 
 ## Baked Texture Passes
 
@@ -19,7 +19,7 @@ Procedural `.glb` mangrove and river tiles are pre-baked into GPU-compressed `.k
 | `{yaw}_albedo.ktx2` | `BC7` (mipmapped) | sRGB | Unlit diffuse color with 8px RGB exterior bleed |
 | `{yaw}_normal.ktx2` | `BC5` | Linear RG | World-space `(n.x, n.z)` normal (`n.y` reconstructed in shader) |
 | `{yaw}_height.ktx2` | `BC4` | Linear R | Unnormalized local `World Y` height `[0.0 .. 1.0]` |
-| `sun_sdf_16bit.ktx2` | `BC4` | Linear R | Sun-view orthographic Euclidean Signed Distance Field (`0.5` = edge) |
+| `sun_caster_{0..5}.ktx2` | `BC5` | Linear RG | Sun-view 2×2 supersampled coverage (`R`) and dilated `World Y` (`G`) |
 
 ## Directory Layout
 

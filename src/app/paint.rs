@@ -13,7 +13,7 @@ use crate::{
             build_iso_ortho_view_proj, build_sun_shadow_view_proj, Mesh3dRenderer, Mesh3dUniforms,
             GLB_TO_WORLD_SCALE,
         },
-        build_sdf_shadow_uv, HexTileInstance, HexTileUniforms, ScatterTile, ScatterUniforms,
+        build_caster_shadow_uv, HexTileInstance, HexTileUniforms, ScatterTile, ScatterUniforms,
         ShadowUniforms,
     },
     world::HexCell,
@@ -35,7 +35,7 @@ struct FrameParams {
     cam_off_px: [f32; 2],
     px_per_world: f32,
     world_to_shadow_uv: [f32; 4],
-    sdf_shadow_size: [u32; 2],
+    caster_shadow_size: [u32; 2],
     shadow_uniforms: ShadowUniforms,
     yaw_a_idx: usize,
     yaw_b_idx: usize,
@@ -97,8 +97,8 @@ impl App {
 
         // World bounds -> [0, 1] shadow buffer UV, centered on the camera
         let px_per_world = tile_px / 3.0f32.sqrt();
-        let (world_to_shadow_uv, sdf_shadow_size) =
-            build_sdf_shadow_uv(width, height, px_per_world, sin, cos, cam_off_px);
+        let (world_to_shadow_uv, caster_shadow_size) =
+            build_caster_shadow_uv(width, height, px_per_world, sin, cos, cam_off_px);
 
         let shadow_uniforms = ShadowUniforms {
             world_to_shadow_uv,
@@ -122,7 +122,7 @@ impl App {
             cam_off_px,
             px_per_world,
             world_to_shadow_uv,
-            sdf_shadow_size,
+            caster_shadow_size,
             shadow_uniforms,
             yaw_a_idx,
             yaw_b_idx,
@@ -178,9 +178,9 @@ impl App {
         let (shadow_view_proj, shadow_size) =
             build_sun_shadow_view_proj(sun_dir_3d, view_proj, [frame.width, frame.height]);
         let use_proj_shadow = self.shadow_3d_mode == Shadow3dMode::Proj;
-        let use_sdf = (self.shadow_3d_mode == Shadow3dMode::Sdf || use_proj_shadow)
+        let use_caster = (self.shadow_3d_mode == Shadow3dMode::Caster || use_proj_shadow)
             && self.lighting_mode.has_shadows();
-        let sdf_shadow_buf = if use_sdf {
+        let caster_shadow_buf = if use_caster {
             let casters = Self::build_shadow_casters(
                 &mut self.renderer,
                 &self.cells,
@@ -189,12 +189,12 @@ impl App {
                 frame.view_angle,
                 self.sun_dir[1],
             )?;
-            Some(self.renderer.render_sdf_shadows(
+            Some(self.renderer.render_caster_shadows(
                 context,
                 commands,
                 &frame.shadow_uniforms,
                 &casters,
-                frame.sdf_shadow_size,
+                frame.caster_shadow_size,
             )?)
         } else {
             None
@@ -231,8 +231,8 @@ impl App {
             _pad: 0.0,
             world_to_shadow_uv: frame.world_to_shadow_uv,
             sun_view: frame.sun_view,
-            use_sdf_shadow: u32::from(use_sdf),
-            sdf_rot_sin_cos: [frame.sin_v, frame.cos_v],
+            use_caster_shadow: u32::from(use_caster),
+            caster_rot_sin_cos: [frame.sin_v, frame.cos_v],
             _pad2: [0.0, 0.0],
             proj_sin_cos_a: [proj_angle_a.sin(), proj_angle_a.cos()],
             proj_sin_cos_b: [proj_angle_b.sin(), proj_angle_b.cos()],
@@ -264,7 +264,7 @@ impl App {
             shadow_size,
             &mesh_cells,
             u64::from(self.debug_world),
-            sdf_shadow_buf.as_ref(),
+            caster_shadow_buf.as_ref(),
             proj_tex_descs.as_deref(),
         )
     }
@@ -296,7 +296,7 @@ impl App {
         );
         let (shadow_view_proj, shadow_size) =
             build_sun_shadow_view_proj(sun_dir_3d, view_proj, [frame.width, frame.height]);
-        let sdf_shadow_buf = if self.lighting_mode.has_shadows() {
+        let caster_shadow_buf = if self.lighting_mode.has_shadows() {
             let impostor_casters = Self::build_shadow_casters(
                 &mut self.renderer,
                 &self.cells,
@@ -305,12 +305,12 @@ impl App {
                 frame.view_angle,
                 self.sun_dir[1],
             )?;
-            Some(self.renderer.render_sdf_shadows(
+            Some(self.renderer.render_caster_shadows(
                 context,
                 commands,
                 &frame.shadow_uniforms,
                 &impostor_casters,
-                frame.sdf_shadow_size,
+                frame.caster_shadow_size,
             )?)
         } else {
             None
@@ -330,8 +330,8 @@ impl App {
             _pad: 0.0,
             world_to_shadow_uv: frame.world_to_shadow_uv,
             sun_view: frame.sun_view,
-            use_sdf_shadow: u32::from(sdf_shadow_buf.is_some()),
-            sdf_rot_sin_cos: [frame.sin_v, frame.cos_v],
+            use_caster_shadow: u32::from(caster_shadow_buf.is_some()),
+            caster_rot_sin_cos: [frame.sin_v, frame.cos_v],
             _pad2: [0.0, 0.0],
             proj_sin_cos_a: [proj_angle_a.sin(), proj_angle_a.cos()],
             proj_sin_cos_b: [proj_angle_b.sin(), proj_angle_b.cos()],
@@ -359,7 +359,7 @@ impl App {
             shadow_size,
             &mesh_cells,
             u64::from(self.debug_world),
-            sdf_shadow_buf.as_ref(),
+            caster_shadow_buf.as_ref(),
             proj_tex_descs.as_deref(),
         )?;
         let impostor_depth = impostor.depth_view();
@@ -392,7 +392,7 @@ impl App {
         let use_a = frame.transition_blend < 0.98;
         let use_b = frame.transition_blend > 0.02;
 
-        let need_scatter_casters = sdf_shadow_buf.is_none();
+        let need_scatter_casters = caster_shadow_buf.is_none();
         let view_cells = sorted_view_cells(&self.cells, frame.sin_v, frame.cos_v);
         for &(wx, wz, cell) in &view_cells {
             let wy = cell.world_pos[1];
@@ -405,13 +405,13 @@ impl App {
             let yaw_radians = (cell.yaw_index as f32) * FRAC_PI_3 + frame.view_angle;
 
             if need_scatter_casters {
-                let (sdf_tex_id, sun_meta) =
+                let (caster_tex_id, sun_meta) =
                     self.renderer
-                        .ensure_sdf(context, commands, cell.variant_index, sun_rel)?;
+                        .ensure_sun_caster(context, commands, cell.variant_index, sun_rel)?;
                 shadow_casters.push(Self::make_shadow_caster(
                     view_world_pos,
                     cell.caster_height,
-                    sdf_tex_id,
+                    caster_tex_id,
                     &sun_meta,
                     frame.view_angle,
                     self.sun_dir[1],
@@ -558,13 +558,13 @@ impl App {
             target,
             &frame.shadow_uniforms,
             &shadow_casters,
-            frame.sdf_shadow_size,
+            frame.caster_shadow_size,
             &uniforms_a,
             &tiles_a,
             &uniforms_b,
             &tiles_b,
             impostor_depth.as_ref(),
-            sdf_shadow_buf.is_some(),
+            caster_shadow_buf.is_some(),
             pinhole_radius,
         )
     }
@@ -604,9 +604,9 @@ impl App {
             let sx = (frame.tile_px / sqrt3) * wx;
             let sy = (row_dy / 1.5) * wz + wy * frame.y_scale;
             let sun_rel = cell.yaw_index % 6;
-            let (sdf_tex_id, sun_meta) =
+            let (caster_tex_id, sun_meta) =
                 self.renderer
-                    .ensure_sdf(context, commands, cell.variant_index, sun_rel)?;
+                    .ensure_sun_caster(context, commands, cell.variant_index, sun_rel)?;
             let tex = self.renderer.ensure_sprite_textures(
                 context,
                 commands,
@@ -619,7 +619,7 @@ impl App {
             shadow_casters.push(Self::make_shadow_caster(
                 view_world_pos,
                 cell.caster_height,
-                sdf_tex_id,
+                caster_tex_id,
                 &sun_meta,
                 frame.view_angle,
                 self.sun_dir[1],
@@ -649,7 +649,7 @@ impl App {
             target,
             &frame.shadow_uniforms,
             &shadow_casters,
-            frame.sdf_shadow_size,
+            frame.caster_shadow_size,
             &tile_uniforms,
             &tiles,
         )

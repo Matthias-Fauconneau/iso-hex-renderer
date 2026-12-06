@@ -87,8 +87,15 @@ fn shade_subpixel(
         return albedo;
     }
 
-    // 2. Unpack BC5 World Normal (X, Z) and reconstruct Y (Up)
-    let n_xz = textureSample(textures[in.normal_tex_id], linear_sampler, uv).rg * 2.0 - 1.0;
+    // 2. Unpack BC5 World Normal (X, Z) at nearest texel and reconstruct Y (Up)
+    // Nearest lookup avoids bilinearly shrinking high-frequency foliage n_xz and inflating n_y.
+    let n_dim = textureDimensions(textures[in.normal_tex_id]);
+    let n_px = clamp(
+        vec2<i32>(floor(uv * vec2<f32>(n_dim))),
+        vec2<i32>(0),
+        vec2<i32>(n_dim) - vec2<i32>(1),
+    );
+    let n_xz = textureLoad(textures[in.normal_tex_id], n_px, 0).rg * 2.0 - 1.0;
     let n_y = sqrt(max(0.0, 1.0 - dot(n_xz, n_xz)));
 
     // Rotate (n.x, n.z) by -tile_yaw around Y to match view-rotated world space
@@ -103,17 +110,17 @@ fn shade_subpixel(
         let intra_shadow = 1.0 - intra_visibility;
 
         let local_y = textureSample(textures[in.height_tex_id], linear_sampler, uv).r;
-        let pixel_world_y = in.world_base.y + local_y * sqrt(3.0);
+        let biased_y = in.world_base.y + local_y * sqrt(3.0) + world_normal.y * 0.025;
 
         // Offset shadow lookup along sun ray by pixel height so tall walls self-receive shadows accurately
         let dx_view = in.rel_px.x / max(u.px_per_world, 1e-4);
         let dz_view = (in.rel_px.y + local_y * u.y_scale) / (max(u.px_per_world, 1e-4) * max(u.sin_pitch, 1e-4));
         let sun_horiz = u.sun_dir.xz / max(u.sun_dir.y, 0.15);
-        let sample_world_xz = in.world_base.xz + vec2<f32>(dx_view, dz_view) - sun_horiz * pixel_world_y;
+        let sample_world_xz = in.world_base.xz + vec2<f32>(dx_view, dz_view) + world_normal.xz * 0.025 - sun_horiz * biased_y;
         let shadow_uv = sample_world_xz * u.world_to_shadow_uv.xy + u.world_to_shadow_uv.zw;
         let shadow_sample = textureSample(shadow_buffer, linear_sampler, shadow_uv).rg;
         let caster_top_y = shadow_sample.g * 2.0;
-        let height_gate = smoothstep(pixel_world_y - 0.01, pixel_world_y + 0.05, caster_top_y);
+        let height_gate = smoothstep(biased_y - 0.01, biased_y + 0.05, caster_top_y);
         let inter_shadow = shadow_sample.r * height_gate;
 
         cast_shadow = max(intra_shadow, inter_shadow);

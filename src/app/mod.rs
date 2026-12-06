@@ -247,7 +247,7 @@ impl App {
     pub(super) fn make_shadow_caster(
         caster_pos: [f32; 3],
         caster_height: f32,
-        sdf_tex_id: u32,
+        caster_tex_id: u32,
         sun_meta: &TileMeta,
         yaw_radians: f32,
         sin_sun_elev: f32,
@@ -267,7 +267,7 @@ impl App {
                 sun_meta.center_offset_px[0] * sun_world_scale,
                 sun_meta.center_offset_px[1] * sun_z_scale,
             ],
-            sdf_tex_id,
+            caster_tex_id,
             receiver_h_tex_id: u32::MAX,
             yaw_radians,
         }
@@ -290,12 +290,12 @@ impl App {
             let wx = wx0 * cos_v - wz0 * sin_v;
             let wz = wx0 * sin_v + wz0 * cos_v;
             let sun_rel = cell.yaw_index % 6;
-            let (sdf_tex_id, sun_meta) =
-                renderer.ensure_sdf(context, commands, cell.variant_index, sun_rel)?;
+            let (caster_tex_id, sun_meta) =
+                renderer.ensure_sun_caster(context, commands, cell.variant_index, sun_rel)?;
             casters.push(Self::make_shadow_caster(
                 [wx, cell.world_pos[1], wz],
                 cell.caster_height,
-                sdf_tex_id,
+                caster_tex_id,
                 &sun_meta,
                 view_angle,
                 sin_sun_elev,
@@ -411,7 +411,8 @@ impl Widget for App {
                     self.yaw_transition = None;
                     self.rotating = true;
                     self.last_pointer = Some(position);
-                    Ok(false)
+                    Ok(true) // temporary override: to test scatter match
+					//Ok(false)
                 } else if self.rotating {
                     self.rotating = false;
                     self.last_pointer = if self.dragging { Some(position) } else { None };

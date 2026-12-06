@@ -12,7 +12,7 @@ Quick reference for axis signs, Y-flips, rotations, and shadow/projection transf
 ## 2. View Yaw & Tile Rotation
 
 - **View yaw (`view_angle`)**: Increasing `view_angle` (`e` / right-drag right) rotates the camera CCW around `+Y` (`Quat::from_rotation_y(view_angle)` in `build_iso_ortho_view_proj`), rotating world geometry CW on screen.
-- **2.5D view-space XZ** (`view_cells`, `build_shadow_casters`, `sample_sdf_shadow`, `sun_view`):
+- **2.5D view-space XZ** (`view_cells`, `build_shadow_casters`, `sample_caster_shadow`, `sun_view`):
   ```text
   wx = wx0 * cos(v) - wz0 * sin(v)
   wz = wx0 * sin(v) + wz0 * cos(v)
@@ -35,14 +35,14 @@ Quick reference for axis signs, Y-flips, rotations, and shadow/projection transf
   - `build_iso_ortho_view_proj` (`3d` / `impostor`): `view[3][1] = +cam_off_px[1] / px_per_world` -> `+cam_off_px[1]` in `clip_y`.
   - `shaders/scatter.wgsl` (`scatter`): `dst_px.y = screen_pos.y - u.camera_offset.y + vp_half.y` with `scatter_cam_off[1] = +(cam_off_px[1] * sy_scale)`.
 
-## 4. Sun Direction & SDF Shadow Buffer
+## 4. Sun Direction & Shadow Buffer
 
 - **Base sun** (`77°` elevation / `13°` zenith, South `+Z`):
   - Unified `sun_dir`: `[0, sin(77°), cos(77°)]`
   - View-rotated: `sun_view = [sun_dir.x * cos_v - sun_dir.z * sin_v, sun_dir.y, sun_dir.x * sin_v + sun_dir.z * cos_v]`
 - **Shadow buffer window (`world_to_shadow_uv`)**:
   - Camera center in view-space XZ: `cam_wx = cam_off_px[0] / px_per_world`, `cam_wz = cam_off_px[1] / (px_per_world * sin(pitch))`.
-  - `world_to_shadow_uv = [inv_x, inv_z, 0.5 - cx * inv_x, 0.5 - cz * inv_z]` (`build_sdf_shadow_uv`, view-dependent bounds & 64px-aligned extent via `snap_shadow_bounds`).
+  - `world_to_shadow_uv = [inv_x, inv_z, 0.5 - cx * inv_x, 0.5 - cz * inv_z]` (`build_caster_shadow_uv`, view-dependent bounds & 64px-aligned extent via `snap_shadow_bounds`).
 - **`shaders/shadow_pass.wgsl` Y-flip & bake yaw**:
   - Output clip position: `clip_pos = vec4(shadow_uv.x * 2.0 - 1.0, 1.0 - shadow_uv.y * 2.0, 0.0, 1.0)` so `-wz` (North) writes to the top of `shadow_buffer` (`uv.y = 0`), matching `textureSampleLevel(..., shadow_uv)` in `mesh3d.wgsl`, `scatter.wgsl`, and `hex_tile.wgsl`.
   - `sun_caster_{sun_rel}.ktx2` (`sun_rel = cell.yaw_index % 6`) is baked at `--sun-view 0,<sun_elev>` (`scripts/bake.fish`: `77°` for mangrove, `45°` for `debug_tile`) with the camera rotated by `Quat::from_rotation_y(sun_rel * 60°)` so tile yaw is baked under the fixed sun (`ShadowCasterInstance::yaw_radians = view_angle`).

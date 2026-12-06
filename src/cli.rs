@@ -10,7 +10,7 @@ Interactive controls:
   q / e / Right-drag                Rotate view yaw
   + / - / Scroll                    Zoom
   m                                 Cycle lighting mode
-  g                                 Cycle 3D shadow mode (map / sdf / proj)
+  g                                 Cycle 3D shadow mode (map / caster / proj)
   p                                 Cycle impostor shading (mesh / proj-checked / proj)
   r                                 Cycle renderer (sprite / scatter / 3d / impostor)
   f                                 Toggle 2x2 supersampling

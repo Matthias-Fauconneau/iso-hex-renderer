@@ -850,85 +850,6 @@ fn write_meta_json(
     Ok(())
 }
 
-/// 1D squared Euclidean distance transform (Felzenszwalb & Huttenlocher).
-fn edt_1d(f: &[f32], d: &mut [f32], v: &mut [usize], z: &mut [f32]) {
-    let n = f.len();
-    let mut k = 0usize;
-    v[0] = 0;
-    z[0] = f32::NEG_INFINITY;
-    z[1] = f32::INFINITY;
-    for q in 1..n {
-        let s = loop {
-            let r = v[k];
-            let num = (f[q] + (q * q) as f32) - (f[r] + (r * r) as f32);
-            let den = 2.0 * ((q - r) as f32);
-            let s = num / den;
-            if s > z[k] {
-                break s;
-            }
-            if k == 0 {
-                break s;
-            }
-            k -= 1;
-        };
-        if s <= z[k] {
-            v[0] = q;
-            z[0] = f32::NEG_INFINITY;
-            z[1] = f32::INFINITY;
-        } else {
-            k += 1;
-            v[k] = q;
-            z[k] = s;
-            z[k + 1] = f32::INFINITY;
-        }
-    }
-    k = 0;
-    for q in 0..n {
-        while z[k + 1] < q as f32 {
-            k += 1;
-        }
-        let dx = (q as f32) - (v[k] as f32);
-        d[q] = dx * dx + f[v[k]];
-    }
-}
-
-/// Exact 2D Euclidean distance to pixels where `mask[i] == target`.
-fn edt_2d(w: usize, h: usize, mask: &[bool], target: bool) -> Vec<f32> {
-    const INF: f32 = 1e12;
-    let mut grid = vec![INF; w * h];
-    for (i, &m) in mask.iter().enumerate() {
-        if m == target {
-            grid[i] = 0.0;
-        }
-    }
-    let max_dim = w.max(h);
-    let mut f = vec![0.0f32; max_dim];
-    let mut d = vec![0.0f32; max_dim];
-    let mut v = vec![0usize; max_dim];
-    let mut z = vec![0.0f32; max_dim + 1];
-
-    // Columns
-    for x in 0..w {
-        for y in 0..h {
-            f[y] = grid[y * w + x];
-        }
-        edt_1d(&f[..h], &mut d[..h], &mut v, &mut z);
-        for y in 0..h {
-            grid[y * w + x] = d[y];
-        }
-    }
-    // Rows
-    for y in 0..h {
-        let row = &mut grid[y * w..(y + 1) * w];
-        f[..w].copy_from_slice(row);
-        edt_1d(&f[..w], &mut d[..w], &mut v, &mut z);
-        for x in 0..w {
-            row[x] = d[x].sqrt();
-        }
-    }
-    grid
-}
-
 /// Dilate a u16 image by an 8-pixel octagon (`|dx| <= 8, |dy| <= 8, |dx|+|dy| <= 11`).
 fn dilate_octagon_8(w: usize, h: usize, src: &[u16]) -> Vec<u16> {
     let mut dst = vec![0u16; w * h];
@@ -2618,19 +2539,7 @@ mod tests {
     }
 
     #[test]
-    fn edt_and_dilate_octagon_match_expected_geometry() {
-        let mut mask = vec![false; 25 * 25];
-        for y in 10..15 {
-            for x in 10..15 {
-                mask[y * 25 + x] = true;
-            }
-        }
-        let d_out = edt_2d(25, 25, &mask, true);
-        let d_in = edt_2d(25, 25, &mask, false);
-        assert_eq!(d_out[12 * 25 + 12], 0.0);
-        assert!((d_out[12 * 25 + 16] - 2.0).abs() < 1e-4);
-        assert!((d_in[12 * 25 + 12] - 3.0).abs() < 1e-4);
-
+    fn dilate_octagon_matches_expected_geometry() {
         let mut src = vec![0u16; 25 * 25];
         src[12 * 25 + 12] = 50000;
         let dil = dilate_octagon_8(25, 25, &src);

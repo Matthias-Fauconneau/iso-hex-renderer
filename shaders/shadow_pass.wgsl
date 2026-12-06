@@ -17,7 +17,7 @@ struct VertexInput {
     @location(2) caster_height: f32,      // Top height of caster in world Y [0.0 .. 1.0+]
     @location(3) quad_size: vec2<f32>,    // Projected footprint size in world XZ
     @location(4) center_offset: vec2<f32>,// Sun-view center offset in world XZ (tile-local)
-    @location(5) sdf_tex_id: u32,         // Bindless index for sun_caster.ktx2 (R=sdf, G=sun_world_y)
+    @location(5) caster_tex_id: u32,      // Bindless index for sun_caster.ktx2 (R=coverage, G=sun_world_y)
     @location(6) receiver_h_tex_id: u32,  // Bindless index for ground/tile height.ktx2 (or 0xFFFFFFFF if flat)
     @location(7) yaw_radians: f32,        // Tile rotation around Y-axis
 };
@@ -28,7 +28,7 @@ struct VertexOutput {
     @location(1) world_offset: vec2<f32>,
     @location(2) caster_base_y: f32,
     @location(3) caster_height: f32,
-    @location(4) @interpolate(flat) sdf_tex_id: u32,
+    @location(4) @interpolate(flat) caster_tex_id: u32,
     @location(5) @interpolate(flat) receiver_h_tex_id: u32,
     @location(6) yaw_radians: f32,
     @location(7) @interpolate(flat) quad_size: vec2<f32>,
@@ -60,7 +60,7 @@ fn vertex(in: VertexInput) -> VertexOutput {
     out.world_offset = world_offset;
     out.caster_base_y = in.caster_pos.y;
     out.caster_height = in.caster_height;
-    out.sdf_tex_id = in.sdf_tex_id;
+    out.caster_tex_id = in.caster_tex_id;
     out.receiver_h_tex_id = in.receiver_h_tex_id;
     out.yaw_radians = in.yaw_radians;
     out.quad_size = in.quad_size;
@@ -87,7 +87,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec2<f32> {
     }
 
     // 1. Sample Sun-View Caster BC5 (R = precomputed supersampled coverage, G = dilated sun-view world Y)
-    let caster_sample = textureSample(textures[in.sdf_tex_id], linear_sampler, rot_uv);
+    let caster_sample = textureSample(textures[in.caster_tex_id], linear_sampler, rot_uv);
     let coverage = caster_sample.r;
     let caster_top_y = in.caster_base_y + caster_sample.g * sqrt(3.0);
 
