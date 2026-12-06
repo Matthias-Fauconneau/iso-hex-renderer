@@ -849,7 +849,7 @@ fn save_pass_kind(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Send
         } else {
             (4, 3, &[255u8])
         };
-        let passes = if *mode == RenderMode::WorldY { 2 } else { 6 };
+        let passes = 2;
         dilate_receiver_edges(
             *width as usize,
             *height as usize,
