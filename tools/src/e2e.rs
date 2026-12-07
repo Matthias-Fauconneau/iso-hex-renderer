@@ -379,6 +379,68 @@ fn check_no_holes_3d(bin_path: &Path, args: &E2eArgs, name: &str, cli_flags: &st
 	Ok(())
 }
 
+fn check_mouth_water_seamless(bin_path: &Path, args: &E2eArgs) -> Result<(), String> {
+	let name = "mouth_water_seamless_3d";
+	let case_dir = args.out_dir.join(name);
+	std::fs::create_dir_all(&case_dir).map_err(|e| format!("Failed to create {}: {e}", case_dir.display()))?;
+	let out_path = case_dir.join(format!("{name}.png"));
+
+	run_e2e_render(bin_path, &split_args("--renderer 3d --lighting albedo --pan 400,0 --zoom 6"), &[], &args.resolution, &out_path, true)?;
+
+	let img = load_rgb(&out_path)?;
+	let (w, h) = img.dimensions();
+	let is_water = |x: u32, y: u32| -> bool {
+		let p = img.get_pixel(x, y);
+		p[0] < 72 && p[2] as i32 - p[0] as i32 > 22 && p[1] as i32 - p[0] as i32 > 15 && p[2] > p[1]
+	};
+	let luma = |x: u32, y: u32| -> i32 {
+		let p = img.get_pixel(x, y);
+		p[0] as i32 + p[1] as i32 + p[2] as i32
+	};
+
+	let mut seam_pixels = 0usize;
+	let mut first_seam: Option<(u32, u32, &str)> = None;
+	for y in 4..h.saturating_sub(4) {
+		for x in 4..w.saturating_sub(4) {
+			if is_water(x, y) {
+				let cur_l = luma(x, y);
+				let vert_ridge = is_water(x, y - 2) && is_water(x, y + 2) && cur_l - luma(x, y - 2) > 26 && cur_l - luma(x, y + 2) > 26;
+				let horiz_ridge = is_water(x - 2, y) && is_water(x + 2, y) && cur_l - luma(x - 2, y) > 26 && cur_l - luma(x + 2, y) > 26;
+				if vert_ridge || horiz_ridge {
+					seam_pixels += 1;
+					if first_seam.is_none() {
+						first_seam = Some((x, y, "overlap"));
+					}
+				}
+			} else {
+				let p = img.get_pixel(x, y);
+				// Dark submerged mud gap (not green mangrove leaves/branches): low saturation, dark.
+				if p[0] < 95 && p[1] < 95 && p[2] < 95 && (p[2] as i32 - p[0] as i32).abs() < 15 {
+					let vert_sandwiched = (1..=3).any(|d| is_water(x, y - d)) && (1..=3).any(|d| is_water(x, y + d));
+					let horiz_sandwiched = (1..=3).any(|d| is_water(x - d, y)) && (1..=3).any(|d| is_water(x + d, y));
+					if vert_sandwiched || horiz_sandwiched {
+						seam_pixels += 1;
+						if first_seam.is_none() {
+							first_seam = Some((x, y, "gap"));
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if seam_pixels > 0 {
+		let (sx, sy, kind) = first_seam.unwrap();
+		return Err(format!("{name} failed: detected {seam_pixels} water {kind} seam pixels (first at ({sx},{sy}); image: {})", out_path.display()));
+	}
+
+	if !args.keep_artifacts {
+		let _ = std::fs::remove_dir_all(&case_dir);
+	}
+	println!("[PASS] {name} (0 water seam pixels)");
+	Ok(())
+}
+
 pub fn run(args: E2eArgs, repo_root: &Path) -> Result<(), String> {
 	let mut failures: Vec<String> = Vec::new();
 
@@ -449,6 +511,13 @@ pub fn run(args: E2eArgs, repo_root: &Path) -> Result<(), String> {
 					eprintln!("[FAIL] {e}");
 					failures.push(e);
 				}
+			}
+		}
+
+		if filter.is_none_or(|f| "mouth_water_seamless_3d".contains(f)) {
+			if let Err(e) = check_mouth_water_seamless(&bin_path, &args) {
+				eprintln!("[FAIL] {e}");
+				failures.push(e);
 			}
 		}
 

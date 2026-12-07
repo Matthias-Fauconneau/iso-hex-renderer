@@ -54,9 +54,7 @@ pub struct Optimize3dArgs {
 
 #[derive(Debug, Clone, Copy)]
 struct WaterPlane {
-	a: f64,
-	b: f64,
-	c: f64,
+	fan_y: [f64; 7], // [center, c0, c1, c2, c3, c4, c5]
 	max_error: f64,
 	rms_error: f64,
 }
@@ -68,7 +66,32 @@ fn should_ignore_material(mat_name: Option<&str>, ignore_globs: &[glob::Pattern]
 	ignore_globs.iter().any(|pat| !pat.as_str().is_empty() && pat.matches(name))
 }
 
-/// Fit `y = a*x + b*z + c` to `points` via least squares, returning `(plane, max_err, rms_err)`.
+fn hex_corners_xz() -> [[f64; 2]; 6] {
+	let a = 6.0;
+	let r = (2.0 * a) / 3.0f64.sqrt();
+	let h = r * 0.5;
+	[[a, h], [0.0, r], [-a, h], [-a, -h], [0.0, -r], [a, -h]]
+}
+
+fn eval_fan_y(fan_y: &[f64; 7], x: f64, z: f64) -> f64 {
+	let corners = hex_corners_xz();
+	for t in 0..6 {
+		let p1 = corners[t];
+		let p2 = corners[(t + 1) % 6];
+		let det = p1[0] * p2[1] - p2[0] * p1[1];
+		if det.abs() < 1e-12 {
+			continue;
+		}
+		let w1 = (x * p2[1] - z * p2[0]) / det;
+		let w2 = (p1[0] * z - p1[1] * x) / det;
+		let w0 = 1.0 - w1 - w2;
+		if w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4 {
+			return w0 * fan_y[0] + w1 * fan_y[1 + t] + w2 * fan_y[1 + ((t + 1) % 6)];
+		}
+	}
+	fan_y[0]
+}
+
 fn fit_water_plane(points: &[[f32; 3]]) -> WaterPlane {
 	let n = points.len() as f64;
 	let (mut sxx, mut sxz, mut sx, mut szz, mut sz) = (0.0, 0.0, 0.0, 0.0, 0.0);
@@ -96,7 +119,69 @@ fn fit_water_plane(points: &[[f32; 3]]) -> WaterPlane {
 		sq_sum += err * err;
 	}
 	let rms_error = (sq_sum / n.max(1.0)).sqrt();
-	WaterPlane { a, b, c, max_error, rms_error }
+	let corners = hex_corners_xz();
+	if max_error <= 0.025 {
+		let mut fan_y = [c; 7];
+		for i in 0..6 {
+			fan_y[1 + i] = a * corners[i][0] + b * corners[i][1] + c;
+		}
+		return WaterPlane { fan_y, max_error, rms_error };
+	}
+
+	// Non-planar transition (e.g. river mouth): fit a 6-triangle hex fan pinning each active
+	// boundary edge to its observed water height so adjacent river/sea tiles stay seamless.
+	let mean_y = sy / n.max(1.0);
+	let (mut c_sum, mut c_cnt) = (0.0, 0usize);
+	for &[x, y, z] in points {
+		if (x as f64).hypot(z as f64) < 0.6 {
+			c_sum += y as f64;
+			c_cnt += 1;
+		}
+	}
+	let center_y = if c_cnt > 0 { c_sum / c_cnt as f64 } else { mean_y };
+
+	let mut edge_y = [None; 6];
+	for e in 0..6 {
+		let p0 = corners[e];
+		let p1 = corners[(e + 1) % 6];
+		let mid = [0.5 * (p0[0] + p1[0]), 0.5 * (p0[1] + p1[1])];
+		let dx = p1[0] - p0[0];
+		let dz = p1[1] - p0[1];
+		let len = dx.hypot(dz);
+		let (tx, tz) = (dx / len, dz / len);
+		let (nx, nz) = (tz, -tx);
+		let (mut sum, mut cnt) = (0.0, 0usize);
+		for &[x, y, z] in points {
+			let vx = x as f64 - mid[0];
+			let vz = z as f64 - mid[1];
+			if (vx * nx + vz * nz).abs() < 0.15 && (vx * tx + vz * tz).abs() < 0.5 * len {
+				sum += y as f64;
+				cnt += 1;
+			}
+		}
+		if cnt > 0 {
+			edge_y[e] = Some(sum / cnt as f64);
+		}
+	}
+
+	let mut fan_y = [center_y; 7];
+	for i in 0..6 {
+		fan_y[1 + i] = match (edge_y[(i + 5) % 6], edge_y[i]) {
+			(Some(a), Some(b)) => 0.5 * (a + b),
+			(Some(y), None) | (None, Some(y)) => y,
+			(None, None) => center_y,
+		};
+	}
+
+	let mut fan_max = 0.0f64;
+	let mut fan_sq = 0.0f64;
+	for &[x, y, z] in points {
+		let pred = eval_fan_y(&fan_y, x as f64, z as f64);
+		let err = ((y as f64) - pred).abs();
+		fan_max = fan_max.max(err);
+		fan_sq += err * err;
+	}
+	WaterPlane { fan_y, max_error: fan_max, rms_error: (fan_sq / n.max(1.0)).sqrt() }
 }
 
 fn solve_3x3(mut m: [[f64; 3]; 3], mut rhs: [f64; 3]) -> Option<(f64, f64, f64)> {
@@ -242,9 +327,7 @@ fn write_water_plane_metadata(path: &Path, plane: Option<WaterPlane>, align_y_of
 	}
 	if let Some(p) = plane {
 		doc.json["asset"]["extras"]["water_plane"] = json!({
-			"a": p.a,
-			"b": p.b,
-			"c": p.c,
+			"fan_y": p.fan_y,
 			"max_error": p.max_error,
 			"rms_error": p.rms_error,
 		});
@@ -359,7 +442,7 @@ pub fn run(args: Optimize3dArgs, repo_root: &Path) -> Result<(), String> {
 		};
 		let pct = if src_tris > 0 { 100. * (dst_tris as f64) / (src_tris as f64) } else { 0. };
 		let water_info = if let Some(wp) = water_plane {
-			format!("  water(c={:.3}, a={:.4}, b={:.4}, max={:.4}, rms={:.4})", wp.c, wp.a, wp.b, wp.max_error, wp.rms_error)
+			format!("  water(center={:.3}, max={:.4}, rms={:.4})", wp.fan_y[0], wp.max_error, wp.rms_error)
 		} else {
 			String::new()
 		};
