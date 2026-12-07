@@ -13,6 +13,10 @@ pub struct AlignArgs {
 	/// Only inspect and report global minimum Y without modifying files
 	#[arg(short = 'n', long)]
 	pub dry_run: bool,
+
+	/// Explicit Y offset instead of -global_orig_min_y (e.g. 0.52)
+	#[arg(long)]
+	pub offset: Option<f64>,
 }
 
 fn get_prev_offset(doc: &GlbDoc) -> f64 { doc.json.get("asset").and_then(|a| a.get("extras")).and_then(|e| e.get("align_y_offset")).and_then(|v| v.as_f64()).unwrap_or(0.) }
@@ -128,7 +132,7 @@ pub fn run(args: AlignArgs, repo_root: &Path) -> Result<(), String> {
 		states.push((path.clone(), cur_min_y, prev_offset));
 	}
 
-	let target_offset = -global_orig_min_y;
+	let target_offset = args.offset.unwrap_or(-global_orig_min_y);
 	let to_update: Vec<_> = states.iter().filter(|(_, _, prev)| (target_offset - *prev).abs() >= 1e-7).collect();
 
 	println!("Checked {} GLB file(s). Original global min Y = {global_orig_min_y:.9}, target offset = {target_offset:+.9}", targets.len());
