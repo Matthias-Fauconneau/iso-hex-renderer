@@ -1,4 +1,4 @@
-#![feature(slice_from_ptr_range)]
+#![feature(slice_from_ptr_range, more_float_constants)]
 
 mod app;
 mod cli;
