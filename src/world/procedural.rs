@@ -518,9 +518,56 @@ impl ProceduralWorld {
 		elev < p.water_elev_threshold || c1 < p.channel1_width || c2 < p.channel2_width
 	}
 
-	fn is_water(&self, q: i32, r: i32) -> bool {
+	fn is_raw_water(&self, q: i32, r: i32) -> bool {
 		let (x, z) = hex_center_f64(q, r);
 		self.is_water_at(x, z)
+	}
+
+	fn smooth_water_step(center_water: bool, neighbor_water_mask: u8) -> bool {
+		let water_count = neighbor_water_mask.count_ones();
+		if center_water {
+			// Fill 1-hex water pockets (<=1 water neighbor) and 1-hex-wide water channels (2 non-adjacent water neighbors)
+			if water_count <= 1 {
+				return false;
+			}
+			if water_count == 2 && (neighbor_water_mask & super::rot6_left(neighbor_water_mask, 1)) == 0 {
+				return false;
+			}
+			true
+		} else {
+			// Prune 1-hex islands/peninsula tips (>=5 water neighbors) and 1-hex-wide land bridges (4 water neighbors with non-adjacent land)
+			let land_mask = (!neighbor_water_mask) & 0b11_1111;
+			let land_count = land_mask.count_ones();
+			if land_count <= 1 {
+				return true;
+			}
+			if land_count == 2 && (land_mask & super::rot6_left(land_mask, 1)) == 0 {
+				return true;
+			}
+			false
+		}
+	}
+
+	fn is_water_pass1(&self, q: i32, r: i32) -> bool {
+		let center = self.is_raw_water(q, r);
+		let mut mask = 0u8;
+		for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
+			if self.is_raw_water(q + dq, r + dr) {
+				mask |= 1 << bit;
+			}
+		}
+		Self::smooth_water_step(center, mask)
+	}
+
+	fn is_water(&self, q: i32, r: i32) -> bool {
+		let center = self.is_water_pass1(q, r);
+		let mut mask = 0u8;
+		for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
+			if self.is_water_pass1(q + dq, r + dr) {
+				mask |= 1 << bit;
+			}
+		}
+		Self::smooth_water_step(center, mask)
 	}
 
 	fn water_mask(&self, q: i32, r: i32) -> u8 {
