@@ -4,7 +4,7 @@ mod procedural;
 use std::collections::HashMap;
 
 pub use decal::{GroundDecal, build_terrain_decals, generate_limestone_decal_rgba, generate_swale_decal_rgba};
-pub use procedural::{DEFAULT_WORLD_PARAMS_PATH, ProceduralParams, ProceduralWorld, world_to_nearest_hex};
+pub use procedural::{DEFAULT_WORLD_PARAMS_PATH, ProceduralParams, ProceduralWorld, WorldLayout, world_to_nearest_hex};
 
 use crate::renderer::{DEBUG_VARIANT_INDEX, FEATURE_VARIANT_START, FULL_LAND_VARIANTS, TILE_VARIANT_DIRS, WATER_VARIANT_INDEX};
 

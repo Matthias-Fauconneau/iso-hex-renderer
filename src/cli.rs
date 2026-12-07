@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser};
 
-use crate::modes::{ImpostorShadingMode, LightingMode, RendererMode, Shadow3dMode};
+use crate::{modes::{ImpostorShadingMode, LightingMode, RendererMode, Shadow3dMode}, world::WorldLayout};
 
 const INTERACTIVE_CONTROLS_HELP: &str = "\
 Interactive controls:
@@ -51,6 +51,10 @@ pub struct AppConfig {
 	#[arg(long)]
 	pub shrub_world: bool,
 
+	/// Procedural world layout override (strait or archipelago)
+	#[arg(long = "world-layout", value_enum)]
+	pub world_layout: Option<WorldLayout>,
+
 	/// Initial camera zoom factor
 	#[arg(long, default_value_t = AppConfig::default().zoom, value_parser = parse_zoom)]
 	pub zoom: f32,
@@ -87,6 +91,7 @@ impl Default for AppConfig {
 			debug_world: false,
 			water_world: false,
 			shrub_world: false,
+			world_layout: None,
 			zoom: 1.,
 			pan: [0., 0.],
 			rotate_half_res: false,

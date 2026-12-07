@@ -7,7 +7,7 @@ use vulkano::{buffer::{Buffer, BufferCreateInfo}, command_buffer::{AutoCommandBu
 
 use crate::{
 	cli::AppConfig, modes::{ImpostorShadingMode, LightingMode, RendererMode, Shadow3dMode}, renderer::{HexRenderer, ShadowCasterInstance, TileMeta, mesh3d::{Mesh3dCell, Mesh3dRenderer}},
-	world::{DEFAULT_WORLD_PARAMS_PATH, DEFAULT_WORLD_RADIUS, HexCell, ProceduralParams, ProceduralWorld, build_debug_grid, build_shrub_grid, build_water_grid},
+	world::{DEFAULT_WORLD_PARAMS_PATH, DEFAULT_WORLD_RADIUS, HexCell, ProceduralParams, ProceduralWorld, WorldLayout, build_debug_grid, build_shrub_grid, build_water_grid},
 };
 
 pub const REF_HEIGHT: f32 = 2400.;
@@ -106,6 +106,7 @@ pub struct App {
 	debug_world: bool,
 	water_world: bool,
 	shrub_world: bool,
+	world_layout_override: Option<WorldLayout>,
 	mangrove_world: ProceduralWorld,
 	world_params_path: PathBuf,
 	world_epoch: u64,
@@ -137,7 +138,10 @@ impl App {
 		let source_3d_renderer = if cfg.renderer_mode == RendererMode::Mesh3d && cfg.source_3d { Some(Mesh3dRenderer::new_source(context, commands, Path::new("assets"))?) } else { None };
 		let impostor_renderer = if matches!(cfg.renderer_mode, RendererMode::Impostor3d | RendererMode::Scatter) { Some(Mesh3dRenderer::new_impostors(context, commands, Path::new("assets"))?) } else { None };
 		let world_params_path = PathBuf::from(DEFAULT_WORLD_PARAMS_PATH);
-		let params = ProceduralParams::load_or_default(&world_params_path);
+		let mut params = ProceduralParams::load_or_default(&world_params_path);
+		if let Some(layout) = cfg.world_layout {
+			params.layout = layout;
+		}
 		let mut mangrove_world = ProceduralWorld::with_params_and_align(params, renderer.align_y_offset());
 		let cells = if cfg.debug_world {
 			build_debug_grid(1)
@@ -180,6 +184,7 @@ impl App {
 			debug_world: cfg.debug_world,
 			water_world: cfg.water_world,
 			shrub_world: cfg.shrub_world,
+			world_layout_override: cfg.world_layout,
 			mangrove_world,
 			world_params_path,
 			world_epoch: 0,
@@ -240,7 +245,10 @@ impl App {
 
 	pub(super) fn reload_world_params_if_changed(&mut self) -> bool {
 		match ProceduralParams::load(&self.world_params_path) {
-			Ok(params) => {
+			Ok(mut params) => {
+				if let Some(layout) = self.world_layout_override {
+					params.layout = layout;
+				}
 				if params == *self.mangrove_world.params() {
 					return false;
 				}

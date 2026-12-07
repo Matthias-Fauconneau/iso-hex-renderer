@@ -1,5 +1,6 @@
 use std::{collections::{HashMap, HashSet, VecDeque}, path::Path};
 
+use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
 use super::{CANONICAL_DUAL_BLOB_SPECS, HEX_DIRS, HexCell, has_exact_dual_blob_variant, resolve_dual_blob_variant, resolve_mouth_variant, resolve_river_variant};
@@ -21,10 +22,20 @@ const GLB_APOTHEM: f64 = 6.;
 const GLB_GROUND_Y: f64 = 0.28;
 const GLB_BED_Y: f64 = -0.36;
 
+/// High-level procedural landmass layout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum WorldLayout {
+	#[default]
+	Strait,
+	Archipelago,
+}
+
 /// User-editable parameters controlling procedural terrain, channels, and tree densities.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProceduralParams {
+	pub layout: WorldLayout,
 	pub seed: u64,
 	pub water_warp_scale: f64,
 	pub water_warp_amp: f64,
@@ -50,6 +61,7 @@ pub struct ProceduralParams {
 impl Default for ProceduralParams {
 	fn default() -> Self {
 		Self {
+			layout: WorldLayout::default(),
 			seed: DEFAULT_SEED,
 			water_warp_scale: 0.065,
 			water_warp_amp: 4.5,
@@ -419,17 +431,44 @@ impl ProceduralWorld {
 
 	pub fn cells(&self) -> &[HexCell] { &self.cells }
 
-	fn sample_coast_elev(&self, x: f64, z: f64) -> (f64, f64) {
+	/// Shared terrain elevation and channel factor `(elev, chan_factor)` for both `Strait` and `Archipelago`.
+	fn sample_water_field(&self, x: f64, z: f64) -> (f64, f64) {
 		let p = &self.params;
 		let wx = x + fbm2(x * p.water_warp_scale + 11.3, z * p.water_warp_scale - 7.1, p.seed ^ 0xA1, 2) * p.water_warp_amp;
 		let wz = z + fbm2(x * p.water_warp_scale - 5.7, z * p.water_warp_scale + 19.4, p.seed ^ 0xB2, 2) * p.water_warp_amp;
-		let elev = fbm2(wx * p.water_elev_scale + 3.1, wz * p.water_elev_scale - 2.4, p.seed ^ 0xC3, 3);
-		let c1 = fbm2(wx * p.channel1_scale + 0.4, wz * p.channel1_scale - 0.8, p.seed ^ 0xD4, 2).abs();
-		let c2 = fbm2(wx * p.channel2_scale - 17.2, wz * p.channel2_scale + 9.6, p.seed ^ 0xE5, 2).abs();
+		let base_elev = fbm2(wx * p.water_elev_scale + 3.1, wz * p.water_elev_scale - 2.4, p.seed ^ 0xC3, 3);
 
-		let coast_elev = ((elev - p.water_elev_threshold) / 0.28).clamp(0., 1.);
-		let c_min = (c1 - p.channel1_width).min(c2 - p.channel2_width);
-		let chan_factor = (c_min / 0.08).clamp(0., 1.);
+		match p.layout {
+			WorldLayout::Archipelago => {
+				let c1 = fbm2(wx * p.channel1_scale + 0.4, wz * p.channel1_scale - 0.8, p.seed ^ 0xD4, 2).abs();
+				let c2 = fbm2(wx * p.channel2_scale - 17.2, wz * p.channel2_scale + 9.6, p.seed ^ 0xE5, 2).abs();
+				let c_min = (c1 - p.channel1_width).min(c2 - p.channel2_width);
+				let chan_factor = (c_min / 0.08).clamp(0., 1.);
+				(base_elev, chan_factor)
+			},
+			WorldLayout::Strait => {
+				// Gently tilted meandering strait with a few islands and solid mainlands on both sides.
+				let (sin_a, cos_a) = 0.35_f64.sin_cos();
+				let wu = wx * cos_a + wz * sin_a;
+				let wv = -wx * sin_a + wz * cos_a;
+				let center_0 = fbm2(4.7, 1.3, p.seed ^ 0x57A1, 2);
+				let center = (fbm2(wu * 0.022 + 4.7, 1.3, p.seed ^ 0x57A1, 2) - center_0) * 14.0;
+				let half_width = 9.0 + fbm2(wu * 0.032 - 3.1, 8.9, p.seed ^ 0x57B2, 2) * 3.5;
+				let dist = (wv - center).abs();
+				let shore_t = smoothstep_f64(half_width - 2.5, half_width + 4.5, dist);
+				let mid_strait = 1. - smoothstep_f64(half_width * 0.35, half_width * 0.85, dist);
+
+				let island_n = fbm2(wx * 0.095 - 4.2, wz * 0.095 + 8.9, p.seed ^ 0x151A, 3);
+				let island_boost = ((island_n - 0.11) / 0.18).clamp(0., 1.) * 0.70 * mid_strait;
+				let elev = lerp(-0.48, 0.28, shore_t) + base_elev * 0.36 + island_boost;
+				(elev, 1.)
+			},
+		}
+	}
+
+	fn sample_coast_elev(&self, x: f64, z: f64) -> (f64, f64) {
+		let (elev, chan_factor) = self.sample_water_field(x, z);
+		let coast_elev = ((elev - self.params.water_elev_threshold) / 0.28).clamp(0., 1.);
 		(coast_elev, coast_elev * chan_factor)
 	}
 
@@ -508,14 +547,8 @@ impl ProceduralWorld {
 	}
 
 	fn is_water_at(&self, x: f64, z: f64) -> bool {
-		let p = &self.params;
-		let wx = x + fbm2(x * p.water_warp_scale + 11.3, z * p.water_warp_scale - 7.1, p.seed ^ 0xA1, 2) * p.water_warp_amp;
-		let wz = z + fbm2(x * p.water_warp_scale - 5.7, z * p.water_warp_scale + 19.4, p.seed ^ 0xB2, 2) * p.water_warp_amp;
-		let elev = fbm2(wx * p.water_elev_scale + 3.1, wz * p.water_elev_scale - 2.4, p.seed ^ 0xC3, 3);
-		// Channel network carving estuaries through the land
-		let c1 = fbm2(wx * p.channel1_scale + 0.4, wz * p.channel1_scale - 0.8, p.seed ^ 0xD4, 2).abs();
-		let c2 = fbm2(wx * p.channel2_scale - 17.2, wz * p.channel2_scale + 9.6, p.seed ^ 0xE5, 2).abs();
-		elev < p.water_elev_threshold || c1 < p.channel1_width || c2 < p.channel2_width
+		let (elev, chan_factor) = self.sample_water_field(x, z);
+		elev < self.params.water_elev_threshold || chan_factor <= 0.
 	}
 
 	fn is_raw_water(&self, q: i32, r: i32) -> bool {
@@ -657,10 +690,10 @@ impl ProceduralWorld {
 		}
 
 		const MAX_LANDMASS_CELLS: usize = 4096;
-		const MIN_INLAND_FOR_RIVER: usize = 4;
-		const MIN_MOUTH_SPACING: i32 = 5;
-		const MIN_RIVER_TILES: usize = 3;
-		const MAX_RIVER_DEPTH: usize = 16;
+		const MIN_INLAND_FOR_RIVER: usize = 12;
+		const MIN_MOUTH_SPACING: i32 = 14;
+		const MIN_RIVER_TILES: usize = 4;
+		const MAX_RIVER_DEPTH: usize = 14;
 		const MIN_HEADWATER_DEPTH: usize = 3;
 
 		let mut landmass = HashSet::new();
@@ -722,7 +755,10 @@ impl ProceduralWorld {
 				true
 			};
 
-			for &(mouth, inland_dir, _) in &mouth_candidates {
+			for &(mouth, inland_dir, prio) in &mouth_candidates {
+				if ((prio >> 16) % 100) >= 60 {
+					continue;
+				}
 				if active_mouths.iter().any(|&(aq, ar)| hex_dist(mouth.0, mouth.1, aq, ar) < MIN_MOUTH_SPACING) {
 					continue;
 				}
@@ -747,11 +783,11 @@ impl ProceduralWorld {
 						continue;
 					}
 					let h = hash_2d(tq, tr, self.params.seed ^ (depth as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-					if depth >= MIN_HEADWATER_DEPTH && (h % 100) < 22 {
+					if depth >= MIN_HEADWATER_DEPTH && (h % 100) < 28 {
 						continue;
 					}
 
-					if depth >= 2 && ((h >> 8) % 100) < 24 {
+					if depth >= 2 && ((h >> 8) % 100) < 12 {
 						let up1 = (t_down + 2) % 6;
 						let up2 = (t_down + 4) % 6;
 						let n1 = (tq + HEX_DIRS[up1].0, tr + HEX_DIRS[up1].1);
@@ -1431,11 +1467,12 @@ mod tests {
 		assert!(has_below_flat && has_above_flat, "expected ground-cover Y values to follow terrain undulation around {flat_y}");
 	}
 
-	#[test]
-	fn all_river_networks_connect_to_ocean() {
+	fn assert_river_networks_connect_to_ocean(layout: WorldLayout) {
 		use crate::world::{CANONICAL_MOUTH_SPECS, CANONICAL_RIVER_SPECS, EdgeKind, tile_connectivity, validate_connectivity};
 
-		let mut world = ProceduralWorld::default();
+		let mut params = ProceduralParams::default();
+		params.layout = layout;
+		let mut world = ProceduralWorld::with_params(params);
 		world.extend_radius(30);
 
 		// Extend any river edges that cross the radius-30 boundary so full networks are present.
@@ -1473,8 +1510,8 @@ mod tests {
 
 		let river_coords: Vec<(i32, i32)> = terrain.iter().filter(|(_, c)| is_inland_river(c.variant_index) || is_mouth(c.variant_index)).map(|(&coord, _)| coord).collect();
 
-		assert!(!river_coords.is_empty(), "expected river tiles in world");
-		assert!(river_coords.iter().any(|coord| is_mouth(terrain[coord].variant_index)), "expected at least one river mouth tile");
+		assert!(!river_coords.is_empty(), "expected river tiles in {layout:?} world");
+		assert!(river_coords.iter().any(|coord| is_mouth(terrain[coord].variant_index)), "expected at least one river mouth tile in {layout:?} world");
 
 		let mut visited = HashSet::new();
 		for &start in &river_coords {
@@ -1509,6 +1546,13 @@ mod tests {
 			assert_eq!(mouth_count, 1, "river network starting at {start:?} has {mouth_count} mouths (expected 1)");
 			assert_eq!(directed_edge_count, 2 * (node_count - 1), "river network starting at {start:?} is not a tree (nodes={node_count}, directed_edges={directed_edge_count})");
 		}
+	}
+
+	#[test]
+	fn all_river_networks_connect_to_ocean() {
+		assert_eq!(ProceduralParams::default().layout, WorldLayout::Strait);
+		assert_river_networks_connect_to_ocean(WorldLayout::Strait);
+		assert_river_networks_connect_to_ocean(WorldLayout::Archipelago);
 	}
 
 	#[test]
