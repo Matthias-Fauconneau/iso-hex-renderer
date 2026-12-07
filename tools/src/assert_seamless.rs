@@ -503,6 +503,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 	let mut water_edges = 0usize;
 	let mut skirt_checks: Vec<(String, Vec<[f64; 3]>)> = Vec::new();
 	let mut land_edge_colors: Vec<(String, usize, [f32; 3])> = Vec::new();
+	let mut river_ground_colors: Vec<(String, usize, [f32; 3])> = Vec::new();
 	let mut river_water_colors: Vec<(String, usize, [f32; 3])> = Vec::new();
 	let mut coast_water_colors: Vec<(String, usize, [f32; 3])> = Vec::new();
 
@@ -582,6 +583,9 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 				}
 			} else if is_river {
 				river_profiles.push((name.clone(), e, g_vals));
+				if let Some(col) = sample_edge_color(&mesh.ground_verts, e, 0.8) {
+					river_ground_colors.push((name.clone(), e, col));
+				}
 				if has_any_water {
 					if w_segs.is_empty() {
 						errors.push(format!("{name} edge {e}: missing receiver_water on river edge"));
@@ -698,6 +702,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 	}
 
 	check_edge_colors(&land_edge_colors, "land rim", 0.03, &mut errors);
+	check_edge_colors(&river_ground_colors, "river ground", 0.03, &mut errors);
 	check_edge_colors(&river_water_colors, "river water", 0.035, &mut errors);
 	check_edge_colors(&coast_water_colors, "coast water", 0.035, &mut errors);
 
