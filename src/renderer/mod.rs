@@ -517,6 +517,27 @@ struct CachedCasterShadow {
 	scene_key: u64,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, BufferContents)]
+pub struct WaterPlaneUniforms {
+	pub view_proj: [[f32; 4]; 4],
+	pub glb_to_world: f32,
+	pub use_world_y_depth: u32,
+	pub _pad0: u32,
+	pub _pad1: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, BufferContents, Vertex)]
+pub struct WaterPlaneInstance {
+	#[format(R32G32B32_SFLOAT)]
+	pub world_pos: [f32; 3],
+	#[format(R32_SFLOAT)]
+	pub yaw_radians: f32,
+	#[format(R32G32B32_SFLOAT)]
+	pub plane_abc: [f32; 3],
+}
+
 pub struct HexRenderer {
 	shadow_pipeline: Arc<GraphicsPipeline>,
 	hex_pipeline: Arc<GraphicsPipeline>,
@@ -524,6 +545,7 @@ pub struct HexRenderer {
 	scatter_depth_pipeline: Arc<ComputePipeline>,
 	scatter_accum_pipeline: Arc<ComputePipeline>,
 	resolve_pipeline: Arc<GraphicsPipeline>,
+	water_pipeline: Arc<GraphicsPipeline>,
 	quad_vb: Subbuffer<[QuadCornerVertex]>,
 	quad_ib: Subbuffer<[u16]>,
 	shadow_sampler: Arc<Sampler>,
@@ -548,6 +570,7 @@ pub struct HexRenderer {
 	decal_buf: Subbuffer<[GroundDecal]>,
 	decal_index_buf: Subbuffer<[u32]>,
 	variants: Vec<LazyTileVariant>,
+	water_planes: Vec<Option<[f32; 3]>>,
 	pub pitch: f32,
 	pub sun_elev: f32,
 	pub debug_sun_elev: f32,
@@ -587,6 +610,25 @@ fn parse_foliage_bin(bytes: &[u8], dst: &mut Vec<u32>) -> Result<Vec<(u32, u32)>
 		dst.push(u32::from_le_bytes(chunk.try_into().unwrap()));
 	}
 	Ok(mips)
+}
+
+fn read_glb_water_plane(path: &Path) -> Option<[f32; 3]> {
+	use std::io::Read;
+	let mut f = std::fs::File::open(path).ok()?;
+	let mut hdr = [0u8; 20];
+	f.read_exact(&mut hdr).ok()?;
+	let magic = u32::from_le_bytes(hdr[0..4].try_into().ok()?);
+	let version = u32::from_le_bytes(hdr[4..8].try_into().ok()?);
+	let json_len = u32::from_le_bytes(hdr[12..16].try_into().ok()?) as usize;
+	let json_type = u32::from_le_bytes(hdr[16..20].try_into().ok()?);
+	if magic != 0x4654_6C67 || version != 2 || json_type != 0x4E4F_534A || json_len > 16 * 1024 * 1024 {
+		return None;
+	}
+	let mut json_buf = vec![0u8; json_len];
+	f.read_exact(&mut json_buf).ok()?;
+	let json: serde_json::Value = serde_json::from_slice(&json_buf).ok()?;
+	let wp = json.get("asset")?.get("extras")?.get("water_plane")?;
+	Some([wp.get("a")?.as_f64()? as f32, wp.get("b")?.as_f64()? as f32, wp.get("c")?.as_f64()? as f32])
 }
 
 fn load_tile_meta_or_default(path: &Path) -> TileMeta {
@@ -787,6 +829,30 @@ impl HexRenderer {
 			..GraphicsPipelineCreateInfo::new(&resolve_layout)
 		})?;
 
+		let water_module = load_spv_module(device, include_bytes!(concat!(env!("OUT_DIR"), "/water_plane.spv")))?;
+		let water_vs = water_module.entry_point("vs_main").unwrap();
+		let water_fs = water_module.entry_point("fs_main").unwrap();
+		let water_stages = [PipelineShaderStageCreateInfo::new(&water_vs), PipelineShaderStageCreateInfo::new(&water_fs)];
+		let water_set0 = DescriptorSetLayout::new(device, &DescriptorSetLayoutCreateInfo {
+			bindings: &[DescriptorSetLayoutBinding { binding: 0, stages: ShaderStages::VERTEX | ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::UniformBuffer) }],
+			..default()
+		})?;
+		let water_layout = PipelineLayout::new(device, &PipelineLayoutCreateInfo { set_layouts: &[&water_set0], push_constant_ranges: &[] as &[PushConstantRange], ..default() })?;
+		let water_vi = [WaterPlaneInstance::per_instance()].definition(&water_vs)?;
+		let water_pipeline = GraphicsPipeline::new(device, None, &GraphicsPipelineCreateInfo {
+			stages: &water_stages,
+			vertex_input_state: Some(&water_vi),
+			input_assembly_state: Some(&InputAssemblyState { topology: PrimitiveTopology::TriangleList, ..default() }),
+			viewport_state: Some(&default()),
+			rasterization_state: Some(&RasterizationState { cull_mode: CullMode::None, ..default() }),
+			multisample_state: Some(&MultisampleState::default()),
+			depth_stencil_state: Some(&DepthStencilState { depth: Some(DepthState { write_enable: false, compare_op: CompareOp::LessOrEqual }), ..default() }),
+			color_blend_state: Some(&ColorBlendState { attachments: &[ColorBlendAttachmentState { blend: Some(AttachmentBlend::alpha()), ..default() }], ..default() }),
+			dynamic_state: &[DynamicState::Viewport],
+			subpass: Some((&PipelineRenderingCreateInfo { color_attachment_formats: &[Some(context.format)], depth_attachment_format: Some(Format::D32_SFLOAT), ..default() }).into()),
+			..GraphicsPipelineCreateInfo::new(&water_layout)
+		})?;
+
 		let quad_vb = from_iter(context, BufferUsage::VERTEX_BUFFER, [
 			QuadCornerVertex { corner: [-0.5, -0.5] },
 			QuadCornerVertex { corner: [0.5, -0.5] },
@@ -892,6 +958,9 @@ impl HexRenderer {
 			})?
 			.end_rendering()?;
 
+		let glb_3d_dir = asset_root.parent().unwrap_or(asset_root).join("3d");
+		let water_planes = TILE_VARIANT_DIRS.iter().map(|name| read_glb_water_plane(&glb_3d_dir.join(format!("{name}.glb")))).collect();
+
 		Ok(Self {
 			shadow_pipeline,
 			hex_pipeline,
@@ -899,6 +968,7 @@ impl HexRenderer {
 			scatter_depth_pipeline,
 			scatter_accum_pipeline,
 			resolve_pipeline,
+			water_pipeline,
 			quad_vb,
 			quad_ib,
 			shadow_sampler,
@@ -923,6 +993,7 @@ impl HexRenderer {
 			decal_buf,
 			decal_index_buf,
 			variants,
+			water_planes,
 			pitch,
 			sun_elev,
 			debug_sun_elev,
@@ -1261,7 +1332,7 @@ impl HexRenderer {
 					clear_value: Some([0.04f32, 0.06, 0.08, 1.].into()),
 					..RenderingAttachmentInfo::new(target)
 				})],
-				depth_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Clear, store_op: AttachmentStoreOp::DontCare, clear_value: Some(1f32.into()), ..RenderingAttachmentInfo::new(depth_view) }),
+				depth_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Clear, store_op: AttachmentStoreOp::Store, clear_value: Some(1f32.into()), ..RenderingAttachmentInfo::new(depth_view) }),
 				..default()
 			})?
 			.set_viewport(0, [Viewport { offset: [0., h], extent: [w, -h], ..default() }].into_iter().collect())?
@@ -1367,6 +1438,38 @@ impl HexRenderer {
 			scene_key,
 		});
 		(world_to_shadow_uv, shadow_size)
+	}
+
+	pub fn water_plane(&self, variant_index: usize) -> Option<[f32; 3]> { self.water_planes.get(variant_index).copied().flatten() }
+
+	pub fn depth_view(&self) -> Option<Arc<ImageView>> { self.depth_buffer.borrow().clone() }
+
+	pub fn render_water_planes(&self, context: &Context, commands: &mut Commands, target: Arc<ImageView>, depth_view: Arc<ImageView>, uniforms: &WaterPlaneUniforms, instances: &[WaterPlaneInstance]) -> Result {
+		if instances.is_empty() {
+			return Ok(());
+		}
+		let extent = target.image().extent();
+		let [w, h, _] = extent.map(|v| v as f32);
+		let u_buf = from_iter(context, BufferUsage::UNIFORM_BUFFER, [*uniforms])?;
+		let u_info = DescriptorBufferInfo { buffer: Some(u_buf.buffer()), offset: u_buf.offset(), range: None };
+		let set0 = DescriptorSet::new(&context.descriptor_set_allocator, &self.water_pipeline.layout().set_layouts()[0], &[WriteDescriptorSet::buffer(0, &u_info)], &[])?;
+		let inst_vb = from_slice(context, BufferUsage::VERTEX_BUFFER, instances)?;
+
+		commands
+			.begin_rendering(RenderingInfo {
+				color_attachments: vec![Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Load, store_op: AttachmentStoreOp::Store, ..RenderingAttachmentInfo::new(target) })],
+				depth_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Load, store_op: AttachmentStoreOp::DontCare, ..RenderingAttachmentInfo::new(depth_view) }),
+				..default()
+			})?
+			.set_viewport(0, [Viewport { offset: [0., h], extent: [w, -h], min_depth: 0., max_depth: 1. }].into_iter().collect())?
+			.bind_pipeline_graphics(self.water_pipeline.clone())?
+			.bind_descriptor_sets(PipelineBindPoint::Graphics, self.water_pipeline.layout().clone(), 0, set0)?
+			.bind_vertex_buffers(0, inst_vb)?;
+		unsafe {
+			commands.draw(18, instances.len() as u32, 0, 0)?;
+		}
+		commands.end_rendering()?;
+		Ok(())
 	}
 
 	pub fn render_caster_shadows(&self, context: &Context, commands: &mut Commands, shadow_uniforms: &ShadowUniforms, shadow_casters: &[ShadowCasterInstance], shadow_size: [u32; 2]) -> Result<Arc<ImageView>> {
