@@ -7,8 +7,9 @@ Guidelines and invariants for writing procedural `.ulam` hex tile families (`ula
 - **Pin boundary height profiles**:
   - **Land edges**: Pin inactive edges and corners to `GROUND_Y` via `dual_land_lock(...)`.
   - **River/coast edges**: Ensure any interior meander or undulation vanishes before the hex rim (`rim_t = smoothstep(0.62, 0.90, hn)`, `edge_blend = smoothstep(0.68, 0.92, hn)`) so adjacent tiles share an identical cross-section.
-- **Zero-slope transitions at feeding edges**:
+- **Zero-slope transitions & no double-locking at feeding/coast edges**:
   - Transition tiles (e.g. `river_mouth_*`) must keep their upstream entry (`x = -apothem`) identical to the feeding tile family well into the interior (`flare_t = smoothstep(-apothem * 0.55, apothem * 0.55, x)` stays `0.0` for `x <= -3.3`) so both height and smooth vertex normals match across the boundary.
+  - Because `dual_blob_height_variant` already applies `dual_land_lock`, transition tiles must lock only `y_river` (`lerp(GROUND_Y, y_river, dual_land_lock(x, z, 8, 0, apothem))`) before `min_f(y_river_locked, y_coast)`—never apply `dual_land_lock` a second time over `y_coast`, or `L-W` corner bevel slopes will diverge from `db_*` tiles.
 - **No `receiver_skirt` workarounds**:
   - Connect `receiver_ground` edges directly without side/bottom skirts (`BOT_Y`), which can poke through curved banks on `gridmesh` boundaries and mask gaps from `assert-seamless`.
   - `asset-tools align` stores `asset.extras.align_y_offset` per GLB, and `HexRenderer` forwards it to `ProceduralWorld` at load time, so skirtless tiles of arbitrary min/max Y remain aligned with procedural tree/groundcover placement.
