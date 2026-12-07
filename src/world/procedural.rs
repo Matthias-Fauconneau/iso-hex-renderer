@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -435,6 +435,7 @@ pub struct ProceduralWorld {
     params: ProceduralParams,
     generated: HashSet<(i32, i32)>,
     resolved_tiles: HashMap<(i32, i32), (usize, usize)>,
+    river_masks: HashMap<(i32, i32), u8>,
     cells: Vec<HexCell>,
 }
 
@@ -450,6 +451,7 @@ impl ProceduralWorld {
             params,
             generated: HashSet::new(),
             resolved_tiles: HashMap::new(),
+            river_masks: HashMap::new(),
             cells: Vec::new(),
         }
     }
@@ -659,97 +661,199 @@ impl ProceduralWorld {
         fbm2(x * 0.045 + 13.7, z * 0.045 - 8.3, self.params.seed ^ 0x91, 3)
     }
 
-    fn has_river_flow(&self, q: i32, r: i32) -> bool {
-        if self.is_water(q, r) || self.water_mask(q, r) != 0 {
-            return false;
+    fn ensure_landmass_rivers(&mut self, start_q: i32, start_r: i32) {
+        if self.river_masks.contains_key(&(start_q, start_r)) || self.is_water(start_q, start_r) {
+            return;
         }
-        let (x, z) = hex_center_f64(q, r);
-        fbm2(x * 0.055 - 4.1, z * 0.055 + 9.2, self.params.seed ^ 0x92, 2).abs() < 0.085
+
+        const MAX_LANDMASS_CELLS: usize = 4096;
+        const MIN_INLAND_FOR_RIVER: usize = 4;
+        const MIN_MOUTH_SPACING: i32 = 5;
+        const MIN_RIVER_TILES: usize = 3;
+        const MAX_RIVER_DEPTH: usize = 16;
+        const MIN_HEADWATER_DEPTH: usize = 3;
+
+        let mut landmass = HashSet::new();
+        let mut queue = VecDeque::new();
+        landmass.insert((start_q, start_r));
+        queue.push_back((start_q, start_r));
+
+        while let Some((q, r)) = queue.pop_front() {
+            for &(dq, dr) in &HEX_DIRS {
+                let n = (q + dq, r + dr);
+                if !landmass.contains(&n)
+                    && !self.river_masks.contains_key(&n)
+                    && !self.is_water(n.0, n.1)
+                {
+                    if landmass.len() >= MAX_LANDMASS_CELLS {
+                        break;
+                    }
+                    landmass.insert(n);
+                    queue.push_back(n);
+                }
+            }
+        }
+
+        let mut inland_count = 0usize;
+        let mut mouth_candidates: Vec<((i32, i32), usize, u64)> = Vec::new();
+        for &(q, r) in &landmass {
+            let wm = self.water_mask(q, r);
+            if wm == 0 {
+                inland_count += 1;
+            } else if self.corner_nick_mask(q, r, wm) == 0 {
+                for dir in 0..6 {
+                    if resolve_mouth_variant(1u8 << dir, wm).is_some() {
+                        let (dq, dr) = HEX_DIRS[dir];
+                        let n = (q + dq, r + dr);
+                        if landmass.contains(&n) && self.water_mask(n.0, n.1) == 0 {
+                            let prio = hash_2d(q, r, self.params.seed ^ 0x5249_5645);
+                            mouth_candidates.push(((q, r), dir, prio));
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        let mut committed_rivers: HashMap<(i32, i32), u8> = HashMap::new();
+        if inland_count >= MIN_INLAND_FOR_RIVER && !mouth_candidates.is_empty() {
+            mouth_candidates.sort_by_key(|&(coord, _, prio)| (prio, coord));
+            let mut active_mouths: Vec<(i32, i32)> = Vec::new();
+
+            let hex_dist = |q1: i32, r1: i32, q2: i32, r2: i32| -> i32 {
+                (q1 - q2).abs().max((r1 - r2).abs()).max(((q1 + r1) - (q2 + r2)).abs())
+            };
+
+            let can_step = |cand: (i32, i32),
+                            parent: (i32, i32),
+                            tree: &HashMap<(i32, i32), u8>,
+                            committed: &HashMap<(i32, i32), u8>|
+             -> bool {
+                if !landmass.contains(&cand)
+                    || self.water_mask(cand.0, cand.1) != 0
+                    || committed.contains_key(&cand)
+                    || tree.contains_key(&cand)
+                {
+                    return false;
+                }
+                for &(dq, dr) in &HEX_DIRS {
+                    let nb = (cand.0 + dq, cand.1 + dr);
+                    if nb != parent && (committed.contains_key(&nb) || tree.contains_key(&nb)) {
+                        return false;
+                    }
+                }
+                true
+            };
+
+            for &(mouth, inland_dir, _) in &mouth_candidates {
+                if active_mouths
+                    .iter()
+                    .any(|&(aq, ar)| hex_dist(mouth.0, mouth.1, aq, ar) < MIN_MOUTH_SPACING)
+                {
+                    continue;
+                }
+
+                let (dq, dr) = HEX_DIRS[inland_dir];
+                let first = (mouth.0 + dq, mouth.1 + dr);
+                let empty_tree = HashMap::new();
+                if !can_step(first, mouth, &empty_tree, &committed_rivers) {
+                    continue;
+                }
+
+                let mut tree: HashMap<(i32, i32), u8> = HashMap::new();
+                tree.insert(mouth, 1u8 << inland_dir);
+                let first_down = (inland_dir + 3) % 6;
+                tree.insert(first, 1u8 << first_down);
+
+                let mut tips = VecDeque::new();
+                tips.push_back((first, first_down, 1usize));
+
+                while let Some(((tq, tr), t_down, depth)) = tips.pop_front() {
+                    if depth >= MAX_RIVER_DEPTH {
+                        continue;
+                    }
+                    let h = hash_2d(
+                        tq,
+                        tr,
+                        self.params.seed ^ (depth as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+                    );
+                    if depth >= MIN_HEADWATER_DEPTH && (h % 100) < 22 {
+                        continue;
+                    }
+
+                    if depth >= 2 && ((h >> 8) % 100) < 24 {
+                        let up1 = (t_down + 2) % 6;
+                        let up2 = (t_down + 4) % 6;
+                        let n1 = (tq + HEX_DIRS[up1].0, tr + HEX_DIRS[up1].1);
+                        let n2 = (tq + HEX_DIRS[up2].0, tr + HEX_DIRS[up2].1);
+                        if can_step(n1, (tq, tr), &tree, &committed_rivers)
+                            && can_step(n2, (tq, tr), &tree, &committed_rivers)
+                        {
+                            *tree.get_mut(&(tq, tr)).unwrap() |= (1u8 << up1) | (1u8 << up2);
+                            let d1 = (up1 + 3) % 6;
+                            let d2 = (up2 + 3) % 6;
+                            tree.insert(n1, 1u8 << d1);
+                            tree.insert(n2, 1u8 << d2);
+                            tips.push_back((n1, d1, depth + 1));
+                            tips.push_back((n2, d2, depth + 1));
+                            continue;
+                        }
+                    }
+
+                    let straight_dir = (t_down + 3) % 6;
+                    let mut best: Option<(usize, (i32, i32), f64)> = None;
+                    for up_dir in 0..6 {
+                        if up_dir == t_down {
+                            continue;
+                        }
+                        let n = (tq + HEX_DIRS[up_dir].0, tr + HEX_DIRS[up_dir].1);
+                        if !can_step(n, (tq, tr), &tree, &committed_rivers) {
+                            continue;
+                        }
+                        let elev = self.upland_elev(n.0, n.1);
+                        let d_raw = (up_dir as i32 - straight_dir as i32).rem_euclid(6);
+                        let turn = d_raw.min(6 - d_raw);
+                        let turn_bonus = match turn {
+                            0 => 0.18,
+                            1 => 0.10,
+                            _ => 0.0,
+                        };
+                        let jitter =
+                            ((hash_2d(n.0, n.1, self.params.seed ^ 0x4C) & 0xFFFF) as f64 / 65535.0)
+                                * 0.12;
+                        let score = elev + turn_bonus + jitter;
+                        if best.is_none_or(|(_, _, bs)| score > bs) {
+                            best = Some((up_dir, n, score));
+                        }
+                    }
+
+                    if let Some((best_dir, best_n, _)) = best {
+                        *tree.get_mut(&(tq, tr)).unwrap() |= 1u8 << best_dir;
+                        let d = (best_dir + 3) % 6;
+                        tree.insert(best_n, 1u8 << d);
+                        tips.push_back((best_n, d, depth + 1));
+                    }
+                }
+
+                if tree.len() >= MIN_RIVER_TILES {
+                    active_mouths.push(mouth);
+                    committed_rivers.extend(tree);
+                }
+            }
+        }
+
+        for coord in landmass {
+            let mask = committed_rivers.get(&coord).copied().unwrap_or(0);
+            self.river_masks.insert(coord, mask);
+        }
     }
 
-    fn downstream_dir(&self, q: i32, r: i32) -> Option<usize> {
-        if !self.has_river_flow(q, r) {
-            return None;
-        }
-        let here_elev = self.upland_elev(q, r);
-        let mut best: Option<(usize, f64)> = None;
-        for (dir, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
-            let nq = q + dq;
-            let nr = r + dr;
-            if self.is_water(nq, nr) {
-                continue;
-            }
-            let ne = self.upland_elev(nq, nr);
-            if ne >= here_elev {
-                continue;
-            }
-            let nwm = self.water_mask(nq, nr);
-            if nwm != 0 && resolve_mouth_variant(1u8 << ((dir + 3) % 6), nwm).is_none() {
-                continue;
-            }
-            if best.is_none_or(|(_, be)| ne < be) {
-                best = Some((dir, ne));
-            }
-        }
-        best.map(|(d, _)| d)
-    }
-
-    fn accepted_in_river_mask(&self, q: i32, r: i32) -> u8 {
+    fn resolved_river_mask(&mut self, q: i32, r: i32) -> u8 {
         if self.is_water(q, r) {
             return 0;
         }
-        let mut raw_in = 0u8;
-        for (dir, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
-            let opp = (dir + 3) % 6;
-            if self.downstream_dir(q + dq, r + dr) == Some(opp) {
-                raw_in |= 1u8 << dir;
-            }
-        }
-        if raw_in == 0 {
-            return 0;
-        }
-        let wm = self.water_mask(q, r);
-        if wm != 0 {
-            for dir in 0..6 {
-                let bit = 1u8 << dir;
-                if (raw_in & bit) != 0 && resolve_mouth_variant(bit, wm).is_some() {
-                    return bit;
-                }
-            }
-            return 0;
-        }
-        let out_mask = self.downstream_dir(q, r).map_or(0, |d| 1u8 << d);
-        if resolve_river_variant(raw_in | out_mask).is_some() {
-            return raw_in;
-        }
-        let bits: Vec<u8> = (0..6).filter(|&d| (raw_in >> d) & 1 != 0).map(|d| 1u8 << d).collect();
-        // Try 2-input subsets, then 1-input subsets
-        for i in 0..bits.len() {
-            for j in (i + 1)..bits.len() {
-                let m = bits[i] | bits[j];
-                if resolve_river_variant(m | out_mask).is_some() {
-                    return m;
-                }
-            }
-        }
-        for &b in &bits {
-            if resolve_river_variant(b | out_mask).is_some() {
-                return b;
-            }
-        }
-        0
-    }
-
-    fn resolved_river_mask(&self, q: i32, r: i32) -> u8 {
-        let mut mask = self.accepted_in_river_mask(q, r);
-        if let Some(dir) = self.downstream_dir(q, r) {
-            let (dq, dr) = HEX_DIRS[dir];
-            let opp = (dir + 3) % 6;
-            if (self.accepted_in_river_mask(q + dq, r + dr) >> opp) & 1 != 0 {
-                mask |= 1u8 << dir;
-            }
-        }
-        mask
+        self.ensure_landmass_rivers(q, r);
+        self.river_masks.get(&(q, r)).copied().unwrap_or(0)
     }
 
     fn resolve_tile(&mut self, q: i32, r: i32) -> (usize, usize) {
@@ -1523,5 +1627,134 @@ mod tests {
             has_below_flat && has_above_flat,
             "expected ground-cover Y values to follow terrain undulation around {flat_y}"
         );
+    }
+
+    #[test]
+    fn all_river_networks_connect_to_ocean() {
+        use crate::world::{
+            tile_connectivity, validate_connectivity, EdgeKind, CANONICAL_MOUTH_SPECS,
+            CANONICAL_RIVER_SPECS,
+        };
+
+        let mut world = ProceduralWorld::default();
+        world.extend_radius(30);
+
+        // Extend any river edges that cross the radius-30 boundary so full networks are present.
+        loop {
+            let cells_snapshot: Vec<HexCell> = world
+                .cells()
+                .iter()
+                .filter(|c| c.variant_index < FEATURE_VARIANT_START)
+                .cloned()
+                .collect();
+            let by_coord: HashMap<(i32, i32), HexCell> =
+                cells_snapshot.iter().map(|c| ((c.q, c.r), c.clone())).collect();
+            let mut missing = Vec::new();
+            for cell in &cells_snapshot {
+                let conn = tile_connectivity(cell.variant_index, cell.yaw_index);
+                for (dir, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
+                    if conn.edges[dir] == EdgeKind::River {
+                        let n = (cell.q + dq, cell.r + dr);
+                        if !by_coord.contains_key(&n) {
+                            missing.push(n);
+                        }
+                    }
+                }
+            }
+            if missing.is_empty() {
+                break;
+            }
+            for (q, r) in missing {
+                if world.generated.insert((q, r)) {
+                    world.push_cell_and_overlays(q, r);
+                }
+            }
+        }
+
+        assert_eq!(validate_connectivity(world.cells()), Ok(()));
+
+        let is_inland_river = |v: usize| CANONICAL_RIVER_SPECS.iter().any(|&(rv, _)| rv == v);
+        let is_mouth = |v: usize| CANONICAL_MOUTH_SPECS.iter().any(|&(mv, _, _, _)| mv == v);
+
+        let terrain: HashMap<(i32, i32), HexCell> = world
+            .cells()
+            .iter()
+            .filter(|c| c.variant_index < FEATURE_VARIANT_START)
+            .map(|c| ((c.q, c.r), c.clone()))
+            .collect();
+
+        let river_coords: Vec<(i32, i32)> = terrain
+            .iter()
+            .filter(|(_, c)| is_inland_river(c.variant_index) || is_mouth(c.variant_index))
+            .map(|(&coord, _)| coord)
+            .collect();
+
+        assert!(!river_coords.is_empty(), "expected river tiles in world");
+        assert!(
+            river_coords
+                .iter()
+                .any(|coord| is_mouth(terrain[coord].variant_index)),
+            "expected at least one river mouth tile"
+        );
+
+        let mut visited = HashSet::new();
+        for &start in &river_coords {
+            if !visited.insert(start) {
+                continue;
+            }
+            let mut queue = VecDeque::new();
+            queue.push_back(start);
+            let mut mouth_count = 0usize;
+            let mut node_count = 0usize;
+            let mut directed_edge_count = 0usize;
+
+            while let Some(coord) = queue.pop_front() {
+                let cell = &terrain[&coord];
+                node_count += 1;
+                if is_mouth(cell.variant_index) {
+                    mouth_count += 1;
+                }
+                let conn = tile_connectivity(cell.variant_index, cell.yaw_index);
+                for (dir, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
+                    if conn.edges[dir] == EdgeKind::River {
+                        directed_edge_count += 1;
+                        let n = (coord.0 + dq, coord.1 + dr);
+                        assert!(
+                            terrain.contains_key(&n),
+                            "river edge at {coord:?} dir {dir} leads to missing tile {n:?}"
+                        );
+                        if visited.insert(n) {
+                            queue.push_back(n);
+                        }
+                    }
+                }
+            }
+
+            assert_eq!(
+                mouth_count, 1,
+                "river network starting at {start:?} has {mouth_count} mouths (expected 1)"
+            );
+            assert_eq!(
+                directed_edge_count,
+                2 * (node_count - 1),
+                "river network starting at {start:?} is not a tree (nodes={node_count}, directed_edges={directed_edge_count})"
+            );
+        }
+    }
+
+    #[test]
+    fn no_rivers_when_landmass_has_no_ocean() {
+        let mut params = ProceduralParams::default();
+        params.water_elev_threshold = -10.0;
+        params.channel1_width = -1.0;
+        params.channel2_width = -1.0;
+        let mut world = ProceduralWorld::with_params(params);
+        world.extend_radius(15);
+
+        let has_any_river = world.cells().iter().any(|c| {
+            c.variant_index < FEATURE_VARIANT_START
+                && (71..=79).contains(&c.variant_index)
+        });
+        assert!(!has_any_river, "expected no rivers when there is no ocean");
     }
 }
