@@ -121,7 +121,7 @@ impl App {
 		let impostor_renderer = if matches!(cfg.renderer_mode, RendererMode::Impostor3d | RendererMode::Scatter) { Some(Mesh3dRenderer::new_impostors(context, commands, Path::new("assets"))?) } else { None };
 		let world_params_path = PathBuf::from(DEFAULT_WORLD_PARAMS_PATH);
 		let params = ProceduralParams::load_or_default(&world_params_path);
-		let mut mangrove_world = ProceduralWorld::with_params(params);
+		let mut mangrove_world = ProceduralWorld::with_params_and_align(params, renderer.align_y_offset());
 		let cells = if cfg.debug_world {
 			build_debug_grid(1)
 		} else if cfg.water_world {
@@ -227,7 +227,7 @@ impl App {
 				if params == *self.mangrove_world.params() {
 					return false;
 				}
-				let mut world = ProceduralWorld::with_params(params);
+				let mut world = ProceduralWorld::with_params_and_align(params, self.renderer.align_y_offset());
 				world.extend_radius(DEFAULT_WORLD_RADIUS);
 				self.mangrove_world = world;
 				if !self.debug_world && !self.water_world && !self.shrub_world {

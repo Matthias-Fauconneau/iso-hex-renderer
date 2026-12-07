@@ -397,6 +397,7 @@ fn dual_blob_height(seed: u64, x: f64, z: f64, edge_mask: u8, vert_mask: u8, apo
 /// as the camera pans or zooms out.
 pub struct ProceduralWorld {
 	params: ProceduralParams,
+	align_y_offset: f32,
 	generated: HashSet<(i32, i32)>,
 	resolved_tiles: HashMap<(i32, i32), (usize, usize)>,
 	river_masks: HashMap<(i32, i32), u8>,
@@ -408,7 +409,11 @@ impl Default for ProceduralWorld {
 }
 
 impl ProceduralWorld {
-	pub fn with_params(params: ProceduralParams) -> Self { Self { params, generated: HashSet::new(), resolved_tiles: HashMap::new(), river_masks: HashMap::new(), cells: Vec::new() } }
+	pub fn with_params(params: ProceduralParams) -> Self { Self::with_params_and_align(params, ALIGN_Y_OFFSET) }
+
+	pub fn with_params_and_align(params: ProceduralParams, align_y_offset: f32) -> Self {
+		Self { params, align_y_offset, generated: HashSet::new(), resolved_tiles: HashMap::new(), river_masks: HashMap::new(), cells: Vec::new() }
+	}
 
 	pub fn params(&self) -> &ProceduralParams { &self.params }
 
@@ -1069,7 +1074,7 @@ impl ProceduralWorld {
 		let lx = dx * cos_t + dz * sin_t;
 		let lz = -dx * sin_t + dz * cos_t;
 		let py_glb = dual_blob_height(0, lx, lz, 0, 0, GLB_APOTHEM);
-		(py_glb as f32 + ALIGN_Y_OFFSET) * GLB_TO_WORLD_SCALE
+		(py_glb as f32 + self.align_y_offset) * GLB_TO_WORLD_SCALE
 	}
 
 	fn push_cell_and_overlays(&mut self, q: i32, r: i32) {
@@ -1169,7 +1174,7 @@ impl ProceduralWorld {
 				if world_to_nearest_hex(wx, wz) != (q, r) {
 					continue;
 				}
-				let wy = (py_glb as f32 + ALIGN_Y_OFFSET) * GLB_TO_WORLD_SCALE;
+				let wy = (py_glb as f32 + self.align_y_offset) * GLB_TO_WORLD_SCALE;
 				let hv = splitmix64(prio ^ 0x5B2E_1C3A_8F0D_9417);
 				let kind_roll = ((hv >> 16) % 100) as u8;
 				let idx = (hv >> 32) as usize;

@@ -574,6 +574,7 @@ pub struct HexRenderer {
 	decal_index_buf: Subbuffer<[u32]>,
 	variants: Vec<LazyTileVariant>,
 	water_planes: Vec<Option<[f32; 7]>>,
+	align_y_offset: f32,
 	pub pitch: f32,
 	pub sun_elev: f32,
 	pub debug_sun_elev: f32,
@@ -615,7 +616,7 @@ fn parse_foliage_bin(bytes: &[u8], dst: &mut Vec<u32>) -> Result<Vec<(u32, u32)>
 	Ok(mips)
 }
 
-fn read_glb_water_plane(path: &Path) -> Option<[f32; 7]> {
+fn read_glb_json(path: &Path) -> Option<serde_json::Value> {
 	use std::io::Read;
 	let mut f = std::fs::File::open(path).ok()?;
 	let mut hdr = [0u8; 20];
@@ -629,7 +630,10 @@ fn read_glb_water_plane(path: &Path) -> Option<[f32; 7]> {
 	}
 	let mut json_buf = vec![0u8; json_len];
 	f.read_exact(&mut json_buf).ok()?;
-	let json: serde_json::Value = serde_json::from_slice(&json_buf).ok()?;
+	serde_json::from_slice(&json_buf).ok()
+}
+
+fn read_glb_water_plane(json: &serde_json::Value) -> Option<[f32; 7]> {
 	let arr = json.get("asset")?.get("extras")?.get("water_plane")?.get("fan_y")?.as_array()?;
 	if arr.len() != 7 {
 		return None;
@@ -639,6 +643,10 @@ fn read_glb_water_plane(path: &Path) -> Option<[f32; 7]> {
 		out[i] = v.as_f64()? as f32;
 	}
 	Some(out)
+}
+
+fn read_glb_align_y_offset(json: &serde_json::Value) -> Option<f32> {
+	json.get("asset")?.get("extras")?.get("align_y_offset")?.as_f64().map(|v| v as f32)
 }
 
 fn load_tile_meta_or_default(path: &Path) -> TileMeta {
@@ -978,7 +986,18 @@ impl HexRenderer {
 			.end_rendering()?;
 
 		let glb_3d_dir = asset_root.parent().unwrap_or(asset_root).join("3d");
-		let water_planes = TILE_VARIANT_DIRS.iter().map(|name| read_glb_water_plane(&glb_3d_dir.join(format!("{name}.glb")))).collect();
+		let mut align_y_offset = None;
+		let water_planes = TILE_VARIANT_DIRS
+			.iter()
+			.map(|name| {
+				let json = read_glb_json(&glb_3d_dir.join(format!("{name}.glb")))?;
+				if align_y_offset.is_none() {
+					align_y_offset = read_glb_align_y_offset(&json);
+				}
+				read_glb_water_plane(&json)
+			})
+			.collect();
+		let align_y_offset = align_y_offset.unwrap_or(0.52);
 
 		Ok(Self {
 			shadow_pipeline,
@@ -1014,6 +1033,7 @@ impl HexRenderer {
 			decal_index_buf,
 			variants,
 			water_planes,
+			align_y_offset,
 			pitch,
 			sun_elev,
 			debug_sun_elev,
@@ -1462,6 +1482,8 @@ impl HexRenderer {
 	}
 
 	pub fn water_plane(&self, variant_index: usize) -> Option<[f32; 7]> { self.water_planes.get(variant_index).copied().flatten() }
+
+	pub fn align_y_offset(&self) -> f32 { self.align_y_offset }
 
 	pub fn depth_view(&self) -> Option<Arc<ImageView>> { self.depth_buffer.borrow().clone() }
 
