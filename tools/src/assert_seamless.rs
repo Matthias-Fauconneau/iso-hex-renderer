@@ -505,8 +505,10 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 	let mut water_edges = 0usize;
 	let mut skirt_checks: Vec<(String, Vec<[f64; 3]>)> = Vec::new();
 	let mut land_edge_colors: Vec<(String, usize, [f32; 3])> = Vec::new();
+	let mut nick_land_edge_colors: Vec<(String, usize, [f32; 3])> = Vec::new();
 	let mut river_ground_colors: Vec<(String, usize, [f32; 3])> = Vec::new();
 	let mut river_water_colors: Vec<(String, usize, [f32; 3])> = Vec::new();
+	let mut coast_ground_colors: Vec<(String, usize, [f32; 3])> = Vec::new();
 	let mut coast_water_colors: Vec<(String, usize, [f32; 3])> = Vec::new();
 
 	let mut meshes = Vec::with_capacity(specs.len());
@@ -579,6 +581,9 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 				let start_w = ((spec.vert_mask >> ((e + 5) % 6)) & 1) != 0;
 				let end_w = ((spec.vert_mask >> e) & 1) != 0;
 				nick_land_profiles.push((name.clone(), e, (start_w, end_w), g_vals));
+				if let Some(col) = sample_edge_color(&mesh.ground_verts, e, 1.5) {
+					nick_land_edge_colors.push((name.clone(), e, col));
+				}
 			} else if !is_river && !is_coast_water {
 				land_profiles.push((name.clone(), e, g_vals));
 				if let Some(col) = sample_edge_color(&mesh.ground_verts, e, h_inner) {
@@ -634,6 +639,9 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 						for (_, ya, _, yb) in w_segs {
 							water_ys.push(ya);
 							water_ys.push(yb);
+						}
+						if let Some(col) = sample_edge_color(&mesh.ground_verts, e, 0.6) {
+							coast_ground_colors.push((name.clone(), e, col));
 						}
 						if let Some(col) = sample_edge_color(&mesh.water_verts, e, 0.6) {
 							coast_water_colors.push((name.clone(), e, col));
@@ -708,8 +716,10 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 	}
 
 	check_edge_colors(&land_edge_colors, "land rim", 0.03, &mut errors);
+	check_edge_colors(&nick_land_edge_colors, "nicked land rim", 0.03, &mut errors);
 	check_edge_colors(&river_ground_colors, "river ground", 0.03, &mut errors);
 	check_edge_colors(&river_water_colors, "river water", 0.035, &mut errors);
+	check_edge_colors(&coast_ground_colors, "coast ground", 0.03, &mut errors);
 	check_edge_colors(&coast_water_colors, "coast water", 0.035, &mut errors);
 
 	// Check full profiles of nicked land edges against a canonical reference per (start_W, end_W) signature,

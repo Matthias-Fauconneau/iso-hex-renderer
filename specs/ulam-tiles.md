@@ -19,8 +19,9 @@ Guidelines and invariants for writing procedural `.ulam` hex tile families (`ula
 - **Pin per-tile noise across the entire active bank**:
   - Per-tile `seed` Worley/FBM patterns (`silt_raw`, `fringe_cell`) must blend to a shared deterministic value at active edges (`rim_blend = smoothstep(0.78, 0.95, hn)`).
   - Because `1.0 - inactive_lock` fades out along sloped banks before reaching `GROUND_Y`, use `bank_rim_pin = rim_blend * max_f(1.0 - inactive_lock, 1.0 - smoothstep(GROUND_Y - 0.03, GROUND_Y, y))` so both the submerged bed and the sloped bank pin cleanly across tile seams.
-- **Match transition-tile shading bands & riverbed albedo**:
-  - Transition tiles (`river_mouth_ground_top`) must match the upstream tile's `wet` ramp, `bank_band` thresholds (`wy - 0.03..wy + 0.02` and `wy + 0.08..wy + 0.13`), and submerged riverbed RGB (`lerp((0.08, 0.07, 0.05), (0.065, 0.055, 0.042), flare_t)`) so translucent depth-tinted water never reveals an albedo step.
+- **Match appearance attributes (wetness, roughness, bank bands, riverbed albedo) across shared edges**:
+  - Adjacent and transition tiles must share the same surface appearance attributes—such as `wet` ramp, roughness/specular cues, `bank_band` thresholds (`wy - 0.03..wy + 0.02` and `wy + 0.08..wy + 0.13`), and submerged riverbed RGB (`lerp((0.08, 0.07, 0.05), (0.065, 0.055, 0.042), flare_t)`)—at their shared boundaries so translucent water and directional lighting never reveal an albedo or material step.
+  - Note that edge height checks alone cannot catch appearance mismatches; verify them with `assert-seamless` edge color checks and both `--lighting albedo` and `--lighting shadowed` close-ups.
 - **World-space biome continuity**:
   - Set `biome_weight = 1.0 - feature_mask` (`1.0` on dry land, `0.0` on submerged beds/fringes) so `apply_biome_shading` varies smoothly in world XZ across tile boundaries.
 
@@ -29,5 +30,5 @@ Guidelines and invariants for writing procedural `.ulam` hex tile families (`ula
 - **Preserve border vertices during simplification**: `glb-opt` runs with `SimplifyOptions::LOCK_BORDER` so `optimize-3d` never decimates or shifts hex boundary vertices.
 - **Preserve non-planar `water_plane` edges**: `optimize-3d` resolves shared corners of non-planar `fan_y` transitions with `a.max(b)` so adjacent sea edges (`0.490`) do not pull down river-entry corners (`0.660`).
 - **Verify geometry, edge colors, and close-ups**:
-  - Run `asset-tools assert-seamless assets/source assets/3d assets/impostors` (checks edge heights, interior coverage, and `land rim` / `river ground` / `river water` / `coast water` edge colors).
+  - Run `asset-tools assert-seamless assets/source assets/3d assets/impostors` (checks edge heights, interior coverage, and `land rim` / `nicked land rim` / `river ground` / `river water` / `coast ground` / `coast water` edge colors).
   - Inspect close-up renders (`--zoom 16`) in both `--lighting albedo` and `--lighting shadowed`, using `--pick X,Y` to identify the exact tile variants and yaws at any seam.
