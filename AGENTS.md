@@ -10,6 +10,7 @@
 - **Isolate One Layer at a Time**: When diagnosing composite rendering issues, isolate individual passes (lighting, shadows, or individual render modes) before debugging composite frames.
 - **Zero-Warning Discipline**: All Rust builds must compile with zero warnings (`cargo check`, `cargo test`). Fix warnings immediately rather than silencing them.
 - **No Legacy Shims**: Do not preserve deprecated CLI aliases, fallback branches, or compatibility shims during refactors—cleanly replace them with the canonical design.
+- **Propagate Errors With `?`**: Return `Result` and propagate fallible operations with `?` instead of calling `.unwrap()` unless an invariant is statically guaranteed and documented.
 
 ### Communication & Scoping
 - **Keep `AGENTS.md` High-Level**: Document implementation specifics, formulas, and numeric constants in `specs/` rather than here to prevent specification rot.
