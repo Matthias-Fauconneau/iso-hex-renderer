@@ -137,19 +137,11 @@ pub struct CliConfig {
 }
 
 impl CliConfig {
-	pub fn output_path(&self) -> PathBuf {
-		self.out_path_pos
-			.clone()
-			.or_else(|| self.out_path.clone())
-			.unwrap_or_else(|| PathBuf::from("output.png"))
-	}
+	pub fn output_path(&self) -> PathBuf { self.out_path_pos.clone().or_else(|| self.out_path.clone()).unwrap_or_else(|| PathBuf::from("output.png")) }
 }
 
 fn parse_yaw_degrees(s: &str) -> std::result::Result<f32, String> {
-	let deg: f32 = s
-		.trim()
-		.parse()
-		.map_err(|_| format!("Invalid --yaw '{s}'. Expected a finite angle in degrees"))?;
+	let deg: f32 = s.trim().parse().map_err(|_| format!("Invalid --yaw '{s}'. Expected a finite angle in degrees"))?;
 	if !deg.is_finite() {
 		return Err(format!("Invalid --yaw '{s}'. Expected a finite angle in degrees"));
 	}
@@ -186,9 +178,7 @@ fn parse_zoom(val: &str) -> std::result::Result<f32, String> {
 	Ok(zoom)
 }
 
-fn parse_profile_frames(val: &str) -> std::result::Result<usize, String> {
-	Ok(val.parse::<usize>().map_err(|e| format!("Invalid --profile: {e}"))?.max(1))
-}
+fn parse_profile_frames(val: &str) -> std::result::Result<usize, String> { Ok(val.parse::<usize>().map_err(|e| format!("Invalid --profile: {e}"))?.max(1)) }
 
 fn parse_non_negative_f32(val: &str) -> std::result::Result<f32, String> {
 	let v = val.parse::<f32>().map_err(|e| format!("Invalid threshold '{val}': {e}"))?;

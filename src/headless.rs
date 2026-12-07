@@ -1,17 +1,9 @@
 use std::{sync::Arc, time::Instant};
-use ui::{
-	int2, size,
-	vulkan::{default, Context, Format, Image, ImageCreateInfo, ImageType, ImageUsage, ImageView},
-	Result, Widget,
-};
+
+use ui::{Result, Widget, int2, size, vulkan::{Context, Format, Image, ImageCreateInfo, ImageType, ImageUsage, ImageView, default}};
 use vulkano::{
-	command_buffer::{allocator::StandardCommandBufferAllocator, AutoCommandBufferBuilder, CommandBufferUsage},
-	descriptor_set::allocator::StandardDescriptorSetAllocator,
-	device::{Device, DeviceCreateInfo, DeviceFeatures, QueueCreateInfo, QueueFlags},
-	instance::{Instance, InstanceCreateInfo},
-	memory::allocator::StandardMemoryAllocator,
-	sync::{self, GpuFuture},
-	VulkanLibrary,
+	VulkanLibrary, command_buffer::{AutoCommandBufferBuilder, CommandBufferUsage, allocator::StandardCommandBufferAllocator}, descriptor_set::allocator::StandardDescriptorSetAllocator,
+	device::{Device, DeviceCreateInfo, DeviceFeatures, QueueCreateInfo, QueueFlags}, instance::{Instance, InstanceCreateInfo}, memory::allocator::StandardMemoryAllocator, sync::{self, GpuFuture},
 };
 
 use crate::{app::App, cli::CliConfig};
@@ -30,11 +22,7 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
 		.into_iter()
 		.filter_map(|p| {
 			let priority = preferred_gpu.priority(p.properties().device_type)?;
-			let (i, _) = p
-				.queue_family_properties()
-				.iter()
-				.enumerate()
-				.find(|&(_, q)| q.queue_flags.intersects(QueueFlags::GRAPHICS))?;
+			let (i, _) = p.queue_family_properties().iter().enumerate().find(|&(_, q)| q.queue_flags.intersects(QueueFlags::GRAPHICS))?;
 			Some((priority, p, i as u32))
 		})
 		.collect();
@@ -42,10 +30,7 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
 	let (_, physical_device, queue_family_index) = candidates.into_iter().next().ok_or("No suitable Vulkan graphics device found")?;
 
 	let (device, queues) = Device::new(&physical_device, &DeviceCreateInfo {
-		queue_create_infos: &[QueueCreateInfo {
-			queue_family_index,
-			..default()
-		}],
+		queue_create_infos: &[QueueCreateInfo { queue_family_index, ..default() }],
 		enabled_features: &DeviceFeatures {
 			dynamic_rendering: true,
 			multi_draw_indirect: true,
@@ -68,11 +53,7 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
 		format,
 	};
 
-	let mut commands = AutoCommandBufferBuilder::primary(
-		context.command_buffer_allocator.clone(),
-		queue.queue_family_index(),
-		CommandBufferUsage::OneTimeSubmit,
-	)?;
+	let mut commands = AutoCommandBufferBuilder::primary(context.command_buffer_allocator.clone(), queue.queue_family_index(), CommandBufferUsage::OneTimeSubmit)?;
 
 	let mut app = App::new(&context, &mut commands, &cfg.app)?;
 
@@ -93,10 +74,7 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
 		};
 		let target_views = [make_target_view()?, make_target_view()?];
 		let init_cmd = commands.build()?;
-		sync::now(device.clone())
-			.then_execute(queue.clone(), init_cmd)?
-			.then_signal_fence_and_flush()?
-			.wait(None)?;
+		sync::now(device.clone()).then_execute(queue.clone(), init_cmd)?.then_signal_fence_and_flush()?.wait(None)?;
 
 		let total_iters = 5 + profile_frames;
 		let mut cpu_ms = Vec::with_capacity(profile_frames);
@@ -127,23 +105,11 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
 			}
 
 			let t0 = Instant::now();
-			let mut frame_cmds = AutoCommandBufferBuilder::primary(
-				context.command_buffer_allocator.clone(),
-				queue.queue_family_index(),
-				CommandBufferUsage::OneTimeSubmit,
-			)?;
-			app.paint(
-				&context,
-				&mut frame_cmds,
-				target_views[slot].clone(),
-				size { x: width, y: height },
-				int2 { x: 0, y: 0 },
-			)?;
+			let mut frame_cmds = AutoCommandBufferBuilder::primary(context.command_buffer_allocator.clone(), queue.queue_family_index(), CommandBufferUsage::OneTimeSubmit)?;
+			app.paint(&context, &mut frame_cmds, target_views[slot].clone(), size { x: width, y: height }, int2 { x: 0, y: 0 })?;
 			let cmd_buf = frame_cmds.build()?;
 			let t1 = Instant::now();
-			let future = sync::now(device.clone())
-				.then_execute(queue.clone(), cmd_buf)?
-				.then_signal_fence_and_flush()?;
+			let future = sync::now(device.clone()).then_execute(queue.clone(), cmd_buf)?.then_signal_fence_and_flush()?;
 			in_flight[slot] = Some(future);
 			let t2 = Instant::now();
 
@@ -178,10 +144,7 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
 		);
 		println!("  CPU:   mean={cm:.2}ms  p50={cp50:.2}ms  p95={cp95:.2}ms  min={cmin:.2}ms");
 		println!("  Wait:  mean={gm:.2}ms  p50={gp50:.2}ms  p95={gp95:.2}ms  min={gmin:.2}ms");
-		println!(
-			"  Frame: mean={tm:.2}ms ({:.1} fps)  p50={tp50:.2}ms  p95={tp95:.2}ms  min={tmin:.2}ms",
-			1000. / tm
-		);
+		println!("  Frame: mean={tm:.2}ms ({:.1} fps)  p50={tp50:.2}ms  p95={tp95:.2}ms  min={tmin:.2}ms", 1000. / tm);
 		return Ok(());
 	}
 

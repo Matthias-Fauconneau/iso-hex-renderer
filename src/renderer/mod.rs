@@ -1,48 +1,32 @@
 pub mod ktx2_loader;
 pub mod mesh3d;
 
-use crate::world::{generate_limestone_decal_rgba, generate_swale_decal_rgba, GroundDecal};
-use std::{
-	cell::RefCell,
-	path::{Path, PathBuf},
-	sync::Arc,
-};
+use std::{cell::RefCell, path::{Path, PathBuf}, sync::Arc};
+
 use ui::{
 	shader,
 	vulkan::{
-		default, from_iter, from_slice, BufferContents, BufferUsage, Commands, Context, DescriptorBufferInfo, DescriptorImageInfo,
-		Format, Image, ImageCreateInfo, ImageType, ImageUsage, ImageView, Result, Shader as _, Subbuffer, Vertex, WriteDescriptorSet,
+		BufferContents, BufferUsage, Commands, Context, DescriptorBufferInfo, DescriptorImageInfo, Format, Image, ImageCreateInfo, ImageType, ImageUsage, ImageView, Result, Shader as _, Subbuffer,
+		Vertex, WriteDescriptorSet, default, from_iter, from_slice,
 	},
 };
 use vulkano::{
-	buffer::{Buffer, BufferCreateInfo, IndexBuffer},
-	command_buffer::{CopyBufferToImageInfo, RenderingAttachmentInfo, RenderingInfo},
-	descriptor_set::{
-		layout::{DescriptorSetLayout, DescriptorSetLayoutBinding, DescriptorSetLayoutCreateInfo, DescriptorType},
-		DescriptorSet,
-	},
-	device::Device,
-	image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo, SamplerMipmapMode},
-	memory::allocator::{AllocationCreateInfo, MemoryTypeFilter},
+	buffer::{Buffer, BufferCreateInfo, IndexBuffer}, command_buffer::{CopyBufferToImageInfo, RenderingAttachmentInfo, RenderingInfo},
+	descriptor_set::{DescriptorSet, layout::{DescriptorSetLayout, DescriptorSetLayoutBinding, DescriptorSetLayoutCreateInfo, DescriptorType}}, device::Device,
+	image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo, SamplerMipmapMode}, memory::allocator::{AllocationCreateInfo, MemoryTypeFilter},
 	pipeline::{
-		compute::ComputePipelineCreateInfo,
+		ComputePipeline, DynamicState, GraphicsPipeline, PipelineBindPoint, PipelineLayout, PipelineShaderStageCreateInfo, compute::ComputePipelineCreateInfo,
 		graphics::{
-			color_blend::{AttachmentBlend, BlendFactor, BlendOp, ColorBlendAttachmentState, ColorBlendState},
-			depth_stencil::{CompareOp, DepthState, DepthStencilState},
-			input_assembly::{InputAssemblyState, PrimitiveTopology},
-			multisample::MultisampleState,
-			rasterization::{CullMode, RasterizationState},
-			subpass::PipelineRenderingCreateInfo,
-			vertex_input::{VertexDefinition, VertexInputState},
-			viewport::Viewport,
-			GraphicsPipelineCreateInfo,
+			GraphicsPipelineCreateInfo, color_blend::{AttachmentBlend, BlendFactor, BlendOp, ColorBlendAttachmentState, ColorBlendState}, depth_stencil::{CompareOp, DepthState, DepthStencilState},
+			input_assembly::{InputAssemblyState, PrimitiveTopology}, multisample::MultisampleState, rasterization::{CullMode, RasterizationState}, subpass::PipelineRenderingCreateInfo,
+			vertex_input::{VertexDefinition, VertexInputState}, viewport::Viewport,
 		},
 		layout::{PipelineLayoutCreateInfo, PushConstantRange},
-		ComputePipeline, DynamicState, GraphicsPipeline, PipelineBindPoint, PipelineLayout, PipelineShaderStageCreateInfo,
 	},
-	render_pass::{AttachmentLoadOp, AttachmentStoreOp},
-	shader::{spirv::bytes_to_words, ShaderModule, ShaderModuleCreateInfo, ShaderStages},
+	render_pass::{AttachmentLoadOp, AttachmentStoreOp}, shader::{ShaderModule, ShaderModuleCreateInfo, ShaderStages, spirv::bytes_to_words},
 };
+
+use crate::world::{GroundDecal, generate_limestone_decal_rgba, generate_swale_decal_rgba};
 
 pub const MIN_SHADOW_MAP_SIZE: u32 = 256;
 pub const MAX_SHADOW_MAP_SIZE: u32 = 4096;
@@ -67,14 +51,7 @@ pub fn snap_shadow_bounds(min_xy: [f32; 2], max_xy: [f32; 2], px_per_unit: [f32;
 }
 
 /// Compute view-dependent `world_to_shadow_uv` and shadow buffer extent for the 2.5D sun-caster shadow pass.
-pub fn build_caster_shadow_uv(
-	width: f32,
-	height: f32,
-	px_per_world: f32,
-	sin_pitch: f32,
-	cos_pitch: f32,
-	cam_off_px: [f32; 2],
-) -> ([f32; 4], [u32; 2]) {
+pub fn build_caster_shadow_uv(width: f32, height: f32, px_per_world: f32, sin_pitch: f32, cos_pitch: f32, cam_off_px: [f32; 2]) -> ([f32; 4], [u32; 2]) {
 	let ppw = px_per_world.max(1e-4);
 	let ppw_z = (ppw * sin_pitch).max(1e-4);
 	let cam_wx = cam_off_px[0] / ppw;
@@ -348,9 +325,7 @@ impl TextureSlotTracker {
 	}
 
 	fn evict_lru(&mut self, variants: &mut [LazyTileVariant], on_evict: &mut impl FnMut(u32)) {
-		let mut candidates: Vec<(u64, u32)> = (self.pinned_count..self.last_used.len())
-			.map(|i| (self.last_used[i], i as u32))
-			.collect();
+		let mut candidates: Vec<(u64, u32)> = (self.pinned_count..self.last_used.len()).map(|i| (self.last_used[i], i as u32)).collect();
 		assert!(
 			!candidates.is_empty(),
 			"Cannot GC bindless textures: no non-pinned slots exist (capacity={}, pinned={})",
@@ -677,14 +652,7 @@ fn load_spv_module(device: &Arc<Device>, bytes: &[u8]) -> Result<Arc<ShaderModul
 	unsafe { Ok(ShaderModule::new(device, &ShaderModuleCreateInfo::new(&words))?) }
 }
 
-fn upload_2d_texture(
-	context: &Context,
-	commands: &mut Commands,
-	format: Format,
-	width: u32,
-	height: u32,
-	bytes: &[u8],
-) -> Result<Arc<ImageView>> {
+fn upload_2d_texture(context: &Context, commands: &mut Commands, format: Format, width: u32, height: u32, bytes: &[u8]) -> Result<Arc<ImageView>> {
 	let image = Image::new(
 		&context.memory_allocator,
 		&ImageCreateInfo {
@@ -701,17 +669,9 @@ fn upload_2d_texture(
 	Ok(ImageView::new_default(&image)?)
 }
 
-fn create_solid_texture(context: &Context, commands: &mut Commands, format: Format, bytes: &[u8]) -> Result<Arc<ImageView>> {
-	upload_2d_texture(context, commands, format, 1, 1, bytes)
-}
+fn create_solid_texture(context: &Context, commands: &mut Commands, format: Format, bytes: &[u8]) -> Result<Arc<ImageView>> { upload_2d_texture(context, commands, format, 1, 1, bytes) }
 
-fn load_texture_or_fallback(
-	context: &Context,
-	commands: &mut Commands,
-	path: &Path,
-	fallback_format: Format,
-	fallback_bytes: &[u8],
-) -> Result<Arc<ImageView>> {
+fn load_texture_or_fallback(context: &Context, commands: &mut Commands, path: &Path, fallback_format: Format, fallback_bytes: &[u8]) -> Result<Arc<ImageView>> {
 	if path.exists() {
 		ktx2_loader::load_ktx2(context, commands, path)
 	} else {
@@ -777,10 +737,7 @@ impl HexRenderer {
 
 		let shadow_vs = shadow_module.entry_point("vertex").unwrap();
 		let shadow_fs = shadow_module.entry_point("fragment").unwrap();
-		let shadow_stages = [
-			PipelineShaderStageCreateInfo::new(&shadow_vs),
-			PipelineShaderStageCreateInfo::new(&shadow_fs),
-		];
+		let shadow_stages = [PipelineShaderStageCreateInfo::new(&shadow_vs), PipelineShaderStageCreateInfo::new(&shadow_fs)];
 		let shadow_set_layouts = create_set_layouts(device, false)?;
 		let shadow_layout = PipelineLayout::new(device, &PipelineLayoutCreateInfo {
 			set_layouts: &[&shadow_set_layouts[0], &shadow_set_layouts[1]],
@@ -829,10 +786,7 @@ impl HexRenderer {
 
 		let hex_vs = hex_module.entry_point("vertex").unwrap();
 		let hex_fs = hex_module.entry_point("fragment").unwrap();
-		let hex_stages = [
-			PipelineShaderStageCreateInfo::new(&hex_vs),
-			PipelineShaderStageCreateInfo::new(&hex_fs),
-		];
+		let hex_stages = [PipelineShaderStageCreateInfo::new(&hex_vs), PipelineShaderStageCreateInfo::new(&hex_fs)];
 		let hex_set_layouts = create_set_layouts(device, true)?;
 		let hex_layout = PipelineLayout::new(device, &PipelineLayoutCreateInfo {
 			set_layouts: &[&hex_set_layouts[0], &hex_set_layouts[1]],
@@ -950,29 +904,14 @@ impl HexRenderer {
 			push_constant_ranges: &[] as &[PushConstantRange],
 			..default()
 		})?;
-		let scatter_pipeline = ComputePipeline::new(
-			device,
-			None,
-			&ComputePipelineCreateInfo::new(PipelineShaderStageCreateInfo::new(&scatter_cs), &scatter_layout),
-		)?;
-		let scatter_depth_pipeline = ComputePipeline::new(
-			device,
-			None,
-			&ComputePipelineCreateInfo::new(PipelineShaderStageCreateInfo::new(&scatter_depth_cs), &scatter_layout),
-		)?;
-		let scatter_accum_pipeline = ComputePipeline::new(
-			device,
-			None,
-			&ComputePipelineCreateInfo::new(PipelineShaderStageCreateInfo::new(&scatter_accum_cs), &scatter_layout),
-		)?;
+		let scatter_pipeline = ComputePipeline::new(device, None, &ComputePipelineCreateInfo::new(PipelineShaderStageCreateInfo::new(&scatter_cs), &scatter_layout))?;
+		let scatter_depth_pipeline = ComputePipeline::new(device, None, &ComputePipelineCreateInfo::new(PipelineShaderStageCreateInfo::new(&scatter_depth_cs), &scatter_layout))?;
+		let scatter_accum_pipeline = ComputePipeline::new(device, None, &ComputePipelineCreateInfo::new(PipelineShaderStageCreateInfo::new(&scatter_accum_cs), &scatter_layout))?;
 
 		let resolve_module = load_spv_module(device, include_bytes!(concat!(env!("OUT_DIR"), "/scatter_resolve.spv")))?;
 		let resolve_vs = resolve_module.entry_point("vertex").unwrap();
 		let resolve_fs = resolve_module.entry_point("fragment").unwrap();
-		let resolve_stages = [
-			PipelineShaderStageCreateInfo::new(&resolve_vs),
-			PipelineShaderStageCreateInfo::new(&resolve_fs),
-		];
+		let resolve_stages = [PipelineShaderStageCreateInfo::new(&resolve_vs), PipelineShaderStageCreateInfo::new(&resolve_fs)];
 		let resolve_set0 = DescriptorSetLayout::new(device, &DescriptorSetLayoutCreateInfo {
 			bindings: &[
 				DescriptorSetLayoutBinding {
@@ -1097,24 +1036,13 @@ impl HexRenderer {
 
 			if pitch.is_none() {
 				let pitch_path = asset_dir.join("pitch");
-				let pitch_str =
-					std::fs::read_to_string(&pitch_path).map_err(|e| format!("Failed to read {}: {e}", pitch_path.display()))?;
-				pitch = Some(
-					pitch_str
-						.trim()
-						.parse::<f32>()
-						.map_err(|e| format!("Failed to parse {}: {e}", pitch_path.display()))?
-						.to_radians(),
-				);
+				let pitch_str = std::fs::read_to_string(&pitch_path).map_err(|e| format!("Failed to read {}: {e}", pitch_path.display()))?;
+				pitch = Some(pitch_str.trim().parse::<f32>().map_err(|e| format!("Failed to parse {}: {e}", pitch_path.display()))?.to_radians());
 			}
 
 			let elev_path = asset_dir.join("sun_elev");
 			let elev_str = std::fs::read_to_string(&elev_path).map_err(|e| format!("Failed to read {}: {e}", elev_path.display()))?;
-			let elev_rad = elev_str
-				.trim()
-				.parse::<f32>()
-				.map_err(|e| format!("Failed to parse {}: {e}", elev_path.display()))?
-				.to_radians();
+			let elev_rad = elev_str.trim().parse::<f32>().map_err(|e| format!("Failed to parse {}: {e}", elev_path.display()))?.to_radians();
 			if dir_name == "debug_tile" {
 				debug_sun_elev = Some(elev_rad);
 			} else if let Some(expected) = sun_elev {
@@ -1131,17 +1059,10 @@ impl HexRenderer {
 
 			let hs_path = asset_dir.join("height_scale");
 			let hs_str = std::fs::read_to_string(&hs_path).map_err(|e| format!("Failed to read {}: {e}", hs_path.display()))?;
-			let hs = hs_str
-				.trim()
-				.parse::<f32>()
-				.map_err(|e| format!("Failed to parse {}: {e}", hs_path.display()))?;
+			let hs = hs_str.trim().parse::<f32>().map_err(|e| format!("Failed to parse {}: {e}", hs_path.display()))?;
 			assert!(hs > 0. && hs.is_finite(), "Invalid height_scale in {}: {hs}", hs_path.display());
 			if let Some(expected) = height_scale {
-				assert!(
-					(hs - expected).abs() < 1e-4,
-					"Mismatched height_scale in {}: {hs} vs {expected}",
-					hs_path.display(),
-				);
+				assert!((hs - expected).abs() < 1e-4, "Mismatched height_scale in {}: {hs} vs {expected}", hs_path.display(),);
 			} else {
 				height_scale = Some(hs);
 			}
@@ -1215,14 +1136,7 @@ impl HexRenderer {
 		})
 	}
 
-	fn load_and_cache_texture(
-		&mut self,
-		context: &Context,
-		commands: &mut Commands,
-		path: &Path,
-		fallback_format: Format,
-		fallback_bytes: &[u8],
-	) -> Result<u32> {
+	fn load_and_cache_texture(&mut self, context: &Context, commands: &mut Commands, path: &Path, fallback_format: Format, fallback_bytes: &[u8]) -> Result<u32> {
 		let view = load_texture_or_fallback(context, commands, path, fallback_format, fallback_bytes)?;
 		let fallback = self.textures[0].clone();
 		let textures = &mut self.textures;
@@ -1242,18 +1156,9 @@ impl HexRenderer {
 		Ok(id)
 	}
 
-	pub fn ensure_sun_caster(
-		&mut self,
-		context: &Context,
-		commands: &mut Commands,
-		variant_idx: usize,
-		sun_rel: usize,
-	) -> Result<(u32, TileMeta)> {
+	pub fn ensure_sun_caster(&mut self, context: &Context, commands: &mut Commands, variant_idx: usize, sun_rel: usize) -> Result<(u32, TileMeta)> {
 		let sun_rel = sun_rel % 6;
-		if let (Some(meta), Some(caster_tex_id)) = (
-			self.variants[variant_idx].sun_metas[sun_rel],
-			self.variants[variant_idx].caster_tex_ids[sun_rel],
-		) {
+		if let (Some(meta), Some(caster_tex_id)) = (self.variants[variant_idx].sun_metas[sun_rel], self.variants[variant_idx].caster_tex_ids[sun_rel]) {
 			self.slot_tracker.touch(caster_tex_id);
 			return Ok((caster_tex_id, meta));
 		}
@@ -1262,11 +1167,7 @@ impl HexRenderer {
 			Some(meta) => meta,
 			None => {
 				let per_rel_meta = asset_dir.join(format!("sun_meta_{sun_rel}.json"));
-				let meta_path = if per_rel_meta.exists() {
-					per_rel_meta
-				} else {
-					asset_dir.join("sun_meta.json")
-				};
+				let meta_path = if per_rel_meta.exists() { per_rel_meta } else { asset_dir.join("sun_meta.json") };
 				let meta = load_tile_meta_or_default(&meta_path);
 				self.variants[variant_idx].sun_metas[sun_rel] = Some(meta);
 				meta
@@ -1298,23 +1199,12 @@ impl HexRenderer {
 			return meta;
 		}
 		let yaw = yaw_idx * 60;
-		let meta = load_tile_meta_or_default(
-			&self
-				.asset_root
-				.join(TILE_VARIANT_DIRS[variant_idx])
-				.join(format!("{yaw}_meta.json")),
-		);
+		let meta = load_tile_meta_or_default(&self.asset_root.join(TILE_VARIANT_DIRS[variant_idx]).join(format!("{yaw}_meta.json")));
 		yaw_state.meta = Some(meta);
 		meta
 	}
 
-	pub fn ensure_proj_textures(
-		&mut self,
-		context: &Context,
-		commands: &mut Commands,
-		variant_idx: usize,
-		yaw_idx: usize,
-	) -> Result<ResolvedProjTextures> {
+	pub fn ensure_proj_textures(&mut self, context: &Context, commands: &mut Commands, variant_idx: usize, yaw_idx: usize) -> Result<ResolvedProjTextures> {
 		if let (Some(albedo_id), Some(height_id), Some(meta)) = (
 			self.variants[variant_idx].yaws[yaw_idx].albedo_id,
 			self.variants[variant_idx].yaws[yaw_idx].height_id,
@@ -1322,11 +1212,7 @@ impl HexRenderer {
 		) {
 			self.slot_tracker.touch(albedo_id);
 			self.slot_tracker.touch(height_id);
-			return Ok(ResolvedProjTextures {
-				albedo_id,
-				height_id,
-				meta,
-			});
+			return Ok(ResolvedProjTextures { albedo_id, height_id, meta });
 		}
 		let meta = self.ensure_yaw_meta(variant_idx, yaw_idx);
 		let yaw = yaw_idx * 60;
@@ -1335,13 +1221,7 @@ impl HexRenderer {
 			self.slot_tracker.touch(id);
 			id
 		} else {
-			let id = self.load_and_cache_texture(
-				context,
-				commands,
-				&asset_dir.join(format!("{yaw}_albedo.ktx2")),
-				Format::R8G8B8A8_SRGB,
-				&[76, 130, 88, 255],
-			)?;
+			let id = self.load_and_cache_texture(context, commands, &asset_dir.join(format!("{yaw}_albedo.ktx2")), Format::R8G8B8A8_SRGB, &[76, 130, 88, 255])?;
 			self.variants[variant_idx].yaws[yaw_idx].albedo_id = Some(id);
 			id
 		};
@@ -1349,31 +1229,14 @@ impl HexRenderer {
 			self.slot_tracker.touch(id);
 			id
 		} else {
-			let id = self.load_and_cache_texture(
-				context,
-				commands,
-				&asset_dir.join(format!("{yaw}_height.ktx2")),
-				Format::R8_UNORM,
-				&[0],
-			)?;
+			let id = self.load_and_cache_texture(context, commands, &asset_dir.join(format!("{yaw}_height.ktx2")), Format::R8_UNORM, &[0])?;
 			self.variants[variant_idx].yaws[yaw_idx].height_id = Some(id);
 			id
 		};
-		Ok(ResolvedProjTextures {
-			albedo_id,
-			height_id,
-			meta,
-		})
+		Ok(ResolvedProjTextures { albedo_id, height_id, meta })
 	}
 
-	pub fn ensure_sprite_textures(
-		&mut self,
-		context: &Context,
-		commands: &mut Commands,
-		variant_idx: usize,
-		yaw_idx: usize,
-		sun_rel: usize,
-	) -> Result<ResolvedTileTextures> {
+	pub fn ensure_sprite_textures(&mut self, context: &Context, commands: &mut Commands, variant_idx: usize, yaw_idx: usize, sun_rel: usize) -> Result<ResolvedTileTextures> {
 		if let (Some(albedo_id), Some(normal_id), Some(height_id), Some(shadow_id), Some(biome_mask_id), Some(meta), Some(_)) = (
 			self.variants[variant_idx].yaws[yaw_idx].albedo_id,
 			self.variants[variant_idx].yaws[yaw_idx].normal_id,
@@ -1404,13 +1267,7 @@ impl HexRenderer {
 			self.slot_tracker.touch(id);
 			id
 		} else {
-			let id = self.load_and_cache_texture(
-				context,
-				commands,
-				&asset_dir.join(format!("{yaw}_normal.ktx2")),
-				Format::R8G8_UNORM,
-				&[128, 128],
-			)?;
+			let id = self.load_and_cache_texture(context, commands, &asset_dir.join(format!("{yaw}_normal.ktx2")), Format::R8G8_UNORM, &[128, 128])?;
 			self.variants[variant_idx].yaws[yaw_idx].normal_id = Some(id);
 			id
 		};
@@ -1464,15 +1321,7 @@ impl HexRenderer {
 
 	pub fn world_to_biome_uv(&self) -> [f32; 4] { self.world_to_biome_uv }
 
-	pub fn set_biome_map(
-		&mut self,
-		context: &Context,
-		commands: &mut Commands,
-		width: u32,
-		height: u32,
-		data: &[u8],
-		world_to_biome_uv: [f32; 4],
-	) -> Result {
+	pub fn set_biome_map(&mut self, context: &Context, commands: &mut Commands, width: u32, height: u32, data: &[u8], world_to_biome_uv: [f32; 4]) -> Result {
 		let view = upload_2d_texture(context, commands, Format::R8_UNORM, width, height, data)?;
 		self.textures[self.biome_map_tex_id as usize] = view;
 		self.world_to_biome_uv = world_to_biome_uv;
@@ -1515,10 +1364,7 @@ impl HexRenderer {
 		(0..MAX_BINDLESS_TEXTURES as usize)
 			.map(|i| {
 				let view = self.textures.get(i).unwrap_or(fallback);
-				DescriptorImageInfo {
-					image_view: Some(view),
-					..default()
-				}
+				DescriptorImageInfo { image_view: Some(view), ..default() }
 			})
 			.collect()
 	}
@@ -1563,12 +1409,7 @@ impl HexRenderer {
 			range: None,
 		};
 		let shadow_layouts = self.shadow_pipeline.layout().set_layouts();
-		let shadow_set0 = DescriptorSet::new(
-			&context.descriptor_set_allocator,
-			&shadow_layouts[0],
-			&[WriteDescriptorSet::buffer(0, &shadow_u_info)],
-			&[],
-		)?;
+		let shadow_set0 = DescriptorSet::new(&context.descriptor_set_allocator, &shadow_layouts[0], &[WriteDescriptorSet::buffer(0, &shadow_u_info)], &[])?;
 		let tex_gen = self.slot_tracker.generation();
 		let shadow_set1 = {
 			let mut slot = self.cached_shadow_set1.borrow_mut();
@@ -1584,10 +1425,7 @@ impl HexRenderer {
 				let ds = DescriptorSet::new(
 					&context.descriptor_set_allocator,
 					&shadow_layouts[1],
-					&[
-						WriteDescriptorSet::image_array(0, 0, &tex_infos),
-						WriteDescriptorSet::image(1, &sampler_info),
-					],
+					&[WriteDescriptorSet::image_array(0, 0, &tex_infos), WriteDescriptorSet::image(1, &sampler_info)],
 					&[],
 				)?;
 				*slot = Some((tex_gen, ds.clone()));
@@ -1617,12 +1455,7 @@ impl HexRenderer {
 				.collect(),
 			)?
 			.bind_pipeline_graphics(self.shadow_pipeline.clone())?
-			.bind_descriptor_sets(
-				PipelineBindPoint::Graphics,
-				self.shadow_pipeline.layout().clone(),
-				0,
-				(shadow_set0, shadow_set1),
-			)?;
+			.bind_descriptor_sets(PipelineBindPoint::Graphics, self.shadow_pipeline.layout().clone(), 0, (shadow_set0, shadow_set1))?;
 
 		if !shadow_casters.is_empty() {
 			let caster_ib = from_iter(context, BufferUsage::VERTEX_BUFFER, shadow_casters.iter().copied())?;
@@ -1686,12 +1519,7 @@ impl HexRenderer {
 			..default()
 		};
 		let hex_layouts = self.hex_pipeline.layout().set_layouts();
-		let hex_set0 = DescriptorSet::new(
-			&context.descriptor_set_allocator,
-			&hex_layouts[0],
-			&[WriteDescriptorSet::buffer(0, &hex_u_info)],
-			&[],
-		)?;
+		let hex_set0 = DescriptorSet::new(&context.descriptor_set_allocator, &hex_layouts[0], &[WriteDescriptorSet::buffer(0, &hex_u_info)], &[])?;
 		let hex_key = (self.slot_tracker.generation(), Arc::as_ptr(&shadow_view) as usize);
 		let hex_set1 = {
 			let mut slot = self.cached_hex_set1.borrow_mut();
@@ -1757,12 +1585,7 @@ impl HexRenderer {
 				.collect(),
 			)?
 			.bind_pipeline_graphics(self.hex_pipeline.clone())?
-			.bind_descriptor_sets(
-				PipelineBindPoint::Graphics,
-				self.hex_pipeline.layout().clone(),
-				0,
-				(hex_set0, hex_set1),
-			)?;
+			.bind_descriptor_sets(PipelineBindPoint::Graphics, self.hex_pipeline.layout().clone(), 0, (hex_set0, hex_set1))?;
 
 		if !tiles.is_empty() {
 			let tile_ib = from_iter(context, BufferUsage::VERTEX_BUFFER, tiles.iter().copied())?;
@@ -1962,11 +1785,7 @@ impl HexRenderer {
 
 		let depth_view_ref = impostor_depth.unwrap_or(&self.dummy_depth);
 		let scatter_layouts = self.scatter_pipeline.layout().set_layouts();
-		let scatter_key = (
-			self.slot_tracker.generation(),
-			Arc::as_ptr(&shadow_view) as usize,
-			Arc::as_ptr(depth_view_ref) as usize,
-		);
+		let scatter_key = (self.slot_tracker.generation(), Arc::as_ptr(&shadow_view) as usize, Arc::as_ptr(depth_view_ref) as usize);
 		let scatter_set1 = {
 			let mut slot = self.cached_scatter_set1.borrow_mut();
 			if let Some((_, ds)) = slot.as_ref().filter(|(k, _)| *k == scatter_key) {
@@ -2002,9 +1821,7 @@ impl HexRenderer {
 		};
 
 		if use_accum {
-			commands
-				.fill_buffer(accum_depth_buf.clone(), u32::MAX)?
-				.fill_buffer(scatter_buf.clone(), 0u32)?;
+			commands.fill_buffer(accum_depth_buf.clone(), u32::MAX)?.fill_buffer(scatter_buf.clone(), 0u32)?;
 		} else {
 			commands.fill_buffer(scatter_buf.clone(), u32::MAX)?;
 		}
@@ -2116,27 +1933,23 @@ impl HexRenderer {
 
 		if use_accum {
 			for pass in [&pass_a, &pass_b].into_iter().flatten() {
-				commands
-					.bind_pipeline_compute(self.scatter_depth_pipeline.clone())?
-					.bind_descriptor_sets(
-						PipelineBindPoint::Compute,
-						self.scatter_depth_pipeline.layout().clone(),
-						0,
-						(pass.0.clone(), scatter_set1.clone()),
-					)?;
+				commands.bind_pipeline_compute(self.scatter_depth_pipeline.clone())?.bind_descriptor_sets(
+					PipelineBindPoint::Compute,
+					self.scatter_depth_pipeline.layout().clone(),
+					0,
+					(pass.0.clone(), scatter_set1.clone()),
+				)?;
 				unsafe {
 					commands.dispatch(pass.1)?;
 				}
 			}
 			for pass in [&pass_a, &pass_b].into_iter().flatten() {
-				commands
-					.bind_pipeline_compute(self.scatter_accum_pipeline.clone())?
-					.bind_descriptor_sets(
-						PipelineBindPoint::Compute,
-						self.scatter_accum_pipeline.layout().clone(),
-						0,
-						(pass.0.clone(), scatter_set1.clone()),
-					)?;
+				commands.bind_pipeline_compute(self.scatter_accum_pipeline.clone())?.bind_descriptor_sets(
+					PipelineBindPoint::Compute,
+					self.scatter_accum_pipeline.layout().clone(),
+					0,
+					(pass.0.clone(), scatter_set1.clone()),
+				)?;
 				unsafe {
 					commands.dispatch(pass.1)?;
 				}
@@ -2144,14 +1957,12 @@ impl HexRenderer {
 		} else {
 			// Single-pass 64-bit atomicMin scatter for both bracketing yaws
 			for pass in [&pass_a, &pass_b].into_iter().flatten() {
-				commands
-					.bind_pipeline_compute(self.scatter_pipeline.clone())?
-					.bind_descriptor_sets(
-						PipelineBindPoint::Compute,
-						self.scatter_pipeline.layout().clone(),
-						0,
-						(pass.0.clone(), scatter_set1.clone()),
-					)?;
+				commands.bind_pipeline_compute(self.scatter_pipeline.clone())?.bind_descriptor_sets(
+					PipelineBindPoint::Compute,
+					self.scatter_pipeline.layout().clone(),
+					0,
+					(pass.0.clone(), scatter_set1.clone()),
+				)?;
 				unsafe {
 					commands.dispatch(pass.1)?;
 				}
@@ -2187,21 +1998,13 @@ impl HexRenderer {
 			&[],
 		)?;
 
-		let resolve_load_op = if impostor_depth.is_some() {
-			AttachmentLoadOp::Load
-		} else {
-			AttachmentLoadOp::Clear
-		};
+		let resolve_load_op = if impostor_depth.is_some() { AttachmentLoadOp::Load } else { AttachmentLoadOp::Clear };
 		commands
 			.begin_rendering(RenderingInfo {
 				color_attachments: vec![Some(RenderingAttachmentInfo {
 					load_op: resolve_load_op,
 					store_op: AttachmentStoreOp::Store,
-					clear_value: if impostor_depth.is_none() {
-						Some([0.04f32, 0.06, 0.08, 1.].into())
-					} else {
-						None
-					},
+					clear_value: if impostor_depth.is_none() { Some([0.04f32, 0.06, 0.08, 1.].into()) } else { None },
 					..RenderingAttachmentInfo::new(target)
 				})],
 				..default()

@@ -1,18 +1,12 @@
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::Path;
+use std::{collections::{HashMap, HashSet, VecDeque}, path::Path};
 
 use serde::{Deserialize, Serialize};
 
-use super::{
-	has_exact_dual_blob_variant, resolve_dual_blob_variant, resolve_mouth_variant, resolve_river_variant, HexCell,
-	CANONICAL_DUAL_BLOB_SPECS, HEX_DIRS,
-};
+use super::{CANONICAL_DUAL_BLOB_SPECS, HEX_DIRS, HexCell, has_exact_dual_blob_variant, resolve_dual_blob_variant, resolve_mouth_variant, resolve_river_variant};
 use crate::renderer::{
-	mesh3d::GLB_TO_WORLD_SCALE, ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, CORAL_OUTCROP_FEATURE_COUNT, CORAL_OUTCROP_FEATURE_START,
-	DEADWOOD_FEATURE_COUNT, DEADWOOD_FEATURE_START, FULL_LAND_VARIANTS, MANGROVE_BUSH_FEATURE_COUNT, MANGROVE_BUSH_FEATURE_START,
-	MANGROVE_FEATURE_COUNT, MANGROVE_FEATURE_START, MANGROVE_ISLET_FEATURE_COUNT, MANGROVE_ISLET_FEATURE_START,
-	SALICORNIA_MAT_FEATURE_COUNT, SALICORNIA_MAT_FEATURE_START, SCRUB_TREE_FEATURE_COUNT, SCRUB_TREE_FEATURE_START,
-	TUSSOCK_FEATURE_COUNT, TUSSOCK_FEATURE_START,
+	ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, CORAL_OUTCROP_FEATURE_COUNT, CORAL_OUTCROP_FEATURE_START, DEADWOOD_FEATURE_COUNT, DEADWOOD_FEATURE_START, FULL_LAND_VARIANTS,
+	MANGROVE_BUSH_FEATURE_COUNT, MANGROVE_BUSH_FEATURE_START, MANGROVE_FEATURE_COUNT, MANGROVE_FEATURE_START, MANGROVE_ISLET_FEATURE_COUNT, MANGROVE_ISLET_FEATURE_START, SALICORNIA_MAT_FEATURE_COUNT,
+	SALICORNIA_MAT_FEATURE_START, SCRUB_TREE_FEATURE_COUNT, SCRUB_TREE_FEATURE_START, TUSSOCK_FEATURE_COUNT, TUSSOCK_FEATURE_START, mesh3d::GLB_TO_WORLD_SCALE,
 };
 
 pub const DEFAULT_WORLD_PARAMS_PATH: &str = "world.json";
@@ -277,11 +271,7 @@ fn dist_seg2(px: f64, pz: f64, ax: f64, az: f64, bx: f64, bz: f64) -> f64 {
 	let abx = bx - ax;
 	let abz = bz - az;
 	let len2 = abx * abx + abz * abz;
-	let t = if len2 > 0.000001 {
-		(((px - ax) * abx + (pz - az) * abz) / len2).clamp(0., 1.)
-	} else {
-		0.
-	};
+	let t = if len2 > 0.000001 { (((px - ax) * abx + (pz - az) * abz) / len2).clamp(0., 1.) } else { 0. };
 	let dx = px - (ax + abx * t);
 	let dz = pz - (az + abz * t);
 	(dx * dx + dz * dz).sqrt()
@@ -375,11 +365,7 @@ fn dual_blob_height(seed: u64, x: f64, z: f64, edge_mask: u8, vert_mask: u8, apo
 		let de3 = dual_edge_water_dist(x, z, edge_mask, vert_mask, 3, apothem);
 		let de4 = dual_edge_water_dist(x, z, edge_mask, vert_mask, 4, apothem);
 		let de5 = dual_edge_water_dist(x, z, edge_mask, vert_mask, 5, apothem);
-		let de_min = smin_f64(
-			smin_f64(de0, de1, 1.3),
-			smin_f64(smin_f64(de2, de3, 1.3), smin_f64(de4, de5, 1.3), 1.3),
-			1.3,
-		);
+		let de_min = smin_f64(smin_f64(de0, de1, 1.3), smin_f64(smin_f64(de2, de3, 1.3), smin_f64(de4, de5, 1.3), 1.3), 1.3);
 
 		let mut dv_min = 999f64;
 		for v in 0..6 {
@@ -587,9 +573,7 @@ impl ProceduralWorld {
 			let (dq1, dr1) = HEX_DIRS[(v + 1) % 6];
 			let em0 = self.water_mask(q + dq0, r + dr0);
 			let em1 = self.water_mask(q + dq1, r + dr1);
-			if has_exact_dual_blob_variant(em0, self.raw_vert_mask(q + dq0, r + dr0, em0))
-				&& has_exact_dual_blob_variant(em1, self.raw_vert_mask(q + dq1, r + dr1, em1))
-			{
+			if has_exact_dual_blob_variant(em0, self.raw_vert_mask(q + dq0, r + dr0, em0)) && has_exact_dual_blob_variant(em1, self.raw_vert_mask(q + dq1, r + dr1, em1)) {
 				vm |= bit;
 			}
 		}
@@ -679,33 +663,23 @@ impl ProceduralWorld {
 			mouth_candidates.sort_by_key(|&(coord, _, prio)| (prio, coord));
 			let mut active_mouths: Vec<(i32, i32)> = Vec::new();
 
-			let hex_dist = |q1: i32, r1: i32, q2: i32, r2: i32| -> i32 {
-				(q1 - q2).abs().max((r1 - r2).abs()).max(((q1 + r1) - (q2 + r2)).abs())
-			};
+			let hex_dist = |q1: i32, r1: i32, q2: i32, r2: i32| -> i32 { (q1 - q2).abs().max((r1 - r2).abs()).max(((q1 + r1) - (q2 + r2)).abs()) };
 
-			let can_step =
-				|cand: (i32, i32), parent: (i32, i32), tree: &HashMap<(i32, i32), u8>, committed: &HashMap<(i32, i32), u8>| -> bool {
-					if !landmass.contains(&cand)
-						|| self.water_mask(cand.0, cand.1) != 0
-						|| committed.contains_key(&cand)
-						|| tree.contains_key(&cand)
-					{
+			let can_step = |cand: (i32, i32), parent: (i32, i32), tree: &HashMap<(i32, i32), u8>, committed: &HashMap<(i32, i32), u8>| -> bool {
+				if !landmass.contains(&cand) || self.water_mask(cand.0, cand.1) != 0 || committed.contains_key(&cand) || tree.contains_key(&cand) {
+					return false;
+				}
+				for &(dq, dr) in &HEX_DIRS {
+					let nb = (cand.0 + dq, cand.1 + dr);
+					if nb != parent && (committed.contains_key(&nb) || tree.contains_key(&nb)) {
 						return false;
 					}
-					for &(dq, dr) in &HEX_DIRS {
-						let nb = (cand.0 + dq, cand.1 + dr);
-						if nb != parent && (committed.contains_key(&nb) || tree.contains_key(&nb)) {
-							return false;
-						}
-					}
-					true
-				};
+				}
+				true
+			};
 
 			for &(mouth, inland_dir, _) in &mouth_candidates {
-				if active_mouths
-					.iter()
-					.any(|&(aq, ar)| hex_dist(mouth.0, mouth.1, aq, ar) < MIN_MOUTH_SPACING)
-				{
+				if active_mouths.iter().any(|&(aq, ar)| hex_dist(mouth.0, mouth.1, aq, ar) < MIN_MOUTH_SPACING) {
 					continue;
 				}
 
@@ -918,18 +892,8 @@ impl ProceduralWorld {
 		let jz = (((h >> 32) & 0xFFFF_FFFF) as f64) / 4_294_967_296.;
 		let (wx, wz) = grid_to_world(gx as f64 + jx, gz as f64 + jz, p.mangrove_cell_size(), MANGROVE_GRID_ANGLE);
 
-		let macro_clump = fbm2(
-			wx * p.mangrove_macro_scale + 1.4,
-			wz * p.mangrove_macro_scale - 0.9,
-			p.seed ^ 0xA9,
-			2,
-		);
-		let micro_clump = fbm2(
-			wx * p.mangrove_micro_scale - 2.1,
-			wz * p.mangrove_micro_scale + 1.7,
-			p.seed ^ 0xB7,
-			2,
-		);
+		let macro_clump = fbm2(wx * p.mangrove_macro_scale + 1.4, wz * p.mangrove_macro_scale - 0.9, p.seed ^ 0xA9, 2);
+		let micro_clump = fbm2(wx * p.mangrove_micro_scale - 2.1, wz * p.mangrove_micro_scale + 1.7, p.seed ^ 0xB7, 2);
 		let combined = macro_clump * 0.65 + micro_clump * 0.35;
 		let t = ((combined + 0.25) / 0.70).clamp(0., 1.);
 		let d_min = p.mangrove_density_min.clamp(0., 1.);
@@ -995,15 +959,7 @@ impl ProceduralWorld {
 	/// Multi-round deterministic local Poisson-disc selection over `[gx_min..=gx_max, gz_min..=gz_max]`.
 	/// Each round adds candidates not blocked by any already-accepted or higher-priority undecided neighbor
 	/// within `min_dist`, avoiding single-pass dead-neighbor blocking while staying order-independent.
-	fn select_poisson_patch<T, F>(
-		&mut self,
-		gx_min: i32,
-		gx_max: i32,
-		gz_min: i32,
-		gz_max: i32,
-		min_dist: f64,
-		mut eval_candidate: F,
-	) -> Vec<(f64, f64, u64, T)>
+	fn select_poisson_patch<T, F>(&mut self, gx_min: i32, gx_max: i32, gz_min: i32, gz_max: i32, min_dist: f64, mut eval_candidate: F) -> Vec<(f64, f64, u64, T)>
 	where
 		F: FnMut(&mut Self, i32, i32) -> Option<(f64, f64, u64, T)>,
 	{
@@ -1060,9 +1016,7 @@ impl ProceduralWorld {
 							let (nx, nz, n_prio, _) = candidates[nidx].as_ref().unwrap();
 							let ddx = wx - nx;
 							let ddz = wz - nz;
-							if ddx * ddx + ddz * ddz < min_d2
-								&& (*n_prio > *prio || (*n_prio == *prio && (gx + dx as i32, gz + dz as i32) > (gx, gz)))
-							{
+							if ddx * ddx + ddz * ddz < min_d2 && (*n_prio > *prio || (*n_prio == *prio && (gx + dx as i32, gz + dz as i32) > (gx, gz))) {
 								blocked = true;
 								break 'nbr;
 							}
@@ -1302,15 +1256,7 @@ impl ProceduralWorld {
 	/// Ensure all hexes visible in the current camera viewport (plus a world-space margin
 	/// for tall canopies and sun shadows) are generated.
 	/// Returns `true` if any new cells were added.
-	pub fn extend_for_view(
-		&mut self,
-		width: f32,
-		height: f32,
-		px_per_world: f32,
-		sin_pitch: f32,
-		view_angle: f32,
-		cam_off_px: [f32; 2],
-	) -> bool {
+	pub fn extend_for_view(&mut self, width: f32, height: f32, px_per_world: f32, sin_pitch: f32, view_angle: f32, cam_off_px: [f32; 2]) -> bool {
 		let px_per_world = px_per_world.max(1e-3);
 		let sin_pitch = sin_pitch.max(1e-4);
 		let margin_w = 5f32;
@@ -1370,9 +1316,10 @@ impl ProceduralWorld {
 
 #[cfg(test)]
 mod tests {
+	use std::collections::HashMap;
+
 	use super::*;
 	use crate::renderer::FEATURE_VARIANT_START;
-	use std::collections::HashMap;
 
 	#[test]
 	fn tree_placement_respects_min_spacing_and_hex_ownership() {
@@ -1396,13 +1343,7 @@ mod tests {
 		let min_acacia_d2 = (world.params().acacia_min_dist as f32 - 1e-4).powi(2);
 		for (i, a) in acacias.iter().enumerate() {
 			let v = terrain[&(a.q, a.r)];
-			assert!(
-				FULL_LAND_VARIANTS.contains(&v),
-				"acacia on non-full-land hex ({}, {}) variant {}",
-				a.q,
-				a.r,
-				v
-			);
+			assert!(FULL_LAND_VARIANTS.contains(&v), "acacia on non-full-land hex ({}, {}) variant {}", a.q, a.r, v);
 			assert_eq!(
 				world_to_nearest_hex(a.world_pos[0] as f64, a.world_pos[2] as f64),
 				(a.q, a.r),
@@ -1413,12 +1354,7 @@ mod tests {
 			for b in &acacias[i + 1..] {
 				let dx = a.world_pos[0] - b.world_pos[0];
 				let dz = a.world_pos[2] - b.world_pos[2];
-				assert!(
-					dx * dx + dz * dz >= min_acacia_d2,
-					"acacias too close: ({:?}) vs ({:?})",
-					a.world_pos,
-					b.world_pos
-				);
+				assert!(dx * dx + dz * dz >= min_acacia_d2, "acacias too close: ({:?}) vs ({:?})", a.world_pos, b.world_pos);
 			}
 		}
 
@@ -1432,13 +1368,7 @@ mod tests {
 		let min_mangrove_d2 = (world.params().mangrove_min_dist as f32 - 1e-4).powi(2);
 		for (i, a) in mangroves.iter().enumerate() {
 			let v = terrain[&(a.q, a.r)];
-			assert!(
-				(2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&v),
-				"mangrove on non-shoreline hex ({}, {}) variant {}",
-				a.q,
-				a.r,
-				v
-			);
+			assert!((2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&v), "mangrove on non-shoreline hex ({}, {}) variant {}", a.q, a.r, v);
 			assert_eq!(
 				world_to_nearest_hex(a.world_pos[0] as f64, a.world_pos[2] as f64),
 				(a.q, a.r),
@@ -1449,12 +1379,7 @@ mod tests {
 			for b in &mangroves[i + 1..] {
 				let dx = a.world_pos[0] - b.world_pos[0];
 				let dz = a.world_pos[2] - b.world_pos[2];
-				assert!(
-					dx * dx + dz * dz >= min_mangrove_d2,
-					"mangroves too close: ({:?}) vs ({:?})",
-					a.world_pos,
-					b.world_pos
-				);
+				assert!(dx * dx + dz * dz >= min_mangrove_d2, "mangroves too close: ({:?}) vs ({:?})", a.world_pos, b.world_pos);
 			}
 		}
 	}
@@ -1490,15 +1415,11 @@ mod tests {
 
 	#[test]
 	fn params_partial_json_and_density_override() {
-		let params: ProceduralParams =
-			serde_json::from_str(r#"{ "acacia_density": 0.0, "mangrove_density_min": 0.0, "mangrove_density_max": 0.0 }"#).unwrap();
+		let params: ProceduralParams = serde_json::from_str(r#"{ "acacia_density": 0.0, "mangrove_density_min": 0.0, "mangrove_density_max": 0.0 }"#).unwrap();
 		assert_eq!(params.seed, DEFAULT_SEED);
 		let mut world = ProceduralWorld::with_params(params);
 		world.extend_radius(8);
-		assert!(
-			world.cells().iter().all(|c| c.variant_index < FEATURE_VARIANT_START),
-			"expected zero trees when densities are 0.0"
-		);
+		assert!(world.cells().iter().all(|c| c.variant_index < FEATURE_VARIANT_START), "expected zero trees when densities are 0.0");
 	}
 
 	#[test]
@@ -1550,27 +1471,19 @@ mod tests {
 		assert!(!ground_cover_ys.is_empty(), "expected ground-cover features in procedural world");
 		let has_below_flat = ground_cover_ys.iter().any(|&y| y < flat_y - 0.002);
 		let has_above_flat = ground_cover_ys.iter().any(|&y| y > flat_y + 0.002);
-		assert!(
-			has_below_flat && has_above_flat,
-			"expected ground-cover Y values to follow terrain undulation around {flat_y}"
-		);
+		assert!(has_below_flat && has_above_flat, "expected ground-cover Y values to follow terrain undulation around {flat_y}");
 	}
 
 	#[test]
 	fn all_river_networks_connect_to_ocean() {
-		use crate::world::{tile_connectivity, validate_connectivity, EdgeKind, CANONICAL_MOUTH_SPECS, CANONICAL_RIVER_SPECS};
+		use crate::world::{CANONICAL_MOUTH_SPECS, CANONICAL_RIVER_SPECS, EdgeKind, tile_connectivity, validate_connectivity};
 
 		let mut world = ProceduralWorld::default();
 		world.extend_radius(30);
 
 		// Extend any river edges that cross the radius-30 boundary so full networks are present.
 		loop {
-			let cells_snapshot: Vec<HexCell> = world
-				.cells()
-				.iter()
-				.filter(|c| c.variant_index < FEATURE_VARIANT_START)
-				.cloned()
-				.collect();
+			let cells_snapshot: Vec<HexCell> = world.cells().iter().filter(|c| c.variant_index < FEATURE_VARIANT_START).cloned().collect();
 			let by_coord: HashMap<(i32, i32), HexCell> = cells_snapshot.iter().map(|c| ((c.q, c.r), c.clone())).collect();
 			let mut missing = Vec::new();
 			for cell in &cells_snapshot {
@@ -1599,12 +1512,7 @@ mod tests {
 		let is_inland_river = |v: usize| CANONICAL_RIVER_SPECS.iter().any(|&(rv, _)| rv == v);
 		let is_mouth = |v: usize| CANONICAL_MOUTH_SPECS.iter().any(|&(mv, _, _, _)| mv == v);
 
-		let terrain: HashMap<(i32, i32), HexCell> = world
-			.cells()
-			.iter()
-			.filter(|c| c.variant_index < FEATURE_VARIANT_START)
-			.map(|c| ((c.q, c.r), c.clone()))
-			.collect();
+		let terrain: HashMap<(i32, i32), HexCell> = world.cells().iter().filter(|c| c.variant_index < FEATURE_VARIANT_START).map(|c| ((c.q, c.r), c.clone())).collect();
 
 		let river_coords: Vec<(i32, i32)> = terrain
 			.iter()
@@ -1613,10 +1521,7 @@ mod tests {
 			.collect();
 
 		assert!(!river_coords.is_empty(), "expected river tiles in world");
-		assert!(
-			river_coords.iter().any(|coord| is_mouth(terrain[coord].variant_index)),
-			"expected at least one river mouth tile"
-		);
+		assert!(river_coords.iter().any(|coord| is_mouth(terrain[coord].variant_index)), "expected at least one river mouth tile");
 
 		let mut visited = HashSet::new();
 		for &start in &river_coords {
@@ -1640,10 +1545,7 @@ mod tests {
 					if conn.edges[dir] == EdgeKind::River {
 						directed_edge_count += 1;
 						let n = (coord.0 + dq, coord.1 + dr);
-						assert!(
-							terrain.contains_key(&n),
-							"river edge at {coord:?} dir {dir} leads to missing tile {n:?}"
-						);
+						assert!(terrain.contains_key(&n), "river edge at {coord:?} dir {dir} leads to missing tile {n:?}");
 						if visited.insert(n) {
 							queue.push_back(n);
 						}
@@ -1651,10 +1553,7 @@ mod tests {
 				}
 			}
 
-			assert_eq!(
-				mouth_count, 1,
-				"river network starting at {start:?} has {mouth_count} mouths (expected 1)"
-			);
+			assert_eq!(mouth_count, 1, "river network starting at {start:?} has {mouth_count} mouths (expected 1)");
 			assert_eq!(
 				directed_edge_count,
 				2 * (node_count - 1),
@@ -1672,10 +1571,7 @@ mod tests {
 		let mut world = ProceduralWorld::with_params(params);
 		world.extend_radius(15);
 
-		let has_any_river = world
-			.cells()
-			.iter()
-			.any(|c| c.variant_index < FEATURE_VARIANT_START && (71..=79).contains(&c.variant_index));
+		let has_any_river = world.cells().iter().any(|c| c.variant_index < FEATURE_VARIANT_START && (71..=79).contains(&c.variant_index));
 		assert!(!has_any_river, "expected no rivers when there is no ocean");
 	}
 }

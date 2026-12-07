@@ -1,12 +1,10 @@
 use std::{borrow::Cow, fs, path::Path, sync::Arc};
+
 use ktx2::{Format as KtxFormat, Reader, SupercompressionScheme};
 use vulkano::{
-	buffer::BufferUsage,
-	command_buffer::{BufferImageCopy, CopyBufferToImageInfo},
-	format::Format,
-	image::{view::ImageView, Image, ImageCreateInfo, ImageSubresourceLayers, ImageType, ImageUsage},
+	buffer::BufferUsage, command_buffer::{BufferImageCopy, CopyBufferToImageInfo}, format::Format, image::{Image, ImageCreateInfo, ImageSubresourceLayers, ImageType, ImageUsage, view::ImageView},
 };
-use ui::vulkan::{default, from_iter, Commands, Context, Result};
+use ui::vulkan::{Commands, Context, Result, default, from_iter};
 
 /// Loads a BC4/BC5/BC7 .ktx2 file (with optional Zstd supercompression) into a Vulkano ImageView.
 pub fn load_ktx2(context: &Context, commands: &mut Commands, path: impl AsRef<Path>) -> Result<Arc<ImageView>> {
@@ -34,9 +32,7 @@ pub fn load_ktx2(context: &Context, commands: &mut Commands, path: impl AsRef<Pa
 		let mip_level = mip_level as u32;
 		let payload: Cow<[u8]> = match header.supercompression_scheme {
 			None => Cow::Borrowed(level.data),
-			Some(SupercompressionScheme::Zstandard) => {
-				Cow::Owned(zstd::bulk::decompress(level.data, level.uncompressed_byte_length as usize)?)
-			},
+			Some(SupercompressionScheme::Zstandard) => Cow::Owned(zstd::bulk::decompress(level.data, level.uncompressed_byte_length as usize)?),
 			Some(other) => return Err(format!("Unsupported KTX2 supercompression: {other:?}").into()),
 		};
 
@@ -51,11 +47,7 @@ pub fn load_ktx2(context: &Context, commands: &mut Commands, path: impl AsRef<Pa
 				base_array_layer: 0,
 				layer_count: Some(1),
 			},
-			image_extent: [
-				(header.pixel_width >> mip_level).max(1),
-				(header.pixel_height >> mip_level).max(1),
-				1,
-			],
+			image_extent: [(header.pixel_width >> mip_level).max(1), (header.pixel_height >> mip_level).max(1), 1],
 			..default()
 		});
 	}

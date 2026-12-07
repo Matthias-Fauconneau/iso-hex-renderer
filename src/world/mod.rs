@@ -1,11 +1,12 @@
 mod decal;
 mod procedural;
 
-pub use decal::{build_terrain_decals, generate_limestone_decal_rgba, generate_swale_decal_rgba, GroundDecal};
-pub use procedural::{ProceduralParams, ProceduralWorld, DEFAULT_WORLD_PARAMS_PATH};
+use std::collections::HashMap;
+
+pub use decal::{GroundDecal, build_terrain_decals, generate_limestone_decal_rgba, generate_swale_decal_rgba};
+pub use procedural::{DEFAULT_WORLD_PARAMS_PATH, ProceduralParams, ProceduralWorld};
 
 use crate::renderer::{DEBUG_VARIANT_INDEX, FEATURE_VARIANT_START, FULL_LAND_VARIANTS, TILE_VARIANT_DIRS, WATER_VARIANT_INDEX};
-use std::collections::HashMap;
 
 pub const DEFAULT_WORLD_RADIUS: i32 = 7;
 
@@ -320,16 +321,10 @@ pub fn validate_connectivity(cells: &[HexCell]) -> Result<(), String> {
 	let mut by_coord = HashMap::with_capacity(cells.len());
 	for cell in cells {
 		if cell.variant_index >= TILE_VARIANT_DIRS.len() {
-			return Err(format!(
-				"cell ({}, {}) has out-of-range variant_index {}",
-				cell.q, cell.r, cell.variant_index
-			));
+			return Err(format!("cell ({}, {}) has out-of-range variant_index {}", cell.q, cell.r, cell.variant_index));
 		}
 		if cell.yaw_index >= 6 {
-			return Err(format!(
-				"cell ({}, {}) has out-of-range yaw_index {}",
-				cell.q, cell.r, cell.yaw_index
-			));
+			return Err(format!("cell ({}, {}) has out-of-range yaw_index {}", cell.q, cell.r, cell.yaw_index));
 		}
 		if cell.variant_index >= FEATURE_VARIANT_START {
 			continue;
@@ -359,18 +354,7 @@ pub fn validate_connectivity(cells: &[HexCell]) -> Result<(), String> {
 			if ea != eb {
 				return Err(format!(
 					"edge mismatch at ({}, {}) [{} yaw {}] dir {} ({:?}) vs ({}, {}) [{} yaw {}] dir {} ({:?})",
-					cell.q,
-					cell.r,
-					TILE_VARIANT_DIRS[cell.variant_index],
-					cell.yaw_index,
-					dir,
-					ea,
-					neighbor.q,
-					neighbor.r,
-					TILE_VARIANT_DIRS[neighbor.variant_index],
-					neighbor.yaw_index,
-					opp,
-					eb,
+					cell.q, cell.r, TILE_VARIANT_DIRS[cell.variant_index], cell.yaw_index, dir, ea, neighbor.q, neighbor.r, TILE_VARIANT_DIRS[neighbor.variant_index], neighbor.yaw_index, opp, eb,
 				));
 			}
 
@@ -381,18 +365,7 @@ pub fn validate_connectivity(cells: &[HexCell]) -> Result<(), String> {
 				if va != vb {
 					return Err(format!(
 						"vertex mismatch at ({}, {}) [{} yaw {}] v{} ({}) vs ({}, {}) [{} yaw {}] v{} ({})",
-						cell.q,
-						cell.r,
-						TILE_VARIANT_DIRS[cell.variant_index],
-						cell.yaw_index,
-						dir,
-						va,
-						neighbor.q,
-						neighbor.r,
-						TILE_VARIANT_DIRS[neighbor.variant_index],
-						neighbor.yaw_index,
-						vb_v,
-						vb,
+						cell.q, cell.r, TILE_VARIANT_DIRS[cell.variant_index], cell.yaw_index, dir, va, neighbor.q, neighbor.r, TILE_VARIANT_DIRS[neighbor.variant_index], neighbor.yaw_index, vb_v, vb,
 					));
 				}
 			}
@@ -550,27 +523,10 @@ pub fn summarize_used_tiles(cells: &[HexCell]) -> Vec<UsedTileSummary> {
 /// Print a summary of all tile variants used after resolving a hex grid.
 pub fn print_used_tiles(cells: &[HexCell]) {
 	let summary = summarize_used_tiles(cells);
-	println!(
-		"Used tiles: {} variants (out of {}), {} total hexes",
-		summary.len(),
-		TILE_VARIANT_DIRS.len(),
-		cells.len()
-	);
+	println!("Used tiles: {} variants (out of {}), {} total hexes", summary.len(), TILE_VARIANT_DIRS.len(), cells.len());
 	for entry in &summary {
-		let yaws: Vec<String> = entry
-			.yaw_counts
-			.iter()
-			.enumerate()
-			.filter(|&(_, &c)| c > 0)
-			.map(|(y, &c)| format!("{}°x{}", y * 60, c))
-			.collect();
-		println!(
-			"  [{:2}] {:<24} {:>3} ({})",
-			entry.variant_index,
-			entry.name,
-			entry.count,
-			yaws.join(", ")
-		);
+		let yaws: Vec<String> = entry.yaw_counts.iter().enumerate().filter(|&(_, &c)| c > 0).map(|(y, &c)| format!("{}°x{}", y * 60, c)).collect();
+		println!("  [{:2}] {:<24} {:>3} ({})", entry.variant_index, entry.name, entry.count, yaws.join(", "));
 	}
 }
 

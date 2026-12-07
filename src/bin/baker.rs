@@ -1,60 +1,31 @@
 //! Fast headless Vulkano + ctt baker for modular 3D hex tiles.
-
-use std::{
-	collections::{HashMap, HashSet},
-	fs::{self, OpenOptions},
-	io::Write,
-	path::{Path, PathBuf},
-	sync::{
-		Arc, Mutex,
-		atomic::{AtomicUsize, Ordering},
-		mpsc,
-	},
-	thread,
-};
-
+use std::{collections::{HashMap, HashSet}, fs::{self, OpenOptions}, io::Write, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::{AtomicUsize, Ordering}, mpsc}, thread};
 use clap::{CommandFactory, Parser, ValueEnum, error::ErrorKind};
 use gltf::material::AlphaMode as GltfAlphaMode;
 use serde_json::json;
 use vulkano::{
-	VulkanLibrary,
-	buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, IndexBuffer, Subbuffer},
+	VulkanLibrary, buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, IndexBuffer, Subbuffer},
 	command_buffer::{
-		AutoCommandBufferBuilder, CommandBufferUsage, CopyBufferToImageInfo, CopyImageToBufferInfo, PrimaryCommandBufferAbstract,
-		RenderingAttachmentInfo, RenderingInfo, allocator::StandardCommandBufferAllocator,
+		AutoCommandBufferBuilder, CommandBufferUsage, CopyBufferToImageInfo, CopyImageToBufferInfo, PrimaryCommandBufferAbstract, RenderingAttachmentInfo, RenderingInfo,
+		allocator::StandardCommandBufferAllocator,
 	},
 	descriptor_set::{
-		DescriptorBufferInfo, DescriptorImageInfo, DescriptorSet, WriteDescriptorSet,
-		allocator::StandardDescriptorSetAllocator,
+		DescriptorBufferInfo, DescriptorImageInfo, DescriptorSet, WriteDescriptorSet, allocator::StandardDescriptorSetAllocator,
 		layout::{DescriptorSetLayout, DescriptorSetLayoutBinding, DescriptorSetLayoutCreateInfo, DescriptorType},
 	},
-	device::{Device, DeviceCreateInfo, DeviceFeatures, Queue, QueueCreateInfo, QueueFlags},
-	format::Format,
-	image::{
-		Image, ImageCreateInfo, ImageType, ImageUsage,
-		sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo},
-		view::ImageView,
-	},
-	instance::{Instance, InstanceCreateInfo},
+	device::{Device, DeviceCreateInfo, DeviceFeatures, Queue, QueueCreateInfo, QueueFlags}, format::Format,
+	image::{Image, ImageCreateInfo, ImageType, ImageUsage, sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo}, view::ImageView}, instance::{Instance, InstanceCreateInfo},
 	memory::allocator::{AllocationCreateInfo, MemoryTypeFilter, StandardMemoryAllocator},
 	pipeline::{
 		DynamicState, GraphicsPipeline, PipelineBindPoint, PipelineLayout, PipelineShaderStageCreateInfo,
 		graphics::{
-			GraphicsPipelineCreateInfo,
-			color_blend::{AttachmentBlend, BlendFactor, BlendOp, ColorBlendAttachmentState, ColorBlendState},
-			depth_stencil::{CompareOp, DepthState, DepthStencilState},
-			input_assembly::InputAssemblyState,
-			multisample::MultisampleState,
-			rasterization::{CullMode, FrontFace, RasterizationState},
-			subpass::PipelineRenderingCreateInfo,
-			vertex_input::{Vertex, VertexDefinition},
-			viewport::Viewport,
+			GraphicsPipelineCreateInfo, color_blend::{AttachmentBlend, BlendFactor, BlendOp, ColorBlendAttachmentState, ColorBlendState}, depth_stencil::{CompareOp, DepthState, DepthStencilState},
+			input_assembly::InputAssemblyState, multisample::MultisampleState, rasterization::{CullMode, FrontFace, RasterizationState}, subpass::PipelineRenderingCreateInfo,
+			vertex_input::{Vertex, VertexDefinition}, viewport::Viewport,
 		},
 		layout::PipelineLayoutCreateInfo,
 	},
-	render_pass::{AttachmentLoadOp, AttachmentStoreOp},
-	shader::{ShaderModule, ShaderModuleCreateInfo, ShaderStages, spirv::bytes_to_words},
-	sync::GpuFuture,
+	render_pass::{AttachmentLoadOp, AttachmentStoreOp}, shader::{ShaderModule, ShaderModuleCreateInfo, ShaderStages, spirv::bytes_to_words}, sync::GpuFuture,
 };
 
 const BAKER_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/baker.spv"));
@@ -97,11 +68,7 @@ impl Quat {
 		let u = [qx, qy, qz];
 		let uv = cross(u, v);
 		let uuv = cross(u, uv);
-		[
-			v[0] + 2. * (qw * uv[0] + uuv[0]),
-			v[1] + 2. * (qw * uv[1] + uuv[1]),
-			v[2] + 2. * (qw * uv[2] + uuv[2]),
-		]
+		[v[0] + 2. * (qw * uv[0] + uuv[0]), v[1] + 2. * (qw * uv[1] + uuv[1]), v[2] + 2. * (qw * uv[2] + uuv[2])]
 	}
 }
 
@@ -151,11 +118,12 @@ fn mat3_inv_transpose(m: [[f32; 4]; 4]) -> [[f32; 4]; 3] {
 	let r2 = cross(c0, c1);
 	let det = dot3(c0, r0);
 	let inv_det = if det.abs() > 1e-12 { 1. / det } else { 1. };
-	[
-		[r0[0] * inv_det, r0[1] * inv_det, r0[2] * inv_det, 0.],
-		[r1[0] * inv_det, r1[1] * inv_det, r1[2] * inv_det, 0.],
-		[r2[0] * inv_det, r2[1] * inv_det, r2[2] * inv_det, 0.],
-	]
+	[[r0[0] * inv_det, r0[1] * inv_det, r0[2] * inv_det, 0.], [r1[0] * inv_det, r1[1] * inv_det, r1[2] * inv_det, 0.], [
+		r2[0] * inv_det,
+		r2[1] * inv_det,
+		r2[2] * inv_det,
+		0.,
+	]]
 }
 
 /// Orthographic view-projection matrix (camera looking along -Z in rotated space, Cartesian +Y-up clip, Z in [0, 1] for negative viewport height).
@@ -225,9 +193,7 @@ struct Angle {
 }
 
 impl Angle {
-	fn rotation(self) -> Quat {
-		Quat::from_rotation_y(self.yaw_deg.to_radians()).mul(Quat::from_rotation_x(-self.pitch_deg.to_radians()))
-	}
+	fn rotation(self) -> Quat { Quat::from_rotation_y(self.yaw_deg.to_radians()).mul(Quat::from_rotation_x(-self.pitch_deg.to_radians())) }
 }
 
 #[derive(Debug, Clone)]
@@ -352,11 +318,7 @@ fn parse_scale(value: &str) -> Result<f32, String> {
 	Ok(s)
 }
 
-fn parse_ktx2_format(value: &str) -> Result<String, String> {
-	ctt::parse_format(value)
-		.map(|_| value.to_string())
-		.map_err(|e| format!("invalid --ktx2-format '{value}': {e}"))
-}
+fn parse_ktx2_format(value: &str) -> Result<String, String> { ctt::parse_format(value).map(|_| value.to_string()).map_err(|e| format!("invalid --ktx2-format '{value}': {e}")) }
 
 #[derive(Clone)]
 struct RenderPassSpec {
@@ -377,21 +339,10 @@ struct Ktx2Options {
 	mipmap_filter: Ktx2MipmapFilter,
 }
 
-fn resolve_output_path(
-	template: &Path,
-	view_name: &str,
-	light_name: &str,
-	mode_name: &str,
-	multi_pass: bool,
-	include_light_in_suffix: bool,
-) -> PathBuf {
+fn resolve_output_path(template: &Path, view_name: &str, light_name: &str, mode_name: &str, multi_pass: bool, include_light_in_suffix: bool) -> PathBuf {
 	let raw = template.to_string_lossy();
 	if raw.contains("{view}") || raw.contains("{light}") || raw.contains("{mode}") {
-		return PathBuf::from(
-			raw.replace("{view}", view_name)
-				.replace("{light}", light_name)
-				.replace("{mode}", mode_name),
-		);
+		return PathBuf::from(raw.replace("{view}", view_name).replace("{light}", light_name).replace("{mode}", mode_name));
 	}
 	if !multi_pass {
 		return template.to_path_buf();
@@ -422,9 +373,7 @@ fn resolve_passes(template: &Path, views: &[ViewSpec], lights: &[LightSpec], mod
 			for light in mode_lights {
 				let output = resolve_output_path(template, &view.name, &light.name, mode.as_str(), multi_pass, include_light);
 				if !seen.insert(output.clone()) {
-					CliArgs::command()
-						.error(ErrorKind::ValueValidation, format!("duplicate output path: {}", output.display()))
-						.exit();
+					CliArgs::command().error(ErrorKind::ValueValidation, format!("duplicate output path: {}", output.display())).exit();
 				}
 				passes.push(RenderPassSpec {
 					view: view.angle,
@@ -479,13 +428,7 @@ fn compute_ortho_fit(points: &[[f32; 3]], rotation: Quat, base_resolution: u32, 
 			(min_x, max_x, min_y, max_y, (base_resolution as f32) * s)
 		} else {
 			let nom_half = 0.5 / s;
-			(
-				(-nom_half).min(min_x),
-				nom_half.max(max_x),
-				(-nom_half).min(min_y),
-				nom_half.max(max_y),
-				(base_resolution as f32) * s,
-			)
+			((-nom_half).min(min_x), nom_half.max(max_x), (-nom_half).min(min_y), nom_half.max(max_y), (base_resolution as f32) * s)
 		}
 	} else {
 		let fit_w = (max_x - min_x).max(1e-3);
@@ -732,31 +675,15 @@ fn save_pass_kind(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Send
 	let mut dilated;
 	let src_bytes: &[u8] = if let Some(mask) = receiver_mask {
 		dilated = bytes.clone();
-		let (stride, alpha_off, opaque_alpha): (usize, usize, &[u8]) = if *is_rgba16f {
-			(8, 6, &0x3C00u16.to_le_bytes())
-		} else {
-			(4, 3, &[255u8])
-		};
+		let (stride, alpha_off, opaque_alpha): (usize, usize, &[u8]) = if *is_rgba16f { (8, 6, &0x3C00u16.to_le_bytes()) } else { (4, 3, &[255u8]) };
 		let passes = 2;
-		dilate_receiver_edges(
-			*width as usize,
-			*height as usize,
-			&mut dilated,
-			stride,
-			alpha_off,
-			mask,
-			opaque_alpha,
-			passes,
-		);
+		dilate_receiver_edges(*width as usize, *height as usize, &mut dilated, stride, alpha_off, mask, opaque_alpha, passes);
 		&dilated
 	} else {
 		bytes
 	};
 
-	let is_ktx2 = output
-		.extension()
-		.and_then(|e| e.to_str())
-		.is_some_and(|e| e.eq_ignore_ascii_case("ktx2"));
+	let is_ktx2 = output.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("ktx2"));
 
 	if is_ktx2 {
 		save_ktx2(src_bytes, *width, *height, *is_rgba16f, output, *mode, ktx2)?;
@@ -810,16 +737,7 @@ fn dilate_disk_max(w: usize, h: usize, src: &[u16], radius: usize) -> Vec<u16> {
 /// Dilate color/data AND full alpha from `receiver_*` (`mask == true`) pixels into adjacent
 /// transparent (`alpha == 0`) pixels over `passes` iterations. Ensures full coverage at
 /// ground/water tile boundaries without fattening non-receiver (foliage/trunk) silhouettes.
-fn dilate_receiver_edges(
-	w: usize,
-	h: usize,
-	bytes: &mut [u8],
-	stride: usize,
-	alpha_off: usize,
-	receiver_mask: &[bool],
-	opaque_alpha: &[u8],
-	passes: usize,
-) {
+fn dilate_receiver_edges(w: usize, h: usize, bytes: &mut [u8], stride: usize, alpha_off: usize, receiver_mask: &[bool], opaque_alpha: &[u8], passes: usize) {
 	let n = w * h;
 	if n == 0 || bytes.len() < n * stride || receiver_mask.len() < n {
 		return;
@@ -852,8 +770,7 @@ fn dilate_receiver_edges(
 					}
 				}
 				if let Some(nidx) = src_idx {
-					next_bytes[idx * stride..idx * stride + alpha_off]
-						.copy_from_slice(&bytes[nidx * stride..nidx * stride + alpha_off]);
+					next_bytes[idx * stride..idx * stride + alpha_off].copy_from_slice(&bytes[nidx * stride..nidx * stride + alpha_off]);
 					next_bytes[idx * stride + alpha_off..(idx + 1) * stride].copy_from_slice(opaque_alpha);
 					next_mask[idx] = true;
 					changed = true;
@@ -962,13 +879,7 @@ fn dilate_rgba16_rgb(w: usize, h: usize, rgba16_bytes: &mut [u8], passes: usize)
 	}
 }
 
-fn encode_ktx2_mips(
-	mips: &[(Vec<u8>, u32, u32)],
-	bytes_per_pixel: u32,
-	in_format: ctt::Format,
-	target_str: &str,
-	zstd: bool,
-) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
+fn encode_ktx2_mips(mips: &[(Vec<u8>, u32, u32)], bytes_per_pixel: u32, in_format: ctt::Format, target_str: &str, zstd: bool) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
 	use ctt::FormatExt as _;
 	let target_format = match ctt::parse_format(target_str)? {
 		ctt::TargetFormat::Compressed { format: f, encoder } => ctt::TargetFormat::Compressed {
@@ -977,11 +888,7 @@ fn encode_ktx2_mips(
 		},
 		ctt::TargetFormat::Uncompressed(f) => ctt::TargetFormat::Uncompressed(f.with_color_space(ctt::ColorSpace::Linear)),
 	};
-	let container = if zstd {
-		ctt::Container::ktx2_zstd(0)
-	} else {
-		ctt::Container::ktx2()
-	};
+	let container = if zstd { ctt::Container::ktx2_zstd(0) } else { ctt::Container::ktx2() };
 	let surfaces: Vec<ctt::SurfaceRef<'_>> = mips
 		.iter()
 		.map(|(data, width, height)| ctt::SurfaceRef {
@@ -1120,11 +1027,7 @@ fn srgb_u8_to_linear(v: u8) -> f32 {
 
 fn linear_to_srgb_u8(l: f32) -> u8 {
 	let c = l.clamp(0., 1.);
-	let s = if c <= 0.0031308 {
-		c * 12.92
-	} else {
-		1.055 * c.powf(1. / 2.4) - 0.055
-	};
+	let s = if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1. / 2.4) - 0.055 };
 	(s * 255.).round().clamp(0., 255.) as u8
 }
 
@@ -1160,28 +1063,12 @@ fn find_alpha_coverage_scale(alphas: &[f32], target_coverage: f32, alpha_ref: f3
 /// `take_max == true` takes 2x2 `max` (for binary foliage mask);
 /// `take_max == false` takes alpha-weighted 2x2 box average (in linear space when `is_srgb == true`),
 /// and when `preserve_alpha_coverage == true` scales each mip's alpha to preserve mip-0 coverage.
-fn build_rgba8_mips(
-	w: usize,
-	h: usize,
-	mut src: Vec<u8>,
-	take_max: bool,
-	is_srgb: bool,
-	preserve_alpha_coverage: bool,
-	max_levels: Option<usize>,
-) -> Vec<(Vec<u8>, u32, u32)> {
+fn build_rgba8_mips(w: usize, h: usize, mut src: Vec<u8>, take_max: bool, is_srgb: bool, preserve_alpha_coverage: bool, max_levels: Option<usize>) -> Vec<(Vec<u8>, u32, u32)> {
 	let limit = max_levels.unwrap_or(usize::MAX).max(1);
 	let (mut mw, mut mh) = (w, h);
 	let preserve_cov = preserve_alpha_coverage && !take_max;
-	let mut unscaled_alphas: Vec<f32> = if preserve_cov {
-		src.chunks_exact(4).map(|px| px[3] as f32 / 255.).collect()
-	} else {
-		Vec::new()
-	};
-	let base_coverage = if preserve_cov {
-		coverage_at_scale(&unscaled_alphas, 1., ALPHA_COVERAGE_REF)
-	} else {
-		0.
-	};
+	let mut unscaled_alphas: Vec<f32> = if preserve_cov { src.chunks_exact(4).map(|px| px[3] as f32 / 255.).collect() } else { Vec::new() };
+	let base_coverage = if preserve_cov { coverage_at_scale(&unscaled_alphas, 1., ALPHA_COVERAGE_REF) } else { 0. };
 	let mut mips = vec![(src.clone(), mw as u32, mh as u32)];
 	while mips.len() < limit && (mw > 1 || mh > 1) {
 		let (nw, nh) = ((mw / 2).max(1), (mh / 2).max(1));
@@ -1224,18 +1111,10 @@ fn build_rgba8_mips(
 							}
 							let idx = sy * mw + sx;
 							let i = idx * 4;
-							let a = if preserve_cov {
-								unscaled_alphas[idx]
-							} else {
-								src[i + 3] as f32 / 255.
-							};
+							let a = if preserve_cov { unscaled_alphas[idx] } else { src[i + 3] as f32 / 255. };
 							if a > 0. {
 								for c in 0..3 {
-									let val = if is_srgb {
-										srgb_u8_to_linear(src[i + c])
-									} else {
-										src[i + c] as f32
-									};
+									let val = if is_srgb { srgb_u8_to_linear(src[i + c]) } else { src[i + c] as f32 };
 									rgb_sum[c] += val * a;
 								}
 								a_sum += a;
@@ -1246,11 +1125,7 @@ fn build_rgba8_mips(
 					if a_sum > 0. {
 						for c in 0..3 {
 							let avg = rgb_sum[c] / a_sum;
-							next.push(if is_srgb {
-								linear_to_srgb_u8(avg)
-							} else {
-								avg.round().clamp(0., 255.) as u8
-							});
+							next.push(if is_srgb { linear_to_srgb_u8(avg) } else { avg.round().clamp(0., 255.) as u8 });
 						}
 						let avg_a = a_sum / count;
 						if preserve_cov {
@@ -1441,15 +1316,7 @@ fn save_sun_caster(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Sen
 	Ok(())
 }
 
-fn save_ktx2(
-	raw_bytes: &[u8],
-	width: u32,
-	height: u32,
-	is_rgba16f: bool,
-	output_path: &Path,
-	mode: RenderMode,
-	ktx2: &Ktx2Options,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+fn save_ktx2(raw_bytes: &[u8], width: u32, height: u32, is_rgba16f: bool, output_path: &Path, mode: RenderMode, ktx2: &Ktx2Options) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 	let (owned_bytes, format, color_space, alpha, stride) = if is_rgba16f {
 		if mode == RenderMode::WorldY {
 			let mut bytes = Vec::with_capacity((width as usize) * (height as usize) * 2);
@@ -1458,13 +1325,7 @@ fn save_ktx2(
 				let luma = if a == 0 { 0 } else { f16_bytes_to_u16(&px[0..2]) };
 				bytes.extend_from_slice(&luma.to_le_bytes());
 			}
-			(
-				bytes,
-				ctt::Format::R16_UNORM,
-				ctt::ColorSpace::Linear,
-				ctt::AlphaMode::Opaque,
-				width * 2,
-			)
+			(bytes, ctt::Format::R16_UNORM, ctt::ColorSpace::Linear, ctt::AlphaMode::Opaque, width * 2)
 		} else {
 			let mut bytes = Vec::with_capacity((width as usize) * (height as usize) * 8);
 			for chunk in raw_bytes.chunks_exact(2) {
@@ -1473,13 +1334,7 @@ fn save_ktx2(
 			if mode == RenderMode::Normals {
 				dilate_rgba16_rgb(width as usize, height as usize, &mut bytes, 8);
 			}
-			(
-				bytes,
-				ctt::Format::R16G16B16A16_UNORM,
-				ctt::ColorSpace::Linear,
-				ctt::AlphaMode::Straight,
-				width * 8,
-			)
+			(bytes, ctt::Format::R16G16B16A16_UNORM, ctt::ColorSpace::Linear, ctt::AlphaMode::Straight, width * 8)
 		}
 	} else {
 		let is_srgb = mode == RenderMode::Albedo;
@@ -1489,11 +1344,7 @@ fn save_ktx2(
 		}
 		(
 			bytes,
-			if is_srgb {
-				ctt::Format::R8G8B8A8_SRGB
-			} else {
-				ctt::Format::R8G8B8A8_UNORM
-			},
+			if is_srgb { ctt::Format::R8G8B8A8_SRGB } else { ctt::Format::R8G8B8A8_UNORM },
 			if is_srgb { ctt::ColorSpace::Srgb } else { ctt::ColorSpace::Linear },
 			ctt::AlphaMode::Straight,
 			width * 4,
@@ -1515,11 +1366,7 @@ fn save_ktx2(
 			ctt::TargetFormat::Uncompressed(f) => ctt::TargetFormat::Uncompressed(f.with_color_space(color_space)),
 		}
 	};
-	let container = if ktx2.zstd {
-		ctt::Container::ktx2_zstd(0)
-	} else {
-		ctt::Container::ktx2()
-	};
+	let container = if ktx2.zstd { ctt::Container::ktx2_zstd(0) } else { ctt::Container::ktx2() };
 	let mipmap_filter = match ktx2.mipmap_filter {
 		Ktx2MipmapFilter::Nearest => ctt::MipmapFilter::Nearest,
 		Ktx2MipmapFilter::Triangle => ctt::MipmapFilter::Triangle,
@@ -1553,12 +1400,8 @@ fn save_ktx2(
 				let u16s: Vec<u16> = owned_bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
 				build_rgba16_mips(width as usize, height as usize, u16s, ktx2.mipmap_count)
 			},
-			RenderMode::Foliage => {
-				build_rgba8_mips(width as usize, height as usize, owned_bytes, true, false, false, ktx2.mipmap_count)
-			},
-			RenderMode::Shadow | RenderMode::BiomeMask => {
-				build_rgba8_mips(width as usize, height as usize, owned_bytes, false, false, false, ktx2.mipmap_count)
-			},
+			RenderMode::Foliage => build_rgba8_mips(width as usize, height as usize, owned_bytes, true, false, false, ktx2.mipmap_count),
+			RenderMode::Shadow | RenderMode::BiomeMask => build_rgba8_mips(width as usize, height as usize, owned_bytes, false, false, false, ktx2.mipmap_count),
 		};
 		let surfaces: Vec<ctt::SurfaceRef<'_>> = mips
 			.iter()
@@ -1574,11 +1417,7 @@ fn save_ktx2(
 		let ctt_image = ctt::ImageRef {
 			surfaces: vec![surfaces],
 			kind: ctt::TextureKind::Texture2D,
-			desc: ctt::FormatDesc {
-				format,
-				color_space,
-				alpha,
-			},
+			desc: ctt::FormatDesc { format, color_space, alpha },
 		};
 		let output = ctt::convert(ctt_image, ctt::ConvertSettings {
 			format: Some(target_format),
@@ -1602,11 +1441,7 @@ fn save_ktx2(
 		let ctt_image = ctt::ImageRef {
 			surfaces: vec![vec![surface]],
 			kind: ctt::TextureKind::Texture2D,
-			desc: ctt::FormatDesc {
-				format,
-				color_space,
-				alpha,
-			},
+			desc: ctt::FormatDesc { format, color_space, alpha },
 		};
 		let output = ctt::convert(ctt_image, ctt::ConvertSettings {
 			format: Some(target_format),
@@ -1628,14 +1463,7 @@ fn save_ktx2(
 	Ok(())
 }
 
-fn save_png(
-	raw_bytes: &[u8],
-	width: u32,
-	height: u32,
-	is_rgba16f: bool,
-	output_path: &Path,
-	mode: RenderMode,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+fn save_png(raw_bytes: &[u8], width: u32, height: u32, is_rgba16f: bool, output_path: &Path, mode: RenderMode) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 	let dynamic = if is_rgba16f {
 		if mode == RenderMode::WorldY {
 			let mut pixels = Vec::with_capacity((width as usize) * (height as usize));
@@ -1643,21 +1471,18 @@ fn save_png(
 				let a = f16_bytes_to_u16(&px[6..8]);
 				pixels.push(if a == 0 { 0 } else { f16_bytes_to_u16(&px[0..2]) });
 			}
-			let buf = image::ImageBuffer::<image::Luma<u16>, Vec<u16>>::from_raw(width, height, pixels)
-				.ok_or("failed to build Luma16 buffer")?;
+			let buf = image::ImageBuffer::<image::Luma<u16>, Vec<u16>>::from_raw(width, height, pixels).ok_or("failed to build Luma16 buffer")?;
 			image::DynamicImage::ImageLuma16(buf)
 		} else {
 			let mut pixels = Vec::with_capacity((width as usize) * (height as usize) * 4);
 			for chunk in raw_bytes.chunks_exact(2) {
 				pixels.push(f16_bytes_to_u16(chunk));
 			}
-			let buf = image::ImageBuffer::<image::Rgba<u16>, Vec<u16>>::from_raw(width, height, pixels)
-				.ok_or("failed to build Rgba16 buffer")?;
+			let buf = image::ImageBuffer::<image::Rgba<u16>, Vec<u16>>::from_raw(width, height, pixels).ok_or("failed to build Rgba16 buffer")?;
 			image::DynamicImage::ImageRgba16(buf)
 		}
 	} else {
-		let buf = image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(width, height, raw_bytes.to_vec())
-			.ok_or("failed to build Rgba8 buffer")?;
+		let buf = image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(width, height, raw_bytes.to_vec()).ok_or("failed to build Rgba8 buffer")?;
 		image::DynamicImage::ImageRgba8(buf)
 	};
 
@@ -1704,14 +1529,7 @@ fn create_headless_device() -> (Arc<Device>, Arc<Queue>) {
 	(device, queues.into_iter().next().unwrap())
 }
 
-fn upload_rgba_texture(
-	queue: &Arc<Queue>,
-	mem: &Arc<StandardMemoryAllocator>,
-	cmd_alloc: &Arc<StandardCommandBufferAllocator>,
-	width: u32,
-	height: u32,
-	rgba: &[u8],
-) -> Arc<ImageView> {
+fn upload_rgba_texture(queue: &Arc<Queue>, mem: &Arc<StandardMemoryAllocator>, cmd_alloc: &Arc<StandardCommandBufferAllocator>, width: u32, height: u32, rgba: &[u8]) -> Arc<ImageView> {
 	upload_rgba_texture_fmt(queue, mem, cmd_alloc, width, height, rgba, Format::R8G8B8A8_SRGB)
 }
 
@@ -1751,18 +1569,10 @@ fn upload_rgba_texture_fmt(
 	)
 	.unwrap();
 
-	let mut builder =
-		AutoCommandBufferBuilder::primary(cmd_alloc.clone(), queue.queue_family_index(), CommandBufferUsage::OneTimeSubmit).unwrap();
-	builder
-		.copy_buffer_to_image(CopyBufferToImageInfo::new(staging, img.clone()))
-		.unwrap();
+	let mut builder = AutoCommandBufferBuilder::primary(cmd_alloc.clone(), queue.queue_family_index(), CommandBufferUsage::OneTimeSubmit).unwrap();
+	builder.copy_buffer_to_image(CopyBufferToImageInfo::new(staging, img.clone())).unwrap();
 	let cb = builder.build().unwrap();
-	cb.execute(queue.clone())
-		.unwrap()
-		.then_signal_fence_and_flush()
-		.unwrap()
-		.wait(None)
-		.unwrap();
+	cb.execute(queue.clone()).unwrap().then_signal_fence_and_flush().unwrap().wait(None).unwrap();
 
 	ImageView::new_default(&img).unwrap()
 }
@@ -1810,33 +1620,20 @@ fn load_glb(
 
 	let white_view = upload_rgba_texture(queue, mem, cmd_alloc, 1, 1, &[255, 255, 255, 255]);
 	let black_unorm_view = upload_rgba_texture_fmt(queue, mem, cmd_alloc, 1, 1, &[0, 0, 0, 255], Format::R8G8B8A8_UNORM);
-	let linear_img_indices: std::collections::HashSet<usize> = doc
-		.materials()
-		.filter_map(|m| m.occlusion_texture().map(|t| t.texture().source().index()))
-		.collect();
+	let linear_img_indices: std::collections::HashSet<usize> = doc.materials().filter_map(|m| m.occlusion_texture().map(|t| t.texture().source().index())).collect();
 	let tex_views: Vec<Arc<ImageView>> = images
 		.iter()
 		.enumerate()
 		.map(|(idx, img)| {
 			let (w, h, rgba) = gltf_image_to_rgba(img);
-			let fmt = if linear_img_indices.contains(&idx) {
-				Format::R8G8B8A8_UNORM
-			} else {
-				Format::R8G8B8A8_SRGB
-			};
+			let fmt = if linear_img_indices.contains(&idx) { Format::R8G8B8A8_UNORM } else { Format::R8G8B8A8_SRGB };
 			upload_rgba_texture_fmt(queue, mem, cmd_alloc, w, h, &rgba, fmt)
 		})
 		.collect();
 
 	let mut get_mat_ds = |tex_idx: Option<usize>, occ_idx: Option<usize>, push: DrawPush| -> Arc<DescriptorSet> {
-		let view = tex_idx
-			.and_then(|i| tex_views.get(i))
-			.cloned()
-			.unwrap_or_else(|| white_view.clone());
-		let occ_view = occ_idx
-			.and_then(|i| tex_views.get(i))
-			.cloned()
-			.unwrap_or_else(|| black_unorm_view.clone());
+		let view = tex_idx.and_then(|i| tex_views.get(i)).cloned().unwrap_or_else(|| white_view.clone());
+		let occ_view = occ_idx.and_then(|i| tex_views.get(i)).cloned().unwrap_or_else(|| black_unorm_view.clone());
 		let u_buf = Buffer::from_data(
 			mem,
 			&BufferCreateInfo {
@@ -1909,26 +1706,11 @@ fn load_glb(
 					continue;
 				};
 				let positions: Vec<[f32; 3]> = pos_iter.collect();
-				let normals: Vec<[f32; 3]> = reader
-					.read_normals()
-					.map(|it| it.collect())
-					.unwrap_or_else(|| vec![[0., 1., 0.]; positions.len()]);
-				let uvs: Vec<[f32; 2]> = reader
-					.read_tex_coords(0)
-					.map(|tc| tc.into_f32().collect())
-					.unwrap_or_else(|| vec![[0., 0.]; positions.len()]);
-				let colors: Vec<[f32; 4]> = reader
-					.read_colors(0)
-					.map(|c| c.into_rgba_f32().collect())
-					.unwrap_or_else(|| vec![[1., 1., 1., 1.]; positions.len()]);
-				let biome_weights: Vec<f32> = reader
-					.read_tex_coords(1)
-					.map(|tc| tc.into_f32().map(|uv| uv[0]).collect())
-					.unwrap_or_else(|| vec![0.; positions.len()]);
-				let indices: Vec<u32> = reader
-					.read_indices()
-					.map(|ind| ind.into_u32().collect())
-					.unwrap_or_else(|| (0..positions.len() as u32).collect());
+				let normals: Vec<[f32; 3]> = reader.read_normals().map(|it| it.collect()).unwrap_or_else(|| vec![[0., 1., 0.]; positions.len()]);
+				let uvs: Vec<[f32; 2]> = reader.read_tex_coords(0).map(|tc| tc.into_f32().collect()).unwrap_or_else(|| vec![[0., 0.]; positions.len()]);
+				let colors: Vec<[f32; 4]> = reader.read_colors(0).map(|c| c.into_rgba_f32().collect()).unwrap_or_else(|| vec![[1., 1., 1., 1.]; positions.len()]);
+				let biome_weights: Vec<f32> = reader.read_tex_coords(1).map(|tc| tc.into_f32().map(|uv| uv[0]).collect()).unwrap_or_else(|| vec![0.; positions.len()]);
+				let indices: Vec<u32> = reader.read_indices().map(|ind| ind.into_u32().collect()).unwrap_or_else(|| (0..positions.len() as u32).collect());
 
 				for &p in &positions {
 					let wp = mat4_mul_point(world, p);
@@ -2020,37 +1802,14 @@ fn load_glb(
 
 	for scene in doc.scenes() {
 		for node in scene.nodes() {
-			visit_node(
-				node,
-				mat4_identity(),
-				&buffers,
-				mem,
-				&mut get_mat_ds,
-				&mut primitives,
-				&mut points,
-				&mut min_pt,
-				&mut max_pt,
-			);
+			visit_node(node, mat4_identity(), &buffers, mem, &mut get_mat_ds, &mut primitives, &mut points, &mut min_pt, &mut max_pt);
 		}
 	}
 
-	let center = if min_pt[0].is_finite() {
-		mul3(add3(min_pt, max_pt), 0.5)
-	} else {
-		[0.; 3]
-	};
-	let radius = if min_pt[0].is_finite() {
-		len3(sub3(max_pt, center)).max(0.5)
-	} else {
-		1.
-	};
+	let center = if min_pt[0].is_finite() { mul3(add3(min_pt, max_pt), 0.5) } else { [0.; 3] };
+	let radius = if min_pt[0].is_finite() { len3(sub3(max_pt, center)).max(0.5) } else { 1. };
 
-	LoadedModel {
-		primitives,
-		points,
-		center,
-		radius,
-	}
+	LoadedModel { primitives, points, center, radius }
 }
 
 fn create_pipeline(
@@ -2111,10 +1870,7 @@ fn run_baker(args: CliArgs) {
 	let views = if args.view.is_empty() {
 		vec![ViewSpec {
 			name: "front".to_string(),
-			angle: Angle {
-				yaw_deg: 0.,
-				pitch_deg: 0.,
-			},
+			angle: Angle { yaw_deg: 0., pitch_deg: 0. },
 		}]
 	} else {
 		args.view
@@ -2122,10 +1878,7 @@ fn run_baker(args: CliArgs) {
 	let lights = if args.light.is_empty() {
 		vec![LightSpec {
 			name: "default".to_string(),
-			angle: Angle {
-				yaw_deg: 33.69,
-				pitch_deg: 48.19,
-			},
+			angle: Angle { yaw_deg: 33.69, pitch_deg: 48.19 },
 		}]
 	} else {
 		args.light
@@ -2136,24 +1889,11 @@ fn run_baker(args: CliArgs) {
 			})
 			.collect()
 	};
-	let modes = if args.mode.is_empty() {
-		vec![RenderMode::Albedo]
-	} else {
-		args.mode
-	};
+	let modes = if args.mode.is_empty() { vec![RenderMode::Albedo] } else { args.mode };
 	if modes.contains(&RenderMode::Foliage) && args.impostor.is_none() {
-		CliArgs::command()
-			.error(
-				ErrorKind::MissingRequiredArgument,
-				"--mode foliage requires --impostor <IMPOSTOR.GLB>",
-			)
-			.exit();
+		CliArgs::command().error(ErrorKind::MissingRequiredArgument, "--mode foliage requires --impostor <IMPOSTOR.GLB>").exit();
 	}
-	let mut passes = if let Some(out) = &args.output {
-		resolve_passes(out, &views, &lights, &modes)
-	} else {
-		Vec::new()
-	};
+	let mut passes = if let Some(out) = &args.output { resolve_passes(out, &views, &lights, &modes) } else { Vec::new() };
 	if args.sun_out.is_some() {
 		let sun_angle = args.sun_view.as_ref().map(|v| v.angle).unwrap_or(views[0].angle);
 		for sun_rel in 0..6 {
@@ -2295,143 +2035,33 @@ fn run_baker(args: CliArgs) {
 		),
 	];
 	let pipe_normals = [
-		create_pipeline(
-			&device,
-			&pipeline_layout,
-			&shader_mod,
-			"vs_main",
-			"fs_normals",
-			Some(Format::R16G16B16A16_SFLOAT),
-			CullMode::Back,
-			None,
-		),
-		create_pipeline(
-			&device,
-			&pipeline_layout,
-			&shader_mod,
-			"vs_main",
-			"fs_normals",
-			Some(Format::R16G16B16A16_SFLOAT),
-			CullMode::None,
-			None,
-		),
+		create_pipeline(&device, &pipeline_layout, &shader_mod, "vs_main", "fs_normals", Some(Format::R16G16B16A16_SFLOAT), CullMode::Back, None),
+		create_pipeline(&device, &pipeline_layout, &shader_mod, "vs_main", "fs_normals", Some(Format::R16G16B16A16_SFLOAT), CullMode::None, None),
 	];
 	let pipe_world_y = [
-		create_pipeline(
-			&device,
-			&pipeline_layout,
-			&shader_mod,
-			"vs_main",
-			"fs_world_y",
-			Some(Format::R16G16B16A16_SFLOAT),
-			CullMode::Back,
-			None,
-		),
-		create_pipeline(
-			&device,
-			&pipeline_layout,
-			&shader_mod,
-			"vs_main",
-			"fs_world_y",
-			Some(Format::R16G16B16A16_SFLOAT),
-			CullMode::None,
-			None,
-		),
+		create_pipeline(&device, &pipeline_layout, &shader_mod, "vs_main", "fs_world_y", Some(Format::R16G16B16A16_SFLOAT), CullMode::Back, None),
+		create_pipeline(&device, &pipeline_layout, &shader_mod, "vs_main", "fs_world_y", Some(Format::R16G16B16A16_SFLOAT), CullMode::None, None),
 	];
 	let pipe_shadow = [
-		create_pipeline(
-			&device,
-			&pipeline_layout,
-			&shader_mod,
-			"vs_main",
-			"fs_shadow",
-			Some(Format::R8G8B8A8_UNORM),
-			CullMode::Back,
-			None,
-		),
-		create_pipeline(
-			&device,
-			&pipeline_layout,
-			&shader_mod,
-			"vs_main",
-			"fs_shadow",
-			Some(Format::R8G8B8A8_UNORM),
-			CullMode::None,
-			None,
-		),
+		create_pipeline(&device, &pipeline_layout, &shader_mod, "vs_main", "fs_shadow", Some(Format::R8G8B8A8_UNORM), CullMode::Back, None),
+		create_pipeline(&device, &pipeline_layout, &shader_mod, "vs_main", "fs_shadow", Some(Format::R8G8B8A8_UNORM), CullMode::None, None),
 	];
 	let pipe_shadow_depth = [
-		create_pipeline(
-			&device,
-			&pipeline_layout,
-			&shader_mod,
-			"vs_main",
-			"fs_shadow_depth",
-			None,
-			CullMode::Back,
-			None,
-		),
-		create_pipeline(
-			&device,
-			&pipeline_layout,
-			&shader_mod,
-			"vs_main",
-			"fs_shadow_depth",
-			None,
-			CullMode::None,
-			None,
-		),
+		create_pipeline(&device, &pipeline_layout, &shader_mod, "vs_main", "fs_shadow_depth", None, CullMode::Back, None),
+		create_pipeline(&device, &pipeline_layout, &shader_mod, "vs_main", "fs_shadow_depth", None, CullMode::None, None),
 	];
 	let pipe_receiver_mask = [
-		create_pipeline(
-			&device,
-			&pipeline_layout,
-			&shader_mod,
-			"vs_main",
-			"fs_receiver_mask",
-			Some(Format::R8_UNORM),
-			CullMode::Back,
-			None,
-		),
-		create_pipeline(
-			&device,
-			&pipeline_layout,
-			&shader_mod,
-			"vs_main",
-			"fs_receiver_mask",
-			Some(Format::R8_UNORM),
-			CullMode::None,
-			None,
-		),
+		create_pipeline(&device, &pipeline_layout, &shader_mod, "vs_main", "fs_receiver_mask", Some(Format::R8_UNORM), CullMode::Back, None),
+		create_pipeline(&device, &pipeline_layout, &shader_mod, "vs_main", "fs_receiver_mask", Some(Format::R8_UNORM), CullMode::None, None),
 	];
 	let pipe_biome_mask = [
-		create_pipeline(
-			&device,
-			&pipeline_layout,
-			&shader_mod,
-			"vs_main",
-			"fs_biome_mask",
-			Some(Format::R8G8B8A8_UNORM),
-			CullMode::Back,
-			None,
-		),
-		create_pipeline(
-			&device,
-			&pipeline_layout,
-			&shader_mod,
-			"vs_main",
-			"fs_biome_mask",
-			Some(Format::R8G8B8A8_UNORM),
-			CullMode::None,
-			None,
-		),
+		create_pipeline(&device, &pipeline_layout, &shader_mod, "vs_main", "fs_biome_mask", Some(Format::R8G8B8A8_UNORM), CullMode::Back, None),
+		create_pipeline(&device, &pipeline_layout, &shader_mod, "vs_main", "fs_biome_mask", Some(Format::R8G8B8A8_UNORM), CullMode::None, None),
 	];
 
 	let model = load_glb(&args.model, &queue, &mem, &cmd_alloc, &ds_alloc, &mat_layout, &tex_sampler);
 	let impostor_model = if modes.contains(&RenderMode::Foliage) {
-		args.impostor
-			.as_ref()
-			.map(|path| load_glb(path, &queue, &mem, &cmd_alloc, &ds_alloc, &mat_layout, &tex_sampler))
+		args.impostor.as_ref().map(|path| load_glb(path, &queue, &mem, &cmd_alloc, &ds_alloc, &mat_layout, &tex_sampler))
 	} else {
 		None
 	};
@@ -2531,9 +2161,7 @@ fn run_baker(args: CliArgs) {
 		)
 		.unwrap();
 
-		let mut builder =
-			AutoCommandBufferBuilder::primary(cmd_alloc.clone(), queue.queue_family_index(), CommandBufferUsage::OneTimeSubmit)
-				.unwrap();
+		let mut builder = AutoCommandBufferBuilder::primary(cmd_alloc.clone(), queue.queue_family_index(), CommandBufferUsage::OneTimeSubmit).unwrap();
 		builder
 			.begin_rendering(RenderingInfo {
 				depth_attachment: Some(RenderingAttachmentInfo {
@@ -2563,10 +2191,7 @@ fn run_baker(args: CliArgs) {
 			builder
 				.bind_pipeline_graphics(pipe.clone())
 				.unwrap()
-				.bind_descriptor_sets(PipelineBindPoint::Graphics, pipeline_layout.clone(), 0, vec![
-					pass_ds.clone(),
-					prim.mat_ds.clone(),
-				])
+				.bind_descriptor_sets(PipelineBindPoint::Graphics, pipeline_layout.clone(), 0, vec![pass_ds.clone(), prim.mat_ds.clone()])
 				.unwrap()
 				.bind_vertex_buffers(0, prim.vb.clone())
 				.unwrap()
@@ -2578,12 +2203,7 @@ fn run_baker(args: CliArgs) {
 		}
 		builder.end_rendering().unwrap();
 		let cb = builder.build().unwrap();
-		cb.execute(queue.clone())
-			.unwrap()
-			.then_signal_fence_and_flush()
-			.unwrap()
-			.wait(None)
-			.unwrap();
+		cb.execute(queue.clone()).unwrap().then_signal_fence_and_flush().unwrap().wait(None).unwrap();
 
 		shadow_maps.insert(key, (depth_view, light_vp));
 	}
@@ -2706,12 +2326,7 @@ fn run_baker(args: CliArgs) {
 				)
 				.unwrap();
 
-				let mut builder = AutoCommandBufferBuilder::primary(
-					cmd_alloc.clone(),
-					queue.queue_family_index(),
-					CommandBufferUsage::OneTimeSubmit,
-				)
-				.unwrap();
+				let mut builder = AutoCommandBufferBuilder::primary(cmd_alloc.clone(), queue.queue_family_index(), CommandBufferUsage::OneTimeSubmit).unwrap();
 				builder
 					.begin_rendering(RenderingInfo {
 						depth_attachment: Some(RenderingAttachmentInfo {
@@ -2744,10 +2359,7 @@ fn run_baker(args: CliArgs) {
 					builder
 						.bind_pipeline_graphics(pipe.clone())
 						.unwrap()
-						.bind_descriptor_sets(PipelineBindPoint::Graphics, pipeline_layout.clone(), 0, vec![
-							pass_ds.clone(),
-							prim.mat_ds.clone(),
-						])
+						.bind_descriptor_sets(PipelineBindPoint::Graphics, pipeline_layout.clone(), 0, vec![pass_ds.clone(), prim.mat_ds.clone()])
 						.unwrap()
 						.bind_vertex_buffers(0, prim.vb.clone())
 						.unwrap()
@@ -2757,19 +2369,10 @@ fn run_baker(args: CliArgs) {
 						builder.draw_indexed(prim.index_count, 1, 0, 0, 0).unwrap();
 					}
 				}
-				builder
-					.end_rendering()
-					.unwrap()
-					.copy_image_to_buffer(CopyImageToBufferInfo::new(d_img, d_buf.clone()))
-					.unwrap();
+				builder.end_rendering().unwrap().copy_image_to_buffer(CopyImageToBufferInfo::new(d_img, d_buf.clone())).unwrap();
 
 				let cb = builder.build().unwrap();
-				cb.execute(queue.clone())
-					.unwrap()
-					.then_signal_fence_and_flush()
-					.unwrap()
-					.wait(None)
-					.unwrap();
+				cb.execute(queue.clone()).unwrap().then_signal_fence_and_flush().unwrap().wait(None).unwrap();
 				d_buf.read().unwrap().to_vec()
 			};
 
@@ -2842,12 +2445,7 @@ fn run_baker(args: CliArgs) {
 				)
 				.unwrap();
 
-				let mut mb = AutoCommandBufferBuilder::primary(
-					cmd_alloc.clone(),
-					queue.queue_family_index(),
-					CommandBufferUsage::OneTimeSubmit,
-				)
-				.unwrap();
+				let mut mb = AutoCommandBufferBuilder::primary(cmd_alloc.clone(), queue.queue_family_index(), CommandBufferUsage::OneTimeSubmit).unwrap();
 				mb.begin_rendering(RenderingInfo {
 					color_attachments: vec![Some(RenderingAttachmentInfo {
 						load_op: AttachmentLoadOp::Clear,
@@ -2880,10 +2478,7 @@ fn run_baker(args: CliArgs) {
 					let pipe = &pipe_receiver_mask[usize::from(prim.double_sided)];
 					mb.bind_pipeline_graphics(pipe.clone())
 						.unwrap()
-						.bind_descriptor_sets(PipelineBindPoint::Graphics, pipeline_layout.clone(), 0, vec![
-							pass_ds.clone(),
-							prim.mat_ds.clone(),
-						])
+						.bind_descriptor_sets(PipelineBindPoint::Graphics, pipeline_layout.clone(), 0, vec![pass_ds.clone(), prim.mat_ds.clone()])
 						.unwrap()
 						.bind_vertex_buffers(0, prim.vb.clone())
 						.unwrap()
@@ -2893,18 +2488,8 @@ fn run_baker(args: CliArgs) {
 						mb.draw_indexed(prim.index_count, 1, 0, 0, 0).unwrap();
 					}
 				}
-				mb.end_rendering()
-					.unwrap()
-					.copy_image_to_buffer(CopyImageToBufferInfo::new(mask_img, mask_readback.clone()))
-					.unwrap();
-				mb.build()
-					.unwrap()
-					.execute(queue.clone())
-					.unwrap()
-					.then_signal_fence_and_flush()
-					.unwrap()
-					.wait(None)
-					.unwrap();
+				mb.end_rendering().unwrap().copy_image_to_buffer(CopyImageToBufferInfo::new(mask_img, mask_readback.clone())).unwrap();
+				mb.build().unwrap().execute(queue.clone()).unwrap().then_signal_fence_and_flush().unwrap().wait(None).unwrap();
 
 				let mask_vec: Arc<Vec<bool>> = Arc::new(mask_readback.read().unwrap().iter().map(|&v| v > 127).collect());
 				receiver_masks.insert(view_key, mask_vec.clone());
@@ -2971,9 +2556,7 @@ fn run_baker(args: CliArgs) {
 		)
 		.unwrap();
 
-		let mut builder =
-			AutoCommandBufferBuilder::primary(cmd_alloc.clone(), queue.queue_family_index(), CommandBufferUsage::OneTimeSubmit)
-				.unwrap();
+		let mut builder = AutoCommandBufferBuilder::primary(cmd_alloc.clone(), queue.queue_family_index(), CommandBufferUsage::OneTimeSubmit).unwrap();
 		builder
 			.begin_rendering(RenderingInfo {
 				color_attachments: vec![Some(RenderingAttachmentInfo {
@@ -3012,10 +2595,7 @@ fn run_baker(args: CliArgs) {
 			builder
 				.bind_pipeline_graphics(pipe.clone())
 				.unwrap()
-				.bind_descriptor_sets(PipelineBindPoint::Graphics, pipeline_layout.clone(), 0, vec![
-					pass_ds.clone(),
-					prim.mat_ds.clone(),
-				])
+				.bind_descriptor_sets(PipelineBindPoint::Graphics, pipeline_layout.clone(), 0, vec![pass_ds.clone(), prim.mat_ds.clone()])
 				.unwrap()
 				.bind_vertex_buffers(0, prim.vb.clone())
 				.unwrap()
@@ -3032,12 +2612,7 @@ fn run_baker(args: CliArgs) {
 			.unwrap();
 
 		let cb = builder.build().unwrap();
-		cb.execute(queue.clone())
-			.unwrap()
-			.then_signal_fence_and_flush()
-			.unwrap()
-			.wait(None)
-			.unwrap();
+		cb.execute(queue.clone()).unwrap().then_signal_fence_and_flush().unwrap().wait(None).unwrap();
 
 		let bytes = readback_buf.read().unwrap().to_vec();
 		if let Some(sun_rel) = pass.sun_rel {
@@ -3078,11 +2653,7 @@ mod tests {
 
 	#[test]
 	fn ortho_view_proj_maps_up_to_positive_y() {
-		let rot = Angle {
-			yaw_deg: 0.,
-			pitch_deg: 0.,
-		}
-		.rotation();
+		let rot = Angle { yaw_deg: 0., pitch_deg: 0. }.rotation();
 		let vp = ortho_view_proj([0., 0., 10.], rot, 10., 10., 0.1, 100.);
 		// World +Y = +2.5 should map to positive clip.y (+0.5) for negative viewport height.
 		let p = mat4_mul_point(vp, [0., 2.5, 0.]);
@@ -3120,9 +2691,7 @@ mod tests {
 
 	#[test]
 	fn dilate_rgba_rgb_pads_transparent_without_touching_opaque() {
-		let mut rgba = vec![
-			0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 80, 120, 40, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		];
+		let mut rgba = vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 80, 120, 40, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 		dilate_rgba_rgb(3, 3, &mut rgba, 1);
 		for i in 0..9 {
 			assert_eq!(&rgba[i * 4..i * 4 + 3], &[80, 120, 40]);
@@ -3170,18 +2739,12 @@ mod tests {
 		assert!(opaque_count > 100_000, "albedo too empty: {opaque_count}");
 
 		let normals = image::open(tmp_dir.join("tile-0,45-normals.png")).unwrap().to_rgba8();
-		let (sum_b, cnt) = normals
-			.pixels()
-			.filter(|p| p[3] > 0)
-			.fold((0u64, 0u64), |(s, c), p| (s + p[2] as u64, c + 1));
+		let (sum_b, cnt) = normals.pixels().filter(|p| p[3] > 0).fold((0u64, 0u64), |(s, c), p| (s + p[2] as u64, c + 1));
 		assert!(sum_b / cnt > 128, "normals should point up on average");
 
 		let wy = image::open(tmp_dir.join("tile-0,45-world-y.png")).unwrap().to_luma16();
 		let max_y = wy.pixels().map(|p| p[0]).max().unwrap_or(0);
-		assert!(
-			max_y > 20_000 && max_y < 30_000,
-			"world-y max should be ~24672 (4.53m / 12m), got {max_y}"
-		);
+		assert!(max_y > 20_000 && max_y < 30_000, "world-y max should be ~24672 (4.53m / 12m), got {max_y}");
 		let (mut sum_low_y, mut cnt_low) = (0u64, 0u64);
 		let (mut sum_high_y, mut cnt_high) = (0u64, 0u64);
 		for (px, py, p) in wy.enumerate_pixels() {
@@ -3194,10 +2757,7 @@ mod tests {
 				cnt_high += 1;
 			}
 		}
-		assert!(
-			cnt_low > 1000 && cnt_high > 1000,
-			"expected both ground and canopy pixels: low={cnt_low}, high={cnt_high}"
-		);
+		assert!(cnt_low > 1000 && cnt_high > 1000, "expected both ground and canopy pixels: low={cnt_low}, high={cnt_high}");
 		let mean_low_y = sum_low_y as f64 / cnt_low as f64;
 		let mean_high_y = sum_high_y as f64 / cnt_high as f64;
 		assert!(
@@ -3215,9 +2775,7 @@ mod tests {
 
 	#[test]
 	fn compute_ortho_fit_rounds_down_min_and_uses_integer_offset() {
-		let points = [[-1.37f32, 0.13, -1.19], [1.41, 2.83, 1.27], [-0.42, 1.07, 0.93], [
-			0.88, 0.31, -0.77,
-		]];
+		let points = [[-1.37f32, 0.13, -1.19], [1.41, 2.83, 1.27], [-0.42, 1.07, 0.93], [0.88, 0.31, -0.77]];
 		let base_resolution = 512u32;
 		let ortho_scale = 1f32 / 12.;
 		let rotation = Quat::from_rotation_y(15f32.to_radians()).mul(Quat::from_rotation_x(-45f32.to_radians()));
@@ -3226,18 +2784,8 @@ mod tests {
 
 		assert_eq!(fit.width % 2, 0, "width must be even: {}", fit.width);
 		assert_eq!(fit.height % 2, 0, "height must be even: {}", fit.height);
-		assert_eq!(
-			fit.center_offset_px[0].fract(),
-			0.,
-			"center_offset_px[0] must be integer: {}",
-			fit.center_offset_px[0]
-		);
-		assert_eq!(
-			fit.center_offset_px[1].fract(),
-			0.,
-			"center_offset_px[1] must be integer: {}",
-			fit.center_offset_px[1]
-		);
+		assert_eq!(fit.center_offset_px[0].fract(), 0., "center_offset_px[0] must be integer: {}", fit.center_offset_px[0]);
+		assert_eq!(fit.center_offset_px[1].fract(), 0., "center_offset_px[1] must be integer: {}", fit.center_offset_px[1]);
 
 		let inv_rot = rotation.inverse();
 		let ppu = (base_resolution as f32) * ortho_scale;
@@ -3267,18 +2815,8 @@ mod tests {
 		let padded = compute_ortho_fit(&points, rotation, base_resolution, Some(ortho_scale), false);
 		let tight = compute_ortho_fit(&points, rotation, base_resolution, Some(ortho_scale), true);
 
-		assert!(
-			tight.width < padded.width,
-			"tight width {} should be < padded {}",
-			tight.width,
-			padded.width
-		);
-		assert!(
-			tight.height < padded.height,
-			"tight height {} should be < padded {}",
-			tight.height,
-			padded.height
-		);
+		assert!(tight.width < padded.width, "tight width {} should be < padded {}", tight.width, padded.width);
+		assert!(tight.height < padded.height, "tight height {} should be < padded {}", tight.height, padded.height);
 		assert_eq!(tight.width % 2, 0, "width must be even: {}", tight.width);
 		assert_eq!(tight.height % 2, 0, "height must be even: {}", tight.height);
 		assert_eq!(tight.center_offset_px[0].fract(), 0.);
@@ -3336,10 +2874,7 @@ mod tests {
 
 		let read_rg = |bytes: &[u8], idx: usize| -> (u16, u16) {
 			let off = idx * 4;
-			(
-				u16::from_le_bytes([bytes[off], bytes[off + 1]]),
-				u16::from_le_bytes([bytes[off + 2], bytes[off + 3]]),
-			)
+			(u16::from_le_bytes([bytes[off], bytes[off + 1]]), u16::from_le_bytes([bytes[off + 2], bytes[off + 3]]))
 		};
 		// Mip 1 (4x2): (0,0) has box avg 0.25 and max wy 50000; (1,0) has box avg 0.5 and max wy 40000.
 		let (c0, y0) = read_rg(&mips[1].0, 0);

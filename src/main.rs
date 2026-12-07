@@ -11,12 +11,11 @@ use std::path::{Path, PathBuf};
 
 use clap::Parser;
 use notify::{EventKind, RecursiveMode, Watcher};
-use ui::{new_trigger, run_with_trigger_and_gpu, trigger, Result};
-
+use ui::{Result, new_trigger, run_with_trigger_and_gpu, trigger};
 use app::App;
 use cli::CliConfig;
 use headless::run_headless;
-use world::{build_river_grid, print_used_tiles, DEFAULT_WORLD_PARAMS_PATH, DEFAULT_WORLD_RADIUS};
+use world::{DEFAULT_WORLD_PARAMS_PATH, DEFAULT_WORLD_RADIUS, build_river_grid, print_used_tiles};
 
 fn main() -> Result {
 	let cfg = CliConfig::parse();
@@ -32,11 +31,7 @@ fn main() -> Result {
 		let watch_wakeup = wakeup.try_clone()?;
 		let watch_path = PathBuf::from(DEFAULT_WORLD_PARAMS_PATH);
 		let watch_name = watch_path.file_name().map(|n| n.to_os_string());
-		let watch_dir = watch_path
-			.parent()
-			.filter(|p| !p.as_os_str().is_empty())
-			.unwrap_or_else(|| Path::new("."))
-			.to_path_buf();
+		let watch_dir = watch_path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new(".")).to_path_buf();
 		let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
 			let Ok(event) = res else { return };
 			if !matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)) {

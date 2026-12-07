@@ -1,34 +1,16 @@
 mod paint;
 
-use std::{
-	f32::consts::FRAC_PI_3,
-	path::{Path, PathBuf},
-	sync::Arc,
-	time::{Duration, Instant},
-};
-use ui::{
-	int2, size,
-	vulkan::{default, BufferUsage, Commands, Context, Image, ImageCreateInfo, ImageType, ImageUsage, ImageView},
-	Event, EventContext, Result, Widget,
-};
+use std::{f32::consts::FRAC_PI_3, path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant}};
+
+use ui::{Event, EventContext, Result, Widget, int2, size, vulkan::{BufferUsage, Commands, Context, Image, ImageCreateInfo, ImageType, ImageUsage, ImageView, default}};
 use vulkano::{
-	buffer::{Buffer, BufferCreateInfo},
-	command_buffer::{AutoCommandBufferBuilder, CommandBufferUsage, CopyImageToBufferInfo},
-	memory::allocator::{AllocationCreateInfo, MemoryTypeFilter},
+	buffer::{Buffer, BufferCreateInfo}, command_buffer::{AutoCommandBufferBuilder, CommandBufferUsage, CopyImageToBufferInfo}, memory::allocator::{AllocationCreateInfo, MemoryTypeFilter},
 	sync::{self, GpuFuture},
 };
 
 use crate::{
-	cli::AppConfig,
-	modes::{ImpostorShadingMode, LightingMode, RendererMode, Shadow3dMode},
-	renderer::{
-		mesh3d::{Mesh3dCell, Mesh3dRenderer},
-		HexRenderer, ShadowCasterInstance, TileMeta,
-	},
-	world::{
-		build_debug_grid, build_shrub_grid, build_water_grid, HexCell, ProceduralParams, ProceduralWorld, DEFAULT_WORLD_PARAMS_PATH,
-		DEFAULT_WORLD_RADIUS,
-	},
+	cli::AppConfig, modes::{ImpostorShadingMode, LightingMode, RendererMode, Shadow3dMode}, renderer::{HexRenderer, ShadowCasterInstance, TileMeta, mesh3d::{Mesh3dCell, Mesh3dRenderer}},
+	world::{DEFAULT_WORLD_PARAMS_PATH, DEFAULT_WORLD_RADIUS, HexCell, ProceduralParams, ProceduralWorld, build_debug_grid, build_shrub_grid, build_water_grid},
 };
 
 pub const REF_HEIGHT: f32 = 2400.;
@@ -86,11 +68,7 @@ fn normalize3(v: [f32; 3]) -> [f32; 3] {
 }
 
 fn resolve_effective_renderer_mode(base_mode: RendererMode, tile_px: f32, close_3d_tile_px: f32) -> RendererMode {
-	if close_3d_tile_px > 0. && tile_px >= close_3d_tile_px {
-		RendererMode::Mesh3d
-	} else {
-		base_mode
-	}
+	if close_3d_tile_px > 0. && tile_px >= close_3d_tile_px { RendererMode::Mesh3d } else { base_mode }
 }
 
 pub struct App {
@@ -170,11 +148,7 @@ impl App {
 			renderer.sun_elev.to_degrees(),
 			expected_elev.to_degrees()
 		);
-		let elev = if cfg.debug_world {
-			renderer.debug_sun_elev
-		} else {
-			renderer.sun_elev
-		};
+		let elev = if cfg.debug_world { renderer.debug_sun_elev } else { renderer.sun_elev };
 		let sun_dir = normalize3([0., elev.sin(), elev.cos()]);
 
 		let nearest_step = (cfg.initial_yaw_deg / 60.).round() as isize;
@@ -219,9 +193,7 @@ impl App {
 		})
 	}
 
-	pub(super) fn effective_renderer_mode(&self, tile_px: f32) -> RendererMode {
-		resolve_effective_renderer_mode(self.renderer_mode, tile_px, self.close_3d_tile_px)
-	}
+	pub(super) fn effective_renderer_mode(&self, tile_px: f32) -> RendererMode { resolve_effective_renderer_mode(self.renderer_mode, tile_px, self.close_3d_tile_px) }
 
 	pub(super) fn use_source_3d(&self) -> bool { self.source_3d || self.source_3d_held }
 
@@ -233,9 +205,7 @@ impl App {
 	fn apply_zoom(&mut self, factor: f32, viewport_height: f32, prev_free_yaw: bool, cur_angle: f32, now: Instant) {
 		let factor = throttle_zoom_out_factor(factor, &mut self.last_zoom_out, now);
 		self.zoom *= factor;
-		let new_free_yaw = self
-			.effective_renderer_mode(self.tile_px_for_height(viewport_height))
-			.has_free_yaw();
+		let new_free_yaw = self.effective_renderer_mode(self.tile_px_for_height(viewport_height)).has_free_yaw();
 		self.sync_yaw_mode(prev_free_yaw, new_free_yaw, cur_angle, now);
 	}
 
@@ -287,22 +257,11 @@ impl App {
 		}
 	}
 
-	pub(super) fn ensure_mangrove_coverage(
-		&mut self,
-		width: f32,
-		height: f32,
-		px_per_world: f32,
-		sin_pitch: f32,
-		view_angle: f32,
-		cam_off_px: [f32; 2],
-	) {
+	pub(super) fn ensure_mangrove_coverage(&mut self, width: f32, height: f32, px_per_world: f32, sin_pitch: f32, view_angle: f32, cam_off_px: [f32; 2]) {
 		if self.debug_world || self.water_world || self.shrub_world {
 			return;
 		}
-		if self
-			.mangrove_world
-			.extend_for_view(width, height, px_per_world, sin_pitch, view_angle, cam_off_px)
-		{
+		if self.mangrove_world.extend_for_view(width, height, px_per_world, sin_pitch, view_angle, cam_off_px) {
 			self.cells = self.mangrove_world.cells().to_vec();
 			self.world_epoch += 1;
 		}
@@ -368,14 +327,7 @@ impl App {
 		Ok(mesh_cells)
 	}
 
-	pub(super) fn make_shadow_caster(
-		caster_pos: [f32; 3],
-		caster_height: f32,
-		caster_tex_id: u32,
-		sun_meta: &TileMeta,
-		yaw_radians: f32,
-		sin_sun_elev: f32,
-	) -> ShadowCasterInstance {
+	pub(super) fn make_shadow_caster(caster_pos: [f32; 3], caster_height: f32, caster_tex_id: u32, sun_meta: &TileMeta, yaw_radians: f32, sin_sun_elev: f32) -> ShadowCasterInstance {
 		let sun_base_res = sun_meta.base_resolution.max(1) as f32;
 		let sun_world_scale = 3f32.sqrt() / sun_base_res;
 		// Sun-view vertical axis is foreshortened by sin(sun_elev); unscale to world Z on Y=0.
@@ -383,14 +335,8 @@ impl App {
 		ShadowCasterInstance {
 			caster_pos,
 			caster_height,
-			quad_size: [
-				(sun_meta.width + 8) as f32 * sun_world_scale,
-				(sun_meta.height + 8) as f32 * sun_z_scale,
-			],
-			center_offset: [
-				sun_meta.center_offset_px[0] * sun_world_scale,
-				sun_meta.center_offset_px[1] * sun_z_scale,
-			],
+			quad_size: [(sun_meta.width + 8) as f32 * sun_world_scale, (sun_meta.height + 8) as f32 * sun_z_scale],
+			center_offset: [sun_meta.center_offset_px[0] * sun_world_scale, sun_meta.center_offset_px[1] * sun_z_scale],
 			caster_tex_id,
 			receiver_h_tex_id: u32::MAX,
 			yaw_radians,
@@ -541,18 +487,9 @@ fn next_screenshot_path() -> PathBuf {
 }
 
 impl Widget for App {
-	fn paint(&mut self, context: &Context, commands: &mut Commands, target: Arc<ImageView>, size: size, _offset: int2) -> Result {
-		self.paint_frame(context, commands, target, size)
-	}
+	fn paint(&mut self, context: &Context, commands: &mut Commands, target: Arc<ImageView>, size: size, _offset: int2) -> Result { self.paint_frame(context, commands, target, size) }
 
-	fn event(
-		&mut self,
-		context: &Context,
-		_commands: &mut Commands,
-		size: size,
-		_event_context: &mut EventContext,
-		event: &Event,
-	) -> Result<bool> {
+	fn event(&mut self, context: &Context, _commands: &mut Commands, size: size, _event_context: &mut EventContext, event: &Event) -> Result<bool> {
 		let viewport_scale = (size.y as f32 / REF_HEIGHT).max(1e-3);
 		let sin_pitch = self.renderer.pitch.sin();
 		let now = Instant::now();
@@ -571,20 +508,12 @@ impl Widget for App {
 					Ok(false)
 				}
 			},
-			Event::Button {
-				position,
-				button: 0,
-				state,
-			} => {
+			Event::Button { position, button: 0, state } => {
 				self.dragging = state != 0;
 				self.last_pointer = if self.dragging || self.rotating { Some(position) } else { None };
 				Ok(false)
 			},
-			Event::Button {
-				position,
-				button: 1,
-				state,
-			} => {
+			Event::Button { position, button: 1, state } => {
 				let now = Instant::now();
 				if state != 0 {
 					self.drag_angle = self.current_view_angle(now, has_free_yaw);
@@ -693,22 +622,14 @@ impl Widget for App {
 							self.mangrove_world.cells().to_vec()
 						};
 						self.world_epoch += 1;
-						let elev = if self.debug_world {
-							self.renderer.debug_sun_elev
-						} else {
-							self.renderer.sun_elev
-						};
+						let elev = if self.debug_world { self.renderer.debug_sun_elev } else { self.renderer.sun_elev };
 						self.sun_dir = normalize3([0., elev.sin(), elev.cos()]);
 					},
 					'⎙' | '\u{F70A}' => {
 						if size.x == 0 || size.y == 0 {
 							return Ok(false);
 						}
-						let commands = AutoCommandBufferBuilder::primary(
-							context.command_buffer_allocator.clone(),
-							context.queue.queue_family_index(),
-							CommandBufferUsage::OneTimeSubmit,
-						)?;
+						let commands = AutoCommandBufferBuilder::primary(context.command_buffer_allocator.clone(), context.queue.queue_family_index(), CommandBufferUsage::OneTimeSubmit)?;
 						let out_path = next_screenshot_path();
 						self.capture_png(context, commands, size, &out_path)?;
 						println!("Saved screenshot to {}", out_path.display());
@@ -795,12 +716,7 @@ mod tests {
 
 	#[test]
 	fn close_zoom_switches_non_3d_modes_to_3d() {
-		for mode in [
-			RendererMode::Sprite,
-			RendererMode::Scatter,
-			RendererMode::Impostor3d,
-			RendererMode::Mesh3d,
-		] {
+		for mode in [RendererMode::Sprite, RendererMode::Scatter, RendererMode::Impostor3d, RendererMode::Mesh3d] {
 			assert_eq!(resolve_effective_renderer_mode(mode, 511.9, 512.), mode);
 			assert_eq!(resolve_effective_renderer_mode(mode, 512., 512.), RendererMode::Mesh3d);
 			assert_eq!(resolve_effective_renderer_mode(mode, 800., 512.), RendererMode::Mesh3d);

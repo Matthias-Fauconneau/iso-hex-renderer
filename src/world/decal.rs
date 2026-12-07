@@ -1,7 +1,7 @@
-use super::procedural::{fbm2, hash_2d, ProceduralWorld};
-use super::HexCell;
-use crate::renderer::{CORAL_OUTCROP_FEATURE_COUNT, CORAL_OUTCROP_FEATURE_START, FULL_LAND_VARIANTS};
 use vulkano::buffer::BufferContents;
+
+use super::{HexCell, procedural::{ProceduralWorld, fbm2, hash_2d}};
+use crate::renderer::{CORAL_OUTCROP_FEATURE_COUNT, CORAL_OUTCROP_FEATURE_START, FULL_LAND_VARIANTS};
 
 /// Conservative world-space outer radius of a unit hex tile (circumradius = 1.0).
 const HEX_CULL_RADIUS: f32 = 1.05;
@@ -31,11 +31,7 @@ fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
 #[inline]
 fn linear_to_srgb_u8(c: f64) -> u8 {
 	let c = c.clamp(0., 1.);
-	let s = if c <= 0.0031308 {
-		c * 12.92
-	} else {
-		1.055 * c.powf(1. / 2.4) - 0.055
-	};
+	let s = if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1. / 2.4) - 0.055 };
 	(s * 255. + 0.5).clamp(0., 255.) as u8
 }
 
@@ -133,13 +129,7 @@ pub fn generate_swale_decal_rgba(width: u32, height: u32, seed: u64) -> Vec<u8> 
 
 /// Place ground decals for coral/limestone outcrops and damp halophyte swales,
 /// and cull them per hex cell.
-pub fn build_terrain_decals(
-	cells: &[HexCell],
-	world: &ProceduralWorld,
-	limestone_tex_ids: &[u32],
-	swale_tex_ids: &[u32],
-	seed: u64,
-) -> (Vec<GroundDecal>, Vec<u32>, Vec<u32>) {
+pub fn build_terrain_decals(cells: &[HexCell], world: &ProceduralWorld, limestone_tex_ids: &[u32], swale_tex_ids: &[u32], seed: u64) -> (Vec<GroundDecal>, Vec<u32>, Vec<u32>) {
 	if cells.is_empty() || (limestone_tex_ids.is_empty() && swale_tex_ids.is_empty()) {
 		return (Vec::new(), Vec::new(), vec![0u32; cells.len()]);
 	}
@@ -150,11 +140,7 @@ pub fn build_terrain_decals(
 
 	for cell in cells {
 		if !limestone_tex_ids.is_empty() && (CORAL_OUTCROP_FEATURE_START..coral_end).contains(&cell.variant_index) {
-			let h = hash_2d(
-				(cell.world_pos[0] * 100.).round() as i32,
-				(cell.world_pos[2] * 100.).round() as i32,
-				seed ^ 0xC04A_0001,
-			);
+			let h = hash_2d((cell.world_pos[0] * 100.).round() as i32, (cell.world_pos[2] * 100.).round() as i32, seed ^ 0xC04A_0001);
 			let u0 = (h & 0xFFFF) as f32 / 65535.;
 			let u1 = ((h >> 16) & 0xFFFF) as f32 / 65535.;
 			let u2 = ((h >> 32) & 0xFFFF) as f32 / 65535.;

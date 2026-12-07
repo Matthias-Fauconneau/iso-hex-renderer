@@ -14,8 +14,7 @@ fn main() {
 		let wgsl_src = fs::read_to_string(&path).unwrap();
 
 		// 1. Parse & validate WGSL with naga
-		let module = naga::front::wgsl::parse_str(&wgsl_src)
-			.unwrap_or_else(|e| panic!("WGSL parse error in {stem}.wgsl:\n{}", e.emit_to_string(&wgsl_src)));
+		let module = naga::front::wgsl::parse_str(&wgsl_src).unwrap_or_else(|e| panic!("WGSL parse error in {stem}.wgsl:\n{}", e.emit_to_string(&wgsl_src)));
 		let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
 			.validate(&module)
 			.unwrap();

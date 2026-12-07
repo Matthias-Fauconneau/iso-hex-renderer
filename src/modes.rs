@@ -145,14 +145,8 @@ mod tests {
 		assert_eq!(RendererMode::Scatter.preferred_gpu(), GpuPreference::Integrated);
 		assert_eq!(RendererMode::Impostor3d.preferred_gpu(), GpuPreference::Integrated);
 
-		assert!(
-			GpuPreference::Discrete.priority(PhysicalDeviceType::DiscreteGpu)
-				< GpuPreference::Discrete.priority(PhysicalDeviceType::IntegratedGpu)
-		);
-		assert!(
-			GpuPreference::Integrated.priority(PhysicalDeviceType::IntegratedGpu)
-				< GpuPreference::Integrated.priority(PhysicalDeviceType::DiscreteGpu)
-		);
+		assert!(GpuPreference::Discrete.priority(PhysicalDeviceType::DiscreteGpu) < GpuPreference::Discrete.priority(PhysicalDeviceType::IntegratedGpu));
+		assert!(GpuPreference::Integrated.priority(PhysicalDeviceType::IntegratedGpu) < GpuPreference::Integrated.priority(PhysicalDeviceType::DiscreteGpu));
 		assert!(GpuPreference::Discrete.priority(PhysicalDeviceType::Cpu).is_none());
 		assert!(GpuPreference::Integrated.priority(PhysicalDeviceType::VirtualGpu).is_none());
 	}
