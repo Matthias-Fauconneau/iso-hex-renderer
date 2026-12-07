@@ -222,6 +222,24 @@ pub fn build_iso_ortho_view_proj(width: f32, height: f32, tile_px: f32, pitch: f
 	mat4_mul(proj, view)
 }
 
+/// Invert `build_iso_ortho_view_proj` from top-left screen pixel coordinates `screen_px` onto a horizontal plane `world_y = plane_y`.
+pub fn screen_px_to_world_xz(view_proj: [[f32; 4]; 4], width: f32, height: f32, screen_px: [f32; 2], plane_y: f32) -> Option<[f32; 2]> {
+	let ndc_x = (2. * screen_px[0]) / width.max(1.) - 1.;
+	let ndc_y = 1. - (2. * screen_px[1]) / height.max(1.);
+	let a = view_proj[0][0];
+	let b = view_proj[2][0];
+	let c = view_proj[0][1];
+	let d = view_proj[2][1];
+	let det = a * d - b * c;
+	if det.abs() <= 1e-8 {
+		return None;
+	}
+	let rhs_x = ndc_x - (view_proj[1][0] * plane_y + view_proj[3][0]);
+	let rhs_y = ndc_y - (view_proj[1][1] * plane_y + view_proj[3][1]);
+	let inv_det = 1. / det;
+	Some([(d * rhs_x - b * rhs_y) * inv_det, (a * rhs_y - c * rhs_x) * inv_det])
+}
+
 /// Build a tight orthographic view-projection matrix for the directional sun shadow map
 /// framed to the visible camera frustum over world tile heights `y in [0.0, 1.5]`,
 /// and compute the ideal 1:1 viewport-matched shadow map resolution `[width, height]`.
@@ -1086,5 +1104,20 @@ mod tests {
 
 		assert_eq!(collect_unloaded_visible_variants(&loaded, &cells, GLB_TO_WORLD_SCALE, main_vp, None), vec![0]);
 		assert_eq!(collect_unloaded_visible_variants(&loaded, &cells, GLB_TO_WORLD_SCALE, main_vp, Some(shadow_vp),), vec![0, 2]);
+	}
+
+	#[test]
+	fn screen_px_to_world_xz_roundtrips_iso_view_proj() {
+		let (w, h) = (1280., 720.);
+		let vp = build_iso_ortho_view_proj(w, h, 256., 30f32.to_radians(), 23f32.to_radians(), [400., -200.]);
+		let world = [3.75f32, 0.42f32, -2.15f32];
+		let clip = [
+			vp[0][0] * world[0] + vp[1][0] * world[1] + vp[2][0] * world[2] + vp[3][0],
+			vp[0][1] * world[0] + vp[1][1] * world[1] + vp[2][1] * world[2] + vp[3][1],
+		];
+		let px = [(clip[0] + 1.) * 0.5 * w, (1. - clip[1]) * 0.5 * h];
+		let recovered = screen_px_to_world_xz(vp, w, h, px, world[1]).unwrap();
+		assert!((recovered[0] - world[0]).abs() < 1e-4, "wx mismatch: {} vs {}", recovered[0], world[0]);
+		assert!((recovered[1] - world[2]).abs() < 1e-4, "wz mismatch: {} vs {}", recovered[1], world[2]);
 	}
 }

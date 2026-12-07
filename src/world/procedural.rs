@@ -166,7 +166,7 @@ fn hex_center_f64(q: i32, r: i32) -> (f64, f64) {
 }
 
 #[inline]
-fn world_to_nearest_hex(wx: f64, wz: f64) -> (i32, i32) {
+pub fn world_to_nearest_hex(wx: f64, wz: f64) -> (i32, i32) {
 	let sqrt3 = 3f64.sqrt();
 	let rf = -wz / 1.5;
 	let qf = wx / sqrt3 - 0.5 * rf;

@@ -134,6 +134,10 @@ pub struct CliConfig {
 	/// Headless output PNG path (positional, alternative to --output)
 	#[arg(value_name = "OUT_PATH", conflicts_with = "out_path")]
 	pub out_path_pos: Option<PathBuf>,
+
+	/// Pick and print the world hex tile at screen pixel X,Y (repeatable)
+	#[arg(long = "pick", value_name = "X,Y", value_parser = parse_pan)]
+	pub pick_px: Vec<[f32; 2]>,
 }
 
 impl CliConfig {

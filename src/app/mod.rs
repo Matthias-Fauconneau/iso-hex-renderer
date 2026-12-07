@@ -66,6 +66,15 @@ fn normalize3(v: [f32; 3]) -> [f32; 3] {
 
 fn resolve_effective_renderer_mode(base_mode: RendererMode, tile_px: f32, close_3d_tile_px: f32) -> RendererMode { if close_3d_tile_px > 0. && tile_px >= close_3d_tile_px { RendererMode::Mesh3d } else { base_mode } }
 
+pub struct PickedHexTile {
+	pub q: i32,
+	pub r: i32,
+	pub world_xz: [f32; 2],
+	pub variant_index: Option<usize>,
+	pub variant_name: Option<&'static str>,
+	pub yaw_index: usize,
+}
+
 pub struct App {
 	renderer: HexRenderer,
 	mesh3d_renderer: Option<Mesh3dRenderer>,
@@ -243,6 +252,27 @@ impl App {
 			self.cells = self.mangrove_world.cells().to_vec();
 			self.world_epoch += 1;
 		}
+	}
+
+	/// Map a top-left screen pixel coordinate onto `world_y = plane_y` and resolve the nearest ground hex tile.
+	pub fn view_px_to_tile(&self, width: f32, height: f32, screen_px: [f32; 2], plane_y: f32) -> Option<PickedHexTile> {
+		let w = width.max(1.);
+		let h = height.max(1.);
+		let viewport_scale = h / REF_HEIGHT;
+		let tile_px = REF_TILE_PX * viewport_scale * self.zoom;
+		let effective_mode = self.effective_renderer_mode(tile_px);
+		let pitch = self.renderer.pitch;
+		let view_angle = self.current_view_angle(Instant::now(), effective_mode.has_free_yaw());
+		let screen_camera_offset = rotate_iso(self.camera_offset, view_angle, pitch.sin());
+		let cam_off_px = [screen_camera_offset[0] * viewport_scale * self.zoom, screen_camera_offset[1] * viewport_scale * self.zoom];
+		let vp = crate::renderer::mesh3d::build_iso_ortho_view_proj(w, h, tile_px, pitch, view_angle, cam_off_px);
+		let world_xz = crate::renderer::mesh3d::screen_px_to_world_xz(vp, w, h, screen_px, plane_y)?;
+		let (q, r) = crate::world::world_to_nearest_hex(world_xz[0] as f64, world_xz[1] as f64);
+		let cell = self.cells.iter().find(|c| c.q == q && c.r == r && c.variant_index < crate::renderer::FEATURE_VARIANT_START);
+		let variant_index = cell.map(|c| c.variant_index);
+		let variant_name = variant_index.and_then(|idx| crate::renderer::TILE_VARIANT_DIRS.get(idx).copied());
+		let yaw_index = cell.map_or(0, |c| c.yaw_index);
+		Some(PickedHexTile { q, r, world_xz, variant_index, variant_name, yaw_index })
 	}
 
 	pub(super) fn build_proj_mesh_cells(renderer: &mut HexRenderer, cells: &[HexCell], context: &Context, commands: &mut Commands, yaw_a_idx: usize, yaw_b_idx: usize, use_proj: bool) -> Result<Vec<Mesh3dCell>> {
