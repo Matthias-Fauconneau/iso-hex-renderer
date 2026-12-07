@@ -281,7 +281,55 @@ struct ReceiverMesh {
     ground: Vec<Tri>,
     water: Vec<Tri>,
     ground_verts: Vec<([f64; 3], [f32; 3])>,
+    water_verts: Vec<([f64; 3], [f32; 3])>,
     skirt_verts: Vec<[f64; 3]>,
+}
+
+fn linear_to_srgb(c: f32) -> f32 {
+    let c = c.clamp(0.0, 1.0);
+    if c <= 0.0031308 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+fn read_prim_srgb_colors(
+    doc: &GlbDoc,
+    prim: &serde_json::Value,
+    verts_len: usize,
+) -> Result<Option<Vec<[f32; 3]>>, String> {
+    let attrs = prim.get("attributes");
+    if let Some(mat_idx) = prim.get("material").and_then(|v| v.as_u64()) {
+        if let Some(img) = doc.read_material_base_color_png(mat_idx as usize)? {
+            if let Some(uv_acc) = attrs.and_then(|a| a.get("TEXCOORD_0")).and_then(|v| v.as_u64())
+            {
+                let uvs = doc.read_vec2_f32(uv_acc as usize)?;
+                let (w, h) = img.dimensions();
+                let mut out = Vec::with_capacity(verts_len);
+                for [u, v] in uvs {
+                    let px = (u.clamp(0.0, 1.0) * (w - 1) as f32).round() as u32;
+                    let py = (v.clamp(0.0, 1.0) * (h - 1) as f32).round() as u32;
+                    let p = img.get_pixel(px, py).0;
+                    out.push([
+                        p[0] as f32 / 255.0,
+                        p[1] as f32 / 255.0,
+                        p[2] as f32 / 255.0,
+                    ]);
+                }
+                return Ok(Some(out));
+            }
+        }
+    }
+    if let Some(col_acc) = attrs.and_then(|a| a.get("COLOR_0")).and_then(|v| v.as_u64()) {
+        let cols = doc.read_color0_rgb(col_acc as usize)?;
+        return Ok(Some(
+            cols.into_iter()
+                .map(|c| [linear_to_srgb(c[0]), linear_to_srgb(c[1]), linear_to_srgb(c[2])])
+                .collect(),
+        ));
+    }
+    Ok(None)
 }
 
 fn load_receiver_mesh(path: &Path) -> Result<ReceiverMesh, String> {
@@ -301,6 +349,7 @@ fn load_receiver_mesh(path: &Path) -> Result<ReceiverMesh, String> {
     let mut ground = Vec::new();
     let mut water = Vec::new();
     let mut ground_verts = Vec::new();
+    let mut water_verts = Vec::new();
     let mut skirt_verts = Vec::new();
 
     for mesh in meshes {
@@ -333,12 +382,15 @@ fn load_receiver_mesh(path: &Path) -> Result<ReceiverMesh, String> {
                 }
                 continue;
             }
-            if kind == 0 {
-                if let Some(col_acc) = attrs.and_then(|a| a.get("COLOR_0")).and_then(|v| v.as_u64())
-                {
-                    let cols = doc.read_color0_rgb(col_acc as usize)?;
+            if kind == 0 || kind == 1 {
+                if let Some(cols) = read_prim_srgb_colors(&doc, prim, verts.len())? {
+                    let dst = if kind == 0 {
+                        &mut ground_verts
+                    } else {
+                        &mut water_verts
+                    };
                     for (v, c) in verts.iter().zip(cols.iter()) {
-                        ground_verts.push(([v[0] as f64, v[1] as f64, v[2] as f64], *c));
+                        dst.push(([v[0] as f64, v[1] as f64, v[2] as f64], *c));
                     }
                 }
             }
@@ -364,6 +416,7 @@ fn load_receiver_mesh(path: &Path) -> Result<ReceiverMesh, String> {
         ground,
         water,
         ground_verts,
+        water_verts,
         skirt_verts,
     })
 }
@@ -418,6 +471,56 @@ fn sample_profile(segs: &[(f64, f64, f64, f64)], h_inner: f64) -> Option<Vec<f64
         ys.push(best?);
     }
     Some(ys)
+}
+
+fn sample_edge_color(
+    verts: &[([f64; 3], [f32; 3])],
+    e: usize,
+    max_t: f64,
+) -> Option<[f32; 3]> {
+    if verts.is_empty() {
+        return None;
+    }
+    let (nx, nz, tx, tz) = edge_vector(e);
+    let (mut sr, mut sg, mut sb, mut cnt) = (0.0f64, 0.0f64, 0.0f64, 0usize);
+    for &(pos, col) in verts {
+        let d = (pos[0] * nx + pos[2] * nz - APOTHEM).abs();
+        let t = (pos[0] * tx + pos[2] * tz).abs();
+        if d <= 0.03 && t <= max_t {
+            sr += col[0] as f64;
+            sg += col[1] as f64;
+            sb += col[2] as f64;
+            cnt += 1;
+        }
+    }
+    if cnt == 0 {
+        None
+    } else {
+        let inv = 1.0 / cnt as f64;
+        Some([(sr * inv) as f32, (sg * inv) as f32, (sb * inv) as f32])
+    }
+}
+
+fn check_edge_colors(
+    colors: &[(String, usize, [f32; 3])],
+    label: &str,
+    tol: f32,
+    errors: &mut Vec<String>,
+) {
+    let Some((ref_name, ref_e, ref_col)) = colors.first() else {
+        return;
+    };
+    for (name, e, col) in colors {
+        let diff = (col[0] - ref_col[0])
+            .abs()
+            .max((col[1] - ref_col[1]).abs())
+            .max((col[2] - ref_col[2]).abs());
+        if diff > tol {
+            errors.push(format!(
+                "{name} edge {e}: {label} color mismatch vs {ref_name} edge {ref_e} (max_diff={diff:.4} > {tol})"
+            ));
+        }
+    }
 }
 
 fn point_in_tri_xz(px: f64, pz: f64, tri: &Tri, eps: f64) -> bool {
@@ -558,6 +661,8 @@ pub fn assert_directory_seamless(
     let mut water_edges = 0usize;
     let mut skirt_checks: Vec<(String, Vec<[f64; 3]>)> = Vec::new();
     let mut land_edge_colors: Vec<(String, usize, [f32; 3])> = Vec::new();
+    let mut river_water_colors: Vec<(String, usize, [f32; 3])> = Vec::new();
+    let mut coast_water_colors: Vec<(String, usize, [f32; 3])> = Vec::new();
 
     for spec in &specs {
         let name = spec
@@ -591,6 +696,9 @@ pub fn assert_directory_seamless(
                 };
                 water_edges += 1;
                 water_ys.extend(w_prof);
+                if let Some(col) = sample_edge_color(&mesh.water_verts, e, 0.6) {
+                    coast_water_colors.push((name.clone(), e, col));
+                }
             }
             check_interior_coverage(&w_tris, "receiver_water", &name, EDGE_MARGIN, &mut errors);
             continue;
@@ -641,27 +749,8 @@ pub fn assert_directory_seamless(
                 }
             } else if !is_river && !is_coast_water {
                 land_profiles.push((name.clone(), e, g_vals));
-                if !mesh.ground_verts.is_empty() {
-                    let (nx, nz, tx, tz) = edge_vector(e);
-                    let (mut sr, mut sg, mut sb, mut cnt) = (0.0f64, 0.0f64, 0.0f64, 0usize);
-                    for &(pos, col) in &mesh.ground_verts {
-                        let d = (pos[0] * nx + pos[2] * nz - APOTHEM).abs();
-                        let t = (pos[0] * tx + pos[2] * tz).abs();
-                        if d <= 0.02 && t <= h_inner {
-                            sr += col[0] as f64;
-                            sg += col[1] as f64;
-                            sb += col[2] as f64;
-                            cnt += 1;
-                        }
-                    }
-                    if cnt > 0 {
-                        let inv = 1.0 / cnt as f64;
-                        land_edge_colors.push((
-                            name.clone(),
-                            e,
-                            [(sr * inv) as f32, (sg * inv) as f32, (sb * inv) as f32],
-                        ));
-                    }
+                if let Some(col) = sample_edge_color(&mesh.ground_verts, e, h_inner) {
+                    land_edge_colors.push((name.clone(), e, col));
                 }
                 if !w_segs.is_empty() {
                     errors.push(format!(
@@ -681,6 +770,9 @@ pub fn assert_directory_seamless(
                     for (_, ya, _, yb) in w_segs {
                         river_water_ys.push(ya);
                         river_water_ys.push(yb);
+                    }
+                    if let Some(col) = sample_edge_color(&mesh.water_verts, e, 0.6) {
+                        river_water_colors.push((name.clone(), e, col));
                     }
                 }
             } else if is_coast_water {
@@ -710,6 +802,9 @@ pub fn assert_directory_seamless(
                     for (_, ya, _, yb) in w_segs {
                         water_ys.push(ya);
                         water_ys.push(yb);
+                    }
+                    if let Some(col) = sample_edge_color(&mesh.water_verts, e, 0.6) {
+                        coast_water_colors.push((name.clone(), e, col));
                     }
                 }
             }
@@ -793,20 +888,9 @@ pub fn assert_directory_seamless(
         }
     }
 
-    if let Some((ref_name, ref_e, ref_col)) = land_edge_colors.first() {
-        let color_tol = 0.02f32;
-        for (name, e, col) in &land_edge_colors {
-            let diff = (col[0] - ref_col[0])
-                .abs()
-                .max((col[1] - ref_col[1]).abs())
-                .max((col[2] - ref_col[2]).abs());
-            if diff > color_tol {
-                errors.push(format!(
-                    "{name} edge {e}: land rim color mismatch vs {ref_name} edge {ref_e} (max_diff={diff:.4} > {color_tol})"
-                ));
-            }
-        }
-    }
+    check_edge_colors(&land_edge_colors, "land rim", 0.03, &mut errors);
+    check_edge_colors(&river_water_colors, "river water", 0.035, &mut errors);
+    check_edge_colors(&coast_water_colors, "coast water", 0.035, &mut errors);
 
     let mut max_river_diff = 0.0f64;
     if let Some((ref_name, ref_e, ref_river)) = river_profiles.first() {
