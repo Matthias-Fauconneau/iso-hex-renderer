@@ -5,7 +5,7 @@ Guidelines and invariants for writing procedural `.ulam` hex tile families (`ula
 ## 1. Geometry & Edge Profile Continuity
 
 - **Pin boundary height profiles & avoid `L-W` corner pinches**:
-  - **Land edges**: Pin inactive edges and corners to `GROUND_Y` via `dual_land_lock(...)`. On edges ending at a `W` corner, use a sufficiently wide inset (`inset_a/b = 2.55` in `dual_edge_land_dist`) so `L-W` corners taper smoothly into the coastal bank instead of pinching out into sharp corner teeth (keep the mirrored `dual_blob_height` in `src/world/procedural.rs` in sync for mangrove placement).
+  - **Land edges**: Pin inactive edges and corners to `GROUND_Y` via `dual_land_lock(...)`. On edges ending at a `W` corner, use a sufficiently wide inset (`inset_a/b = 2.55` in `dual_edge_land_dist`) so `L-W` corners taper smoothly into the coastal bank instead of pinching out into sharp corner teeth (keep the mirrored `dual_blob_height` in `src/world/procedural.rs` in sync for mangrove placement). Keep `d_water = max_f(0.0, min_f(de_min, dv_min))` with zero offset on `dv_min` so `L-W` edges (`de_min`-dominated) and `L-L` corner-nick edges (`dv_min`-dominated) share the exact same distance profile across the inset.
   - **River/coast edges**: Ensure any interior meander or undulation vanishes before the hex rim (`rim_t = smoothstep(0.62, 0.90, hn)`, `edge_blend = smoothstep(0.68, 0.92, hn)`) so adjacent tiles share an identical cross-section.
 - **Smooth raw hex-grid water masks**:
   - `ProceduralWorld::is_water` applies 2 passes of `smooth_water_step` to prune 1-hex islands/peninsulas, 1-hex pockets, and 1-hex bridges/channels before resolving tile variants.
