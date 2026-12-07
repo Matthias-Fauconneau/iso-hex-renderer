@@ -2,11 +2,12 @@ struct WaterPlaneUniforms {
     view_proj: mat4x4<f32>,
     glb_to_world: f32,
     use_world_y_depth: u32,
-    _pad0: u32,
+    sin_pitch: f32,
     _pad1: u32,
 };
 
 @group(0) @binding(0) var<uniform> u: WaterPlaneUniforms;
+@group(0) @binding(1) var terrain_depth: texture_depth_2d;
 
 struct InstanceInput {
     @location(0) world_pos: vec3<f32>,
@@ -87,11 +88,30 @@ struct FragmentOutput {
 @fragment
 fn fs_main(in: VertexOutput) -> FragmentOutput {
     var out: FragmentOutput;
-    out.color = vec4<f32>(0.04, 0.22, 0.28, 0.60);
-    if (u.use_world_y_depth != 0u) {
-        out.depth = clamp(0.5 - in.world_y * 0.1, 0.0, 0.9999);
+    let water_z = select(in.clip_pos.z, clamp(0.5 - in.world_y * 0.1, 0.0, 0.9999), u.use_world_y_depth != 0u);
+    out.depth = water_z;
+
+    let dim = vec2<i32>(textureDimensions(terrain_depth));
+    let px = clamp(vec2<i32>(in.clip_pos.xy), vec2<i32>(0), dim - vec2<i32>(1));
+    let terrain_z = textureLoad(terrain_depth, px, 0);
+
+    var ray_depth = 0.0;
+    if (terrain_z >= 0.9999) {
+        ray_depth = 0.12;
+    } else if (u.use_world_y_depth != 0u) {
+        let vertical_depth = max((terrain_z - water_z) * 10.0, 0.0);
+        ray_depth = vertical_depth / max(u.sin_pitch, 0.01);
     } else {
-        out.depth = in.clip_pos.z;
+        ray_depth = max((terrain_z - water_z) * 100.0, 0.0);
     }
+    ray_depth = min(ray_depth, 0.25);
+
+    let color_t = 1.0 - exp(-ray_depth * 22.0);
+    let alpha_t = 1.0 - exp(-ray_depth * 22.0);
+    let shallow_rgb = vec3<f32>(0.08, 0.34, 0.38);
+    let deep_rgb = vec3<f32>(0.02, 0.15, 0.22);
+    let rgb = mix(shallow_rgb, deep_rgb, color_t);
+    let alpha = mix(0.14, 0.80, alpha_t);
+    out.color = vec4<f32>(rgb, alpha);
     return out;
 }

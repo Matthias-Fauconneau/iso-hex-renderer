@@ -11,15 +11,15 @@ use ui::{
 	},
 };
 use vulkano::{
-	buffer::{Buffer, BufferCreateInfo, IndexBuffer}, command_buffer::{CopyBufferToImageInfo, RenderingAttachmentInfo, RenderingInfo},
+	buffer::{Buffer, BufferCreateInfo, IndexBuffer}, command_buffer::{CopyBufferToImageInfo, CopyImageInfo, RenderingAttachmentInfo, RenderingInfo},
 	descriptor_set::{DescriptorSet, layout::{DescriptorSetLayout, DescriptorSetLayoutBinding, DescriptorSetLayoutCreateInfo, DescriptorType}}, device::Device,
-	image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo, SamplerMipmapMode}, memory::allocator::{AllocationCreateInfo, MemoryTypeFilter},
+	image::{ImageAspects, sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo, SamplerMipmapMode}, view::ImageViewCreateInfo}, memory::allocator::{AllocationCreateInfo, MemoryTypeFilter},
 	pipeline::{
 		ComputePipeline, DynamicState, GraphicsPipeline, PipelineBindPoint, PipelineLayout, PipelineShaderStageCreateInfo, compute::ComputePipelineCreateInfo,
 		graphics::{
-			GraphicsPipelineCreateInfo, color_blend::{AttachmentBlend, BlendFactor, BlendOp, ColorBlendAttachmentState, ColorBlendState}, depth_stencil::{CompareOp, DepthState, DepthStencilState},
-			input_assembly::{InputAssemblyState, PrimitiveTopology}, multisample::MultisampleState, rasterization::{CullMode, RasterizationState}, subpass::PipelineRenderingCreateInfo,
-			vertex_input::{VertexDefinition, VertexInputState}, viewport::Viewport,
+			GraphicsPipelineCreateInfo, color_blend::{AttachmentBlend, BlendFactor, BlendOp, ColorBlendAttachmentState, ColorBlendState},
+			depth_stencil::{CompareOp, DepthState, DepthStencilState, StencilOp, StencilOpState, StencilOps, StencilState}, input_assembly::{InputAssemblyState, PrimitiveTopology}, multisample::MultisampleState,
+			rasterization::{CullMode, RasterizationState}, subpass::PipelineRenderingCreateInfo, vertex_input::{VertexDefinition, VertexInputState}, viewport::Viewport,
 		},
 		layout::{PipelineLayoutCreateInfo, PushConstantRange},
 	},
@@ -523,7 +523,7 @@ pub struct WaterPlaneUniforms {
 	pub view_proj: [[f32; 4]; 4],
 	pub glb_to_world: f32,
 	pub use_world_y_depth: u32,
-	pub _pad0: u32,
+	pub sin_pitch: f32,
 	pub _pad1: u32,
 }
 
@@ -554,6 +554,7 @@ pub struct HexRenderer {
 	shadow_buffer: RefCell<Arc<ImageView>>,
 	dummy_depth: Arc<ImageView>,
 	depth_buffer: RefCell<Option<Arc<ImageView>>>,
+	water_depth_copy: RefCell<Option<Arc<ImageView>>>,
 	scatter_buffers: RefCell<Option<ScatterBuffers>>,
 	cached_shadow_set1: RefCell<Option<(u64, Arc<DescriptorSet>)>>,
 	cached_hex_set1: RefCell<Option<((u64, usize), Arc<DescriptorSet>)>>,
@@ -778,7 +779,7 @@ impl HexRenderer {
 			depth_stencil_state: Some(&DepthStencilState { depth: Some(DepthState { write_enable: true, compare_op: CompareOp::LessOrEqual }), ..default() }),
 			color_blend_state: Some(&ColorBlendState { attachments: &[ColorBlendAttachmentState { blend: Some(AttachmentBlend::alpha()), ..default() }], ..default() }),
 			dynamic_state: &[DynamicState::Viewport],
-			subpass: Some((&PipelineRenderingCreateInfo { color_attachment_formats: &[Some(context.format)], depth_attachment_format: Some(Format::D32_SFLOAT), ..default() }).into()),
+			subpass: Some((&PipelineRenderingCreateInfo { color_attachment_formats: &[Some(context.format)], depth_attachment_format: Some(Format::D32_SFLOAT_S8_UINT), stencil_attachment_format: Some(Format::D32_SFLOAT_S8_UINT), ..default() }).into()),
 			..GraphicsPipelineCreateInfo::new(&hex_layout)
 		})?;
 
@@ -843,11 +844,20 @@ impl HexRenderer {
 		let water_fs = water_module.entry_point("fs_main").unwrap();
 		let water_stages = [PipelineShaderStageCreateInfo::new(&water_vs), PipelineShaderStageCreateInfo::new(&water_fs)];
 		let water_set0 = DescriptorSetLayout::new(device, &DescriptorSetLayoutCreateInfo {
-			bindings: &[DescriptorSetLayoutBinding { binding: 0, stages: ShaderStages::VERTEX | ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::UniformBuffer) }],
+			bindings: &[
+				DescriptorSetLayoutBinding { binding: 0, stages: ShaderStages::VERTEX | ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::UniformBuffer) },
+				DescriptorSetLayoutBinding { binding: 1, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
+			],
 			..default()
 		})?;
 		let water_layout = PipelineLayout::new(device, &PipelineLayoutCreateInfo { set_layouts: &[&water_set0], push_constant_ranges: &[] as &[PushConstantRange], ..default() })?;
 		let water_vi = [WaterPlaneInstance::per_instance()].definition(&water_vs)?;
+		let water_stencil = StencilOpState {
+			ops: StencilOps { fail_op: StencilOp::Keep, pass_op: StencilOp::Replace, depth_fail_op: StencilOp::Keep, compare_op: CompareOp::NotEqual },
+			compare_mask: 0xff,
+			write_mask: 0xff,
+			reference: 1,
+		};
 		let water_pipeline = GraphicsPipeline::new(device, None, &GraphicsPipelineCreateInfo {
 			stages: &water_stages,
 			vertex_input_state: Some(&water_vi),
@@ -855,10 +865,10 @@ impl HexRenderer {
 			viewport_state: Some(&default()),
 			rasterization_state: Some(&RasterizationState { cull_mode: CullMode::None, ..default() }),
 			multisample_state: Some(&MultisampleState::default()),
-			depth_stencil_state: Some(&DepthStencilState { depth: Some(DepthState { write_enable: true, compare_op: CompareOp::Less }), ..default() }),
+			depth_stencil_state: Some(&DepthStencilState { depth: Some(DepthState { write_enable: true, compare_op: CompareOp::Less }), stencil: Some(StencilState { front: water_stencil, back: water_stencil }), ..default() }),
 			color_blend_state: Some(&ColorBlendState { attachments: &[ColorBlendAttachmentState { blend: Some(AttachmentBlend::alpha()), ..default() }], ..default() }),
 			dynamic_state: &[DynamicState::Viewport],
-			subpass: Some((&PipelineRenderingCreateInfo { color_attachment_formats: &[Some(context.format)], depth_attachment_format: Some(Format::D32_SFLOAT), ..default() }).into()),
+			subpass: Some((&PipelineRenderingCreateInfo { color_attachment_formats: &[Some(context.format)], depth_attachment_format: Some(Format::D32_SFLOAT_S8_UINT), stencil_attachment_format: Some(Format::D32_SFLOAT_S8_UINT), ..default() }).into()),
 			..GraphicsPipelineCreateInfo::new(&water_layout)
 		})?;
 
@@ -984,6 +994,7 @@ impl HexRenderer {
 			shadow_buffer,
 			dummy_depth,
 			depth_buffer: RefCell::new(None),
+			water_depth_copy: RefCell::new(None),
 			scatter_buffers: RefCell::new(None),
 			cached_shadow_set1: RefCell::new(None),
 			cached_hex_set1: RefCell::new(None),
@@ -1294,7 +1305,7 @@ impl HexRenderer {
 			if needs_new {
 				let depth_img = Image::new(
 					&context.memory_allocator,
-					&ImageCreateInfo { image_type: ImageType::Dim2d, format: Format::D32_SFLOAT, extent, usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT, ..default() },
+					&ImageCreateInfo { image_type: ImageType::Dim2d, format: Format::D32_SFLOAT_S8_UINT, extent, usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT | ImageUsage::TRANSFER_SRC, ..default() },
 					&default(),
 				)?;
 				*slot = Some(ImageView::new_default(&depth_img)?);
@@ -1341,7 +1352,8 @@ impl HexRenderer {
 					clear_value: Some([0.04f32, 0.06, 0.08, 1.].into()),
 					..RenderingAttachmentInfo::new(target)
 				})],
-				depth_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Clear, store_op: AttachmentStoreOp::Store, clear_value: Some(1f32.into()), ..RenderingAttachmentInfo::new(depth_view) }),
+				depth_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Clear, store_op: AttachmentStoreOp::Store, clear_value: Some(1f32.into()), ..RenderingAttachmentInfo::new(depth_view.clone()) }),
+				stencil_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Clear, store_op: AttachmentStoreOp::Store, clear_value: Some(0u32.into()), ..RenderingAttachmentInfo::new(depth_view) }),
 				..default()
 			})?
 			.set_viewport(0, [Viewport { offset: [0., h], extent: [w, -h], ..default() }].into_iter().collect())?
@@ -1459,15 +1471,39 @@ impl HexRenderer {
 		}
 		let extent = target.image().extent();
 		let [w, h, _] = extent.map(|v| v as f32);
+		let depth_extent = depth_view.image().extent();
+		let copy_view = {
+			let mut slot = self.water_depth_copy.borrow_mut();
+			if slot.as_ref().is_none_or(|v| v.image().extent() != depth_extent) {
+				let img = Image::new(
+					&context.memory_allocator,
+					&ImageCreateInfo { image_type: ImageType::Dim2d, format: Format::D32_SFLOAT_S8_UINT, extent: depth_extent, usage: ImageUsage::TRANSFER_DST | ImageUsage::SAMPLED, ..default() },
+					&default(),
+				)?;
+				let mut view_info = ImageViewCreateInfo::from_image(&img);
+				view_info.subresource_range.aspects = ImageAspects::DEPTH;
+				*slot = Some(ImageView::new(&img, &view_info)?);
+			}
+			slot.as_ref().unwrap().clone()
+		};
+		commands.copy_image(CopyImageInfo::new(depth_view.image().clone(), copy_view.image().clone()))?;
+
 		let u_buf = from_iter(context, BufferUsage::UNIFORM_BUFFER, [*uniforms])?;
 		let u_info = DescriptorBufferInfo { buffer: Some(u_buf.buffer()), offset: u_buf.offset(), range: None };
-		let set0 = DescriptorSet::new(&context.descriptor_set_allocator, &self.water_pipeline.layout().set_layouts()[0], &[WriteDescriptorSet::buffer(0, &u_info)], &[])?;
+		let depth_info = DescriptorImageInfo { image_view: Some(&copy_view), ..default() };
+		let set0 = DescriptorSet::new(
+			&context.descriptor_set_allocator,
+			&self.water_pipeline.layout().set_layouts()[0],
+			&[WriteDescriptorSet::buffer(0, &u_info), WriteDescriptorSet::image(1, &depth_info)],
+			&[],
+		)?;
 		let inst_vb = from_slice(context, BufferUsage::VERTEX_BUFFER, instances)?;
 
 		commands
 			.begin_rendering(RenderingInfo {
 				color_attachments: vec![Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Load, store_op: AttachmentStoreOp::Store, ..RenderingAttachmentInfo::new(target) })],
-				depth_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Load, store_op: AttachmentStoreOp::DontCare, ..RenderingAttachmentInfo::new(depth_view) }),
+				depth_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Load, store_op: AttachmentStoreOp::DontCare, ..RenderingAttachmentInfo::new(depth_view.clone()) }),
+				stencil_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Load, store_op: AttachmentStoreOp::DontCare, ..RenderingAttachmentInfo::new(depth_view) }),
 				..default()
 			})?
 			.set_viewport(0, [Viewport { offset: [0., h], extent: [w, -h], min_depth: 0., max_depth: 1. }].into_iter().collect())?

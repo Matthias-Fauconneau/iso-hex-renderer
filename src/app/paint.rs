@@ -220,7 +220,7 @@ impl App {
 		mesh3d.render(context, commands, target.clone(), &uniforms, shadow_size, &mesh_cells, scene_key, caster_shadow_buf.as_ref(), proj_tex_descs, Some(&biome_view), decal_buf, decal_idx_buf)?;
 		if !use_source_3d {
 			if let Some(depth_view) = mesh3d.depth_view() {
-				let water_uniforms = WaterPlaneUniforms { view_proj, glb_to_world: GLB_TO_WORLD_SCALE, use_world_y_depth: 0, _pad0: 0, _pad1: 0 };
+				let water_uniforms = WaterPlaneUniforms { view_proj, glb_to_world: GLB_TO_WORLD_SCALE, use_world_y_depth: 0, sin_pitch: frame.sin, _pad1: 0 };
 				let water_instances = build_water_instances(&self.renderer, &self.cells);
 				self.renderer.render_water_planes(context, commands, target, depth_view, &water_uniforms, &water_instances)?;
 			}
@@ -298,10 +298,11 @@ impl App {
 		impostor.render(context, commands, target.clone(), &imp_uniforms, shadow_size, &mesh_cells, scene_key, caster_shadow_buf.as_ref(), proj_tex_descs, Some(&biome_view), decal_buf, decal_idx_buf)?;
 		let impostor_depth = impostor.depth_view();
 		if let Some(ref depth_view) = impostor_depth {
-			let water_uniforms = WaterPlaneUniforms { view_proj, glb_to_world: GLB_TO_WORLD_SCALE, use_world_y_depth: 0, _pad0: 0, _pad1: 0 };
+			let water_uniforms = WaterPlaneUniforms { view_proj, glb_to_world: GLB_TO_WORLD_SCALE, use_world_y_depth: 0, sin_pitch: frame.sin, _pad1: 0 };
 			let water_instances = build_water_instances(&self.renderer, &self.cells);
 			self.renderer.render_water_planes(context, commands, target.clone(), depth_view.clone(), &water_uniforms, &water_instances)?;
 		}
+		let impostor_depth = impostor.depth_sampled_view();
 
 		// Select scatter mip level from screen tile size (cap at 512px/tile when zoomed in).
 		// Bump mip by +1 while rotating to cut foliage point count by ~4x during transitions.
@@ -527,7 +528,7 @@ impl App {
 		self.renderer.render(context, commands, target.clone(), &frame.shadow_uniforms, &shadow_casters, frame.caster_shadow_size, &tile_uniforms, &tiles)?;
 		if let Some(depth_view) = self.renderer.depth_view() {
 			let view_proj = build_iso_ortho_view_proj(frame.width, frame.height, frame.tile_px, frame.pitch, frame.view_angle, frame.cam_off_px);
-			let water_uniforms = WaterPlaneUniforms { view_proj, glb_to_world: GLB_TO_WORLD_SCALE, use_world_y_depth: 1, _pad0: 0, _pad1: 0 };
+			let water_uniforms = WaterPlaneUniforms { view_proj, glb_to_world: GLB_TO_WORLD_SCALE, use_world_y_depth: 1, sin_pitch: frame.sin, _pad1: 0 };
 			let water_instances = build_water_instances(&self.renderer, &self.cells);
 			self.renderer.render_water_planes(context, commands, target, depth_view, &water_uniforms, &water_instances)?;
 		}

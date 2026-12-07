@@ -11,7 +11,7 @@ use ui::{
 use vulkano::{
 	buffer::{Buffer, BufferCreateInfo, IndexBuffer}, command_buffer::{CopyBufferToImageInfo, DrawIndexedIndirectCommand, RenderingAttachmentInfo, RenderingInfo},
 	descriptor_set::{DescriptorSet, layout::{DescriptorSetLayout, DescriptorSetLayoutBinding, DescriptorSetLayoutCreateInfo, DescriptorType}}, device::Device,
-	image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo, SamplerMipmapMode}, memory::allocator::{AllocationCreateInfo, MemoryTypeFilter},
+	image::{ImageAspects, sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo, SamplerMipmapMode}, view::ImageViewCreateInfo}, memory::allocator::{AllocationCreateInfo, MemoryTypeFilter},
 	pipeline::{
 		DynamicState, GraphicsPipeline, PipelineBindPoint, PipelineLayout, PipelineShaderStageCreateInfo,
 		graphics::{
@@ -28,7 +28,7 @@ use super::{MAX_SHADOW_MAP_SIZE, MIN_SHADOW_MAP_SIZE, TILE_VARIANT_DIRS, snap_sh
 
 shader!(mesh3d);
 /// `.glb` tiles have center-to-side = 6.0 (width = 12.0), while world hex width is sqrt(3).
-pub const GLB_TO_WORLD_SCALE: f32 = 1.7320508075688772 / 12.;
+pub const GLB_TO_WORLD_SCALE: f32 = std::f32::consts::SQRT_3 / 12.;
 
 /// Conservative GLB-space AABB used to test visibility before a variant's `.glb` is loaded.
 const UNLOADED_VARIANT_BOUNDS_MIN: [f32; 3] = [-8., -4., -8.];
@@ -156,6 +156,7 @@ pub struct Mesh3dRenderer {
 	proj_linear_sampler: Arc<Sampler>,
 	white_view: Arc<ImageView>,
 	depth_buffer: RefCell<Option<Arc<ImageView>>>,
+	depth_sampled_view: RefCell<Option<Arc<ImageView>>>,
 	cached_shadow_key: RefCell<Option<([[f32; 4]; 4], [u32; 2], u64)>>,
 	cached_set1: RefCell<Option<CachedSet1>>,
 	glb_root: PathBuf,
@@ -427,7 +428,13 @@ fn build_pipeline(device: &Arc<Device>, layout: &Arc<PipelineLayout>, stages: &[
 	let color_formats = [color_format];
 	let color_attachments = [ColorBlendAttachmentState::default()];
 	let color_blend_state = color_format.map(|_| ColorBlendState { attachments: &color_attachments, ..default() });
-	let subpass = PipelineRenderingCreateInfo { color_attachment_formats: if color_format.is_some() { &color_formats } else { &[] }, depth_attachment_format: Some(Format::D32_SFLOAT), ..default() };
+	let depth_format = if color_format.is_some() { Format::D32_SFLOAT_S8_UINT } else { Format::D32_SFLOAT };
+	let subpass = PipelineRenderingCreateInfo {
+		color_attachment_formats: if color_format.is_some() { &color_formats } else { &[] },
+		depth_attachment_format: Some(depth_format),
+		stencil_attachment_format: color_format.map(|_| Format::D32_SFLOAT_S8_UINT),
+		..default()
+	};
 
 	Ok(GraphicsPipeline::new(device, None, &GraphicsPipelineCreateInfo {
 		stages,
@@ -648,6 +655,7 @@ impl Mesh3dRenderer {
 			proj_linear_sampler,
 			white_view: white_view.clone(),
 			depth_buffer: RefCell::new(None),
+			depth_sampled_view: RefCell::new(None),
 			cached_shadow_key: RefCell::new(None),
 			cached_set1: RefCell::new(None),
 			glb_root,
@@ -717,6 +725,8 @@ impl Mesh3dRenderer {
 	}
 
 	pub fn depth_view(&self) -> Option<Arc<ImageView>> { self.depth_buffer.borrow().clone() }
+
+	pub fn depth_sampled_view(&self) -> Option<Arc<ImageView>> { self.depth_sampled_view.borrow().clone() }
 
 	fn build_culled_instances(&self, context: &Context, cells: &[Mesh3dCell], glb_to_world: f32, view_proj: [[f32; 4]; 4]) -> Result<(Option<Subbuffer<[Mesh3dInstance]>>, Vec<(usize, u32, u32)>)> {
 		let mut buckets: Vec<Vec<(f32, Mesh3dInstance)>> = vec![Vec::new(); self.variants.len()];
@@ -864,10 +874,13 @@ impl Mesh3dRenderer {
 			if slot.as_ref().is_none_or(|v| v.image().extent() != extent) {
 				let depth_img = Image::new(
 					&context.memory_allocator,
-					&ImageCreateInfo { image_type: ImageType::Dim2d, format: Format::D32_SFLOAT, extent, usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT | ImageUsage::SAMPLED, ..default() },
+					&ImageCreateInfo { image_type: ImageType::Dim2d, format: Format::D32_SFLOAT_S8_UINT, extent, usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT | ImageUsage::SAMPLED | ImageUsage::TRANSFER_SRC, ..default() },
 					&default(),
 				)?;
 				*slot = Some(ImageView::new_default(&depth_img)?);
+				let mut sampled_info = ImageViewCreateInfo::from_image(&depth_img);
+				sampled_info.subresource_range.aspects = ImageAspects::DEPTH;
+				*self.depth_sampled_view.borrow_mut() = Some(ImageView::new(&depth_img, &sampled_info)?);
 			}
 			slot.as_ref().unwrap().clone()
 		};
@@ -926,7 +939,8 @@ impl Mesh3dRenderer {
 					clear_value: Some([0.04f32, 0.06, 0.08, 1.].into()),
 					..RenderingAttachmentInfo::new(target)
 				})],
-				depth_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Clear, store_op: AttachmentStoreOp::Store, clear_value: Some(1f32.into()), ..RenderingAttachmentInfo::new(depth_view) }),
+				depth_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Clear, store_op: AttachmentStoreOp::Store, clear_value: Some(1f32.into()), ..RenderingAttachmentInfo::new(depth_view.clone()) }),
+				stencil_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Clear, store_op: AttachmentStoreOp::Store, clear_value: Some(0u32.into()), ..RenderingAttachmentInfo::new(depth_view) }),
 				..default()
 			})?
 			.set_viewport(0, [Viewport { offset: [0., h], extent: [w, -h], ..default() }].into_iter().collect())?;
