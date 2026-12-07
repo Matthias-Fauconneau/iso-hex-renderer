@@ -1,8 +1,14 @@
 use std::path::{Path, PathBuf};
 
 use clap::Args;
+use serde_json::json;
 
-use crate::{assert_seamless::assert_directory_seamless, glb::{collect_glb_files, count_glb_triangles, format_bytes, prune_empty_primitives, resolve_glb_opt, run_glb_opt}};
+use crate::{
+	assert_seamless::assert_directory_seamless,
+	glb::{GlbDoc, collect_glb_files, count_glb_triangles, format_bytes, prune_empty_primitives, remap_accessors_and_repack_bin, resolve_glb_opt, run_glb_opt},
+};
+
+fn parse_glob_pattern(value: &str) -> Result<glob::Pattern, String> { glob::Pattern::new(value).map_err(|e| format!("Invalid glob pattern '{value}': {e}")) }
 
 #[derive(Args, Debug, Clone)]
 pub struct Optimize3dArgs {
@@ -25,6 +31,14 @@ pub struct Optimize3dArgs {
 	#[arg(long)]
 	pub no_preserve_colors: bool,
 
+	/// Ignore primitives whose material name matches any of these globs (pass `--ignore-material=` to disable)
+	#[arg(long = "ignore-material", value_name = "GLOB", value_delimiter = ',', default_value = "*_water", value_parser = parse_glob_pattern)]
+	pub ignore_materials: Vec<glob::Pattern>,
+
+	/// Maximum allowed vertical deviation (in GLB units) when fitting a plane to ignored water primitives
+	#[arg(long, default_value_t = 0.15)]
+	pub max_plane_error: f64,
+
 	/// Path to glb-opt binary (default: auto-detect)
 	#[arg(long)]
 	pub glb_opt: Option<String>,
@@ -38,15 +52,229 @@ pub struct Optimize3dArgs {
 	pub dry_run: bool,
 }
 
-fn optimize_one(src: &Path, dst: &Path, glb_opt: &str, ratio: f64, error: f64, preserve_colors: bool, force: bool, dry_run: bool) -> Result<(usize, usize, u64, u64, bool), String> {
+#[derive(Debug, Clone, Copy)]
+struct WaterPlane {
+	a: f64,
+	b: f64,
+	c: f64,
+	max_error: f64,
+	rms_error: f64,
+}
+
+fn should_ignore_material(mat_name: Option<&str>, ignore_globs: &[glob::Pattern]) -> bool {
+	let Some(name) = mat_name else {
+		return false;
+	};
+	ignore_globs.iter().any(|pat| !pat.as_str().is_empty() && pat.matches(name))
+}
+
+/// Fit `y = a*x + b*z + c` to `points` via least squares, returning `(plane, max_err, rms_err)`.
+fn fit_water_plane(points: &[[f32; 3]]) -> WaterPlane {
+	let n = points.len() as f64;
+	let (mut sxx, mut sxz, mut sx, mut szz, mut sz) = (0.0, 0.0, 0.0, 0.0, 0.0);
+	let (mut sxy, mut szy, mut sy) = (0.0, 0.0, 0.0);
+	for &[x, y, z] in points {
+		let (x, y, z) = (x as f64, y as f64, z as f64);
+		sxx += x * x;
+		sxz += x * z;
+		sx += x;
+		szz += z * z;
+		sz += z;
+		sxy += x * y;
+		szy += z * y;
+		sy += y;
+	}
+
+	let (a, b, c) = solve_3x3([[sxx, sxz, sx], [sxz, szz, sz], [sx, sz, n]], [sxy, szy, sy]).unwrap_or((0.0, 0.0, sy / n.max(1.0)));
+
+	let mut max_error = 0.0f64;
+	let mut sq_sum = 0.0f64;
+	for &[x, y, z] in points {
+		let pred = a * (x as f64) + b * (z as f64) + c;
+		let err = ((y as f64) - pred).abs();
+		max_error = max_error.max(err);
+		sq_sum += err * err;
+	}
+	let rms_error = (sq_sum / n.max(1.0)).sqrt();
+	WaterPlane { a, b, c, max_error, rms_error }
+}
+
+fn solve_3x3(mut m: [[f64; 3]; 3], mut rhs: [f64; 3]) -> Option<(f64, f64, f64)> {
+	for col in 0..3 {
+		let mut piv = col;
+		let mut best = m[col][col].abs();
+		for r in (col + 1)..3 {
+			let v = m[r][col].abs();
+			if v > best {
+				best = v;
+				piv = r;
+			}
+		}
+		if best < 1e-12 {
+			return None;
+		}
+		if piv != col {
+			m.swap(col, piv);
+			rhs.swap(col, piv);
+		}
+		let diag = m[col][col];
+		for r in (col + 1)..3 {
+			let f = m[r][col] / diag;
+			for c in col..3 {
+				m[r][c] -= f * m[col][c];
+			}
+			rhs[r] -= f * rhs[col];
+		}
+	}
+	let x2 = rhs[2] / m[2][2];
+	let x1 = (rhs[1] - m[1][2] * x2) / m[1][1];
+	let x0 = (rhs[0] - m[0][1] * x1 - m[0][2] * x2) / m[0][0];
+	Some((x0, x1, x2))
+}
+
+fn filter_visible_water_verts(water_verts: &[[f32; 3]], ground_verts: &[[f32; 3]]) -> Vec<[f32; 3]> {
+	if ground_verts.is_empty() {
+		return water_verts.to_vec();
+	}
+	// Spatial grid over XZ so nearest-ground-vertex lookup is O(1) per water vertex.
+	const CELL: f32 = 0.5;
+	let mut grid: std::collections::HashMap<(i32, i32), Vec<[f32; 3]>> = std::collections::HashMap::new();
+	for &g in ground_verts {
+		let cx = (g[0] / CELL).floor() as i32;
+		let cz = (g[2] / CELL).floor() as i32;
+		grid.entry((cx, cz)).or_default().push(g);
+	}
+	let mut visible = Vec::with_capacity(water_verts.len());
+	for &w in water_verts {
+		let cx = (w[0] / CELL).floor() as i32;
+		let cz = (w[2] / CELL).floor() as i32;
+		let mut best_d2 = f32::INFINITY;
+		let mut best_gy = f32::NEG_INFINITY;
+		for dx in -1..=1 {
+			for dz in -1..=1 {
+				if let Some(bucket) = grid.get(&(cx + dx, cz + dz)) {
+					for &g in bucket {
+						let d2 = (g[0] - w[0]) * (g[0] - w[0]) + (g[2] - w[2]) * (g[2] - w[2]);
+						if d2 < best_d2 {
+							best_d2 = d2;
+							best_gy = g[1];
+						}
+					}
+				}
+			}
+		}
+		if !best_d2.is_finite() || w[1] >= best_gy - 0.005 {
+			visible.push(w);
+		}
+	}
+	visible
+}
+
+fn strip_ignored_materials(doc: &mut GlbDoc, ignore_globs: &[glob::Pattern], max_plane_error: f64, path: &Path) -> Result<(bool, Option<WaterPlane>, bool, Option<f64>), String> {
+	let align_y_offset = doc.json.get("asset").and_then(|a| a.get("extras")).and_then(|e| e.get("align_y_offset")).and_then(|v| v.as_f64());
+	let mats = doc.json.get("materials").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+	let mesh_count = doc.json.get("meshes").and_then(|v| v.as_array()).map(|m| m.len()).unwrap_or(0);
+
+	let mut ignored_verts: Vec<[f32; 3]> = Vec::new();
+	let mut ground_verts: Vec<[f32; 3]> = Vec::new();
+	let mut has_ground = false;
+
+	for m_idx in 0..mesh_count {
+		let prims = doc.json["meshes"][m_idx].get("primitives").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+		let mut kept_prims = Vec::with_capacity(prims.len());
+		for prim in prims {
+			let mat_name = prim.get("material").and_then(|v| v.as_u64()).and_then(|i| mats.get(i as usize)).and_then(|m| m.get("name")).and_then(|n| n.as_str());
+			if should_ignore_material(mat_name, ignore_globs) {
+				if let Some(pos_idx) = prim.get("attributes").and_then(|a| a.get("POSITION")).and_then(|v| v.as_u64()).map(|v| v as usize) {
+					ignored_verts.extend(doc.read_vec3_f32(pos_idx)?);
+				}
+				continue;
+			}
+			if mat_name == Some("receiver_ground") {
+				has_ground = true;
+				if let Some(pos_idx) = prim.get("attributes").and_then(|a| a.get("POSITION")).and_then(|v| v.as_u64()).map(|v| v as usize) {
+					ground_verts.extend(doc.read_vec3_f32(pos_idx)?);
+				}
+			}
+			kept_prims.push(prim);
+		}
+		doc.json["meshes"][m_idx]["primitives"] = json!(kept_prims);
+	}
+
+	if ignored_verts.is_empty() {
+		return Ok((false, None, has_ground, align_y_offset));
+	}
+
+	let visible_verts = filter_visible_water_verts(&ignored_verts, &ground_verts);
+	if visible_verts.is_empty() {
+		return Ok((true, None, has_ground, align_y_offset));
+	}
+	let plane = fit_water_plane(&visible_verts);
+	if plane.max_error > max_plane_error {
+		return Err(format!(
+			"{}: ignored water geometry is not well-approximated by a plane (max_error={:.4} > {:.4}, rms_error={:.4})",
+			path.display(),
+			plane.max_error,
+			max_plane_error,
+			plane.rms_error
+		));
+	}
+	if !has_ground {
+		return Err(format!("{}: tile has water removed but no receiver_ground underwater ground", path.display()));
+	}
+
+	Ok((true, Some(plane), has_ground, align_y_offset))
+}
+
+fn write_water_plane_metadata(path: &Path, plane: Option<WaterPlane>, align_y_offset: Option<f64>) -> Result<(), String> {
+	if plane.is_none() && align_y_offset.is_none() {
+		return Ok(());
+	}
+	let mut doc = GlbDoc::read(path)?;
+	if doc.json.get("asset").is_none() {
+		doc.json["asset"] = json!({ "version": "2.0" });
+	}
+	if !doc.json["asset"]["extras"].is_object() {
+		doc.json["asset"]["extras"] = json!({});
+	}
+	if let Some(off) = align_y_offset {
+		doc.json["asset"]["extras"]["align_y_offset"] = json!(off);
+	}
+	if let Some(p) = plane {
+		doc.json["asset"]["extras"]["water_plane"] = json!({
+			"a": p.a,
+			"b": p.b,
+			"c": p.c,
+			"max_error": p.max_error,
+			"rms_error": p.rms_error,
+		});
+	}
+	doc.write(path)
+}
+
+fn optimize_one(
+	src: &Path,
+	dst: &Path,
+	glb_opt: &str,
+	ratio: f64,
+	error: f64,
+	preserve_colors: bool,
+	ignore_materials: &[glob::Pattern],
+	max_plane_error: f64,
+	force: bool,
+	dry_run: bool,
+) -> Result<(usize, usize, u64, u64, Option<WaterPlane>, bool), String> {
 	let src_bytes = std::fs::metadata(src).map_err(|e| format!("Failed to stat {}: {e}", src.display()))?.len();
+
+	let mut doc = GlbDoc::read(src)?;
+	let (stripped_any, water_plane, _has_ground, align_y_offset) = strip_ignored_materials(&mut doc, ignore_materials, max_plane_error, src)?;
 
 	if !force && dst.exists() {
 		let src_mtime = std::fs::metadata(src).and_then(|m| m.modified()).ok();
 		let dst_mtime = std::fs::metadata(dst).and_then(|m| m.modified()).ok();
 		if let (Some(sm), Some(dm)) = (src_mtime, dst_mtime) {
 			if dm >= sm {
-				return Ok((count_glb_triangles(src)?, count_glb_triangles(dst)?, src_bytes, std::fs::metadata(dst).map(|m| m.len()).unwrap_or(0), true));
+				return Ok((count_glb_triangles(src)?, count_glb_triangles(dst)?, src_bytes, std::fs::metadata(dst).map(|m| m.len()).unwrap_or(0), water_plane, true));
 			}
 		}
 	}
@@ -54,20 +282,31 @@ fn optimize_one(src: &Path, dst: &Path, glb_opt: &str, ratio: f64, error: f64, p
 	let src_tris = count_glb_triangles(src)?;
 	if dry_run {
 		println!("DRY-RUN: {glb_opt} --ratio {ratio:.4} --error {error}{} {} {}", if preserve_colors { " --preserve-colors" } else { "" }, src.display(), dst.display());
-		return Ok((src_tris, src_tris, src_bytes, 0, false));
+		return Ok((src_tris, src_tris, src_bytes, 0, water_plane, false));
 	}
 
 	if let Some(parent) = dst.parent() {
 		std::fs::create_dir_all(parent).map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
 	}
+	let tmp_stripped = dst.with_extension("stripped.glb.tmp");
 	let tmp_opt = dst.with_extension("opt.glb.tmp");
 
 	let work = (|| -> Result<(), String> {
-		run_glb_opt(glb_opt, src, &tmp_opt, ratio, error, preserve_colors)?;
+		let opt_input = if stripped_any {
+			remap_accessors_and_repack_bin(&mut doc.json, &mut doc.bin)?;
+			doc.write(&tmp_stripped)?;
+			prune_empty_primitives(&tmp_stripped)?;
+			tmp_stripped.as_path()
+		} else {
+			src
+		};
+		run_glb_opt(glb_opt, opt_input, &tmp_opt, ratio, error, preserve_colors)?;
 		prune_empty_primitives(&tmp_opt)?;
+		write_water_plane_metadata(&tmp_opt, water_plane, align_y_offset)?;
 		std::fs::rename(&tmp_opt, dst).map_err(|e| format!("Failed to move {} -> {}: {e}", tmp_opt.display(), dst.display()))
 	})();
 
+	let _ = std::fs::remove_file(&tmp_stripped);
 	if work.is_err() {
 		let _ = std::fs::remove_file(&tmp_opt);
 	}
@@ -75,7 +314,7 @@ fn optimize_one(src: &Path, dst: &Path, glb_opt: &str, ratio: f64, error: f64, p
 
 	let dst_tris = count_glb_triangles(dst)?;
 	let dst_bytes = std::fs::metadata(dst).map(|m| m.len()).unwrap_or(0);
-	Ok((src_tris, dst_tris, src_bytes, dst_bytes, false))
+	Ok((src_tris, dst_tris, src_bytes, dst_bytes, water_plane, false))
 }
 
 pub fn run(args: Optimize3dArgs, repo_root: &Path) -> Result<(), String> {
@@ -104,7 +343,8 @@ pub fn run(args: Optimize3dArgs, repo_root: &Path) -> Result<(), String> {
 		}
 		let name = src.file_name().and_then(|s| s.to_str()).ok_or_else(|| format!("Invalid file name: {}", src.display()))?;
 		let dst = output_dir.join(name);
-		let (src_tris, dst_tris, src_bytes, dst_bytes, skipped) = optimize_one(src, &dst, &glb_opt, args.ratio, args.error, preserve_colors, args.force, args.dry_run)?;
+		let (src_tris, dst_tris, src_bytes, dst_bytes, water_plane, skipped) =
+			optimize_one(src, &dst, &glb_opt, args.ratio, args.error, preserve_colors, &args.ignore_materials, args.max_plane_error, args.force, args.dry_run)?;
 		total_src_tris += src_tris;
 		total_dst_tris += dst_tris;
 		total_src_bytes += src_bytes;
@@ -118,7 +358,12 @@ pub fn run(args: Optimize3dArgs, repo_root: &Path) -> Result<(), String> {
 			"optimized"
 		};
 		let pct = if src_tris > 0 { 100. * (dst_tris as f64) / (src_tris as f64) } else { 0. };
-		println!("{name:<28} {src_tris:>7} -> {dst_tris:>7} tris ({pct:5.1}%)  {:>8} -> {:>8}  [{tag}]", format_bytes(src_bytes), format_bytes(dst_bytes));
+		let water_info = if let Some(wp) = water_plane {
+			format!("  water(c={:.3}, a={:.4}, b={:.4}, max={:.4}, rms={:.4})", wp.c, wp.a, wp.b, wp.max_error, wp.rms_error)
+		} else {
+			String::new()
+		};
+		println!("{name:<28} {src_tris:>7} -> {dst_tris:>7} tris ({pct:5.1}%)  {:>8} -> {:>8}  [{tag}]{water_info}", format_bytes(src_bytes), format_bytes(dst_bytes));
 	}
 
 	if total_src_tris > 0 {

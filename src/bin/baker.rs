@@ -253,6 +253,10 @@ struct CliArgs {
 
 	#[arg(long, value_enum, ignore_case = true, default_value_t = Ktx2MipmapFilter::Triangle)]
 	mipmap_filter: Ktx2MipmapFilter,
+
+	/// Ignore primitives whose material name matches any of these globs (pass `--ignore-material=` to disable).
+	#[arg(long = "ignore-material", value_name = "GLOB", value_delimiter = ',', default_value = "*_water", value_parser = parse_glob_pattern)]
+	ignore_materials: Vec<glob::Pattern>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1408,6 +1412,17 @@ fn gltf_image_to_rgba(img: &gltf::image::Data) -> (u32, u32, Vec<u8>) {
 	(w, h, rgba)
 }
 
+fn parse_glob_pattern(value: &str) -> std::result::Result<glob::Pattern, String> {
+	glob::Pattern::new(value).map_err(|e| format!("invalid glob pattern '{value}': {e}"))
+}
+
+fn should_ignore_material(mat_name: Option<&str>, ignore_globs: &[glob::Pattern]) -> bool {
+	let Some(name) = mat_name else {
+		return false;
+	};
+	ignore_globs.iter().any(|pat| !pat.as_str().is_empty() && pat.matches(name))
+}
+
 fn load_glb(
 	path: &Path,
 	queue: &Arc<Queue>,
@@ -1416,6 +1431,7 @@ fn load_glb(
 	ds_alloc: &Arc<StandardDescriptorSetAllocator>,
 	mat_layout: &Arc<DescriptorSetLayout>,
 	sampler: &Arc<Sampler>,
+	ignore_materials: &[glob::Pattern],
 ) -> LoadedModel {
 	let (doc, buffers, images) = gltf::import(path).expect("Failed to load GLB");
 
@@ -1470,6 +1486,7 @@ fn load_glb(
 		points: &mut Vec<[f32; 3]>,
 		min_pt: &mut [f32; 3],
 		max_pt: &mut [f32; 3],
+		ignore_materials: &[glob::Pattern],
 	) {
 		let local = node.transform().matrix();
 		let world = mat4_mul(parent, local);
@@ -1477,6 +1494,10 @@ fn load_glb(
 
 		if let Some(mesh) = node.mesh() {
 			for prim in mesh.primitives() {
+				let mat = prim.material();
+				if should_ignore_material(mat.name(), ignore_materials) {
+					continue;
+				}
 				let reader = prim.reader(|b| Some(&buffers[b.index()]));
 				let Some(pos_iter) = reader.read_positions() else {
 					continue;
@@ -1523,7 +1544,6 @@ fn load_glb(
 				)
 				.unwrap();
 
-				let mat = prim.material();
 				let casts_shadow = !mat.name().is_some_and(|n| n.starts_with("receiver"));
 				let pbr = mat.pbr_metallic_roughness();
 				let tex_idx = pbr.base_color_texture().map(|t| t.texture().source().index());
@@ -1547,13 +1567,13 @@ fn load_glb(
 		}
 
 		for child in node.children() {
-			visit_node(child, world, buffers, mem, get_mat_ds, primitives, points, min_pt, max_pt);
+			visit_node(child, world, buffers, mem, get_mat_ds, primitives, points, min_pt, max_pt, ignore_materials);
 		}
 	}
 
 	for scene in doc.scenes() {
 		for node in scene.nodes() {
-			visit_node(node, mat4_identity(), &buffers, mem, &mut get_mat_ds, &mut primitives, &mut points, &mut min_pt, &mut max_pt);
+			visit_node(node, mat4_identity(), &buffers, mem, &mut get_mat_ds, &mut primitives, &mut points, &mut min_pt, &mut max_pt, ignore_materials);
 		}
 	}
 
@@ -1710,8 +1730,8 @@ fn run_baker(args: CliArgs) -> Result {
 		create_pipeline(&device, &pipeline_layout, &shader_mod, "vs_main", "fs_biome_mask", Some(Format::R8G8B8A8_UNORM), CullMode::None, None),
 	];
 
-	let model = load_glb(&args.model, &queue, &mem, &cmd_alloc, &ds_alloc, &mat_layout, &tex_sampler);
-	let impostor_model = if modes.contains(&RenderMode::Foliage) { args.impostor.as_ref().map(|path| load_glb(path, &queue, &mem, &cmd_alloc, &ds_alloc, &mat_layout, &tex_sampler)) } else { None };
+	let model = load_glb(&args.model, &queue, &mem, &cmd_alloc, &ds_alloc, &mat_layout, &tex_sampler, &args.ignore_materials);
+	let impostor_model = if modes.contains(&RenderMode::Foliage) { args.impostor.as_ref().map(|path| load_glb(path, &queue, &mem, &cmd_alloc, &ds_alloc, &mat_layout, &tex_sampler, &args.ignore_materials)) } else { None };
 
 	// Pre-render shadow map per unique light angle
 	let mut shadow_maps: HashMap<(u32, u32), (Arc<ImageView>, [[f32; 4]; 4])> = HashMap::new();
@@ -2399,5 +2419,25 @@ mod tests {
 		assert_eq!(u16::from_le_bytes([bytes[2], bytes[3]]), 49152);
 		assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), 65535);
 		assert_eq!(u16::from_le_bytes([bytes[6], bytes[7]]), 0);
+	}
+
+	#[test]
+	fn ignore_material_glob_and_cli_defaults() {
+		let water_pat = glob::Pattern::new("*_water").unwrap();
+		let empty_pat = glob::Pattern::new("").unwrap();
+		assert!(should_ignore_material(Some("receiver_water"), &[water_pat]));
+		assert!(!should_ignore_material(Some("receiver_ground"), &[glob::Pattern::new("*_water").unwrap()]));
+		assert!(!should_ignore_material(None, std::slice::from_ref(&empty_pat)));
+		assert!(!should_ignore_material(Some("receiver_water"), &[empty_pat]));
+
+		let default_args = CliArgs::try_parse_from(["baker", "model.glb", "--ortho", "--resolution=512", "--output", "out.png"]).unwrap();
+		assert_eq!(default_args.ignore_materials.iter().map(|p| p.as_str()).collect::<Vec<_>>(), vec!["*_water"]);
+
+		let list_args = CliArgs::try_parse_from(["baker", "model.glb", "--ortho", "--resolution=512", "--output", "out.png", "--ignore-material", "*_water,*_skirt"]).unwrap();
+		assert_eq!(list_args.ignore_materials.iter().map(|p| p.as_str()).collect::<Vec<_>>(), vec!["*_water", "*_skirt"]);
+
+		let empty_args = CliArgs::try_parse_from(["baker", "model.glb", "--ortho", "--resolution=512", "--output", "out.png", "--ignore-material="]).unwrap();
+		assert_eq!(empty_args.ignore_materials.iter().map(|p| p.as_str()).collect::<Vec<_>>(), vec![""]);
+		assert!(!should_ignore_material(Some("receiver_water"), &empty_args.ignore_materials));
 	}
 }

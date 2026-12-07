@@ -12,6 +12,7 @@ bytemuck= { version='*', features= ['derive'] }
 clap= { version= '*', features= ['derive'] }
 ctt= { version= '*', default-features= false, features= ['encoder-intel', 'encoder-bc7enc','ispc-build-from-source'] }
 gltf= '*'
+glob= '*'
 fasteval= '*'
 serde= { version= '*', features= ['derive'] }
 serde_json= '*'

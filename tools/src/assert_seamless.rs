@@ -506,9 +506,14 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 	let mut river_water_colors: Vec<(String, usize, [f32; 3])> = Vec::new();
 	let mut coast_water_colors: Vec<(String, usize, [f32; 3])> = Vec::new();
 
+	let mut meshes = Vec::with_capacity(specs.len());
 	for spec in &specs {
+		meshes.push((spec, load_receiver_mesh(&spec.path)?));
+	}
+	let has_any_water = meshes.iter().any(|(_, m)| !m.water.is_empty());
+
+	for (spec, mesh) in meshes {
 		let name = spec.path.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
-		let mesh = load_receiver_mesh(&spec.path)?;
 		let g_tris = mesh.ground;
 		let w_tris = mesh.water;
 		if !mesh.skirt_verts.is_empty() {
@@ -518,25 +523,24 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 		check_overhang(&g_tris, "receiver_ground", &name, boundary_eps, &mut errors);
 		check_overhang(&w_tris, "receiver_water", &name, boundary_eps, &mut errors);
 
-		if matches!(spec.family, Family::Water) {
+		if matches!(spec.family, Family::Water) && has_any_water {
 			if w_tris.is_empty() {
 				errors.push(format!("{name}: missing receiver_water geometry"));
-				continue;
-			}
-			for e in 0..6 {
-				let w_segs = extract_edge_segments(&w_tris, e, boundary_eps);
-				let Some(w_prof) = sample_profile(&w_segs, h_inner) else {
-					errors.push(format!("{name} edge {e}: gap in receiver_water boundary coverage"));
-					continue;
-				};
-				water_edges += 1;
-				water_ys.extend(w_prof);
-				if let Some(col) = sample_edge_color(&mesh.water_verts, e, 0.6) {
-					coast_water_colors.push((name.clone(), e, col));
+			} else {
+				for e in 0..6 {
+					let w_segs = extract_edge_segments(&w_tris, e, boundary_eps);
+					let Some(w_prof) = sample_profile(&w_segs, h_inner) else {
+						errors.push(format!("{name} edge {e}: gap in receiver_water boundary coverage"));
+						continue;
+					};
+					water_edges += 1;
+					water_ys.extend(w_prof);
+					if let Some(col) = sample_edge_color(&mesh.water_verts, e, 0.6) {
+						coast_water_colors.push((name.clone(), e, col));
+					}
 				}
+				check_interior_coverage(&w_tris, "receiver_water", &name, EDGE_MARGIN, &mut errors);
 			}
-			check_interior_coverage(&w_tris, "receiver_water", &name, EDGE_MARGIN, &mut errors);
-			continue;
 		}
 
 		if g_tris.is_empty() {
@@ -553,7 +557,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 			};
 			let w_segs = extract_edge_segments(&w_tris, e, boundary_eps);
 			let is_river = ((spec.mask >> e) & 1) != 0 && matches!(spec.family, Family::Tile | Family::Mouth);
-			let is_dual_water = matches!(spec.family, Family::DualBlob) && ((spec.mask >> e) & 1) != 0;
+			let is_dual_water = matches!(spec.family, Family::DualBlob | Family::Water) && ((spec.mask >> e) & 1) != 0;
 			let is_coast_water = is_dual_water || (((spec.water_mask >> e) & 1) != 0 && matches!(spec.family, Family::Coast | Family::Mouth));
 			let is_dual_nick_land = (matches!(spec.family, Family::DualBlob) && !is_dual_water && ((((spec.water_mask >> ((e + 5) % 6)) & 1) != 0) || (((spec.water_mask >> e) & 1) != 0)))
 				|| (matches!(spec.family, Family::Mouth) && !is_river && !is_coast_water && ((((spec.water_mask >> ((e + 5) % 6)) & 1) != 0) || (((spec.water_mask >> ((e + 1) % 6)) & 1) != 0)));
@@ -578,18 +582,20 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 				}
 			} else if is_river {
 				river_profiles.push((name.clone(), e, g_vals));
-				if w_segs.is_empty() {
-					errors.push(format!("{name} edge {e}: missing receiver_water on river edge"));
-				} else {
-					let tmin = w_segs.iter().map(|s| s.0).fold(f64::INFINITY, f64::min);
-					let tmax = w_segs.iter().map(|s| s.2).fold(f64::NEG_INFINITY, f64::max);
-					river_water_spans.push((name.clone(), e, tmin, tmax));
-					for (_, ya, _, yb) in w_segs {
-						river_water_ys.push(ya);
-						river_water_ys.push(yb);
-					}
-					if let Some(col) = sample_edge_color(&mesh.water_verts, e, 0.6) {
-						river_water_colors.push((name.clone(), e, col));
+				if has_any_water {
+					if w_segs.is_empty() {
+						errors.push(format!("{name} edge {e}: missing receiver_water on river edge"));
+					} else {
+						let tmin = w_segs.iter().map(|s| s.0).fold(f64::INFINITY, f64::min);
+						let tmax = w_segs.iter().map(|s| s.2).fold(f64::NEG_INFINITY, f64::max);
+						river_water_spans.push((name.clone(), e, tmin, tmax));
+						for (_, ya, _, yb) in w_segs {
+							river_water_ys.push(ya);
+							river_water_ys.push(yb);
+						}
+						if let Some(col) = sample_edge_color(&mesh.water_verts, e, 0.6) {
+							river_water_colors.push((name.clone(), e, col));
+						}
 					}
 				}
 			} else if is_coast_water {
@@ -605,21 +611,23 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 						m |= 1u8 << ((e + 1) % 6);
 					}
 					m
-				} else if name.starts_with("river_mouth_") {
+				} else if matches!(spec.family, Family::Water) || name.starts_with("river_mouth_") {
 					0b11_1111u8
 				} else {
 					spec.water_mask
 				};
 				coast_checks.push((name.clone(), e, corner_mask, g_vals));
-				if w_segs.is_empty() {
-					errors.push(format!("{name} edge {e}: missing receiver_water on coast_water edge"));
-				} else {
-					for (_, ya, _, yb) in w_segs {
-						water_ys.push(ya);
-						water_ys.push(yb);
-					}
-					if let Some(col) = sample_edge_color(&mesh.water_verts, e, 0.6) {
-						coast_water_colors.push((name.clone(), e, col));
+				if has_any_water && !matches!(spec.family, Family::Water) {
+					if w_segs.is_empty() {
+						errors.push(format!("{name} edge {e}: missing receiver_water on coast_water edge"));
+					} else {
+						for (_, ya, _, yb) in w_segs {
+							water_ys.push(ya);
+							water_ys.push(yb);
+						}
+						if let Some(col) = sample_edge_color(&mesh.water_verts, e, 0.6) {
+							coast_water_colors.push((name.clone(), e, col));
+						}
 					}
 				}
 			}
