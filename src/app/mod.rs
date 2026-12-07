@@ -75,6 +75,23 @@ pub struct PickedHexTile {
 	pub yaw_index: usize,
 }
 
+impl PickedHexTile {
+	pub fn format_pick(&self, px: [f32; 2]) -> String {
+		format!(
+			"PICK ({:.1},{:.1}) -> world=({:.3},{:.3}) hex=({},{}) variant={}({:?}) yaw={}deg",
+			px[0],
+			px[1],
+			self.world_xz[0],
+			self.world_xz[1],
+			self.q,
+			self.r,
+			self.variant_name.unwrap_or("<none>"),
+			self.variant_index,
+			self.yaw_index * 60,
+		)
+	}
+}
+
 pub struct App {
 	renderer: HexRenderer,
 	mesh3d_renderer: Option<Mesh3dRenderer>,
@@ -458,6 +475,12 @@ impl Widget for App {
 			Event::Button { position, button: 0, state } => {
 				self.dragging = state != 0;
 				self.last_pointer = if self.dragging || self.rotating { Some(position) } else { None };
+				if state != 0 {
+					let px = [position.x as f32, position.y as f32];
+					if let Some(pick) = self.view_px_to_tile(size.x as f32, size.y as f32, px, 0.) {
+						println!("{}", pick.format_pick(px));
+					}
+				}
 				Ok(false)
 			},
 			Event::Button { position, button: 1, state } => {

@@ -129,18 +129,7 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
 	app.capture_png(&context, commands, size { x: width, y: height }, &out_path)?;
 	for &px in &cfg.pick_px {
 		if let Some(pick) = app.view_px_to_tile(width as f32, height as f32, px, 0.) {
-			println!(
-				"PICK ({:.1},{:.1}) -> world=({:.3},{:.3}) hex=({},{}) variant={}({:?}) yaw={}deg",
-				px[0],
-				px[1],
-				pick.world_xz[0],
-				pick.world_xz[1],
-				pick.q,
-				pick.r,
-				pick.variant_name.unwrap_or("<none>"),
-				pick.variant_index,
-				pick.yaw_index * 60,
-			);
+			println!("{}", pick.format_pick(px));
 		}
 	}
 	println!("Rendered {width}x{height} headless frame to {}", out_path.display());
