@@ -6,8 +6,8 @@ use std::{cell::RefCell, path::{Path, PathBuf}, sync::Arc};
 use ui::{
 	shader,
 	vulkan::{
-		BufferContents, BufferUsage, Commands, Context, DescriptorBufferInfo, DescriptorImageInfo, Format, Image, ImageCreateInfo, ImageType, ImageUsage, ImageView, Result, Shader as _, Subbuffer,
-		Vertex, WriteDescriptorSet, default, from_iter, from_slice,
+		BufferContents, BufferUsage, Commands, Context, DescriptorBufferInfo, DescriptorImageInfo, Format, Image, ImageCreateInfo, ImageType, ImageUsage, ImageView, Result, Shader as _, Subbuffer, Vertex, WriteDescriptorSet, default,
+		from_iter, from_slice,
 	},
 };
 use vulkano::{
@@ -277,16 +277,7 @@ struct TextureSlotTracker {
 }
 
 impl TextureSlotTracker {
-	fn new(pinned_count: usize, capacity: usize) -> Self {
-		Self {
-			pinned_count,
-			capacity,
-			last_used: vec![0; pinned_count],
-			free_slots: Vec::new(),
-			access_seq: 0,
-			generation: 0,
-		}
-	}
+	fn new(pinned_count: usize, capacity: usize) -> Self { Self { pinned_count, capacity, last_used: vec![0; pinned_count], free_slots: Vec::new(), access_seq: 0, generation: 0 } }
 
 	fn generation(&self) -> u64 { self.generation }
 
@@ -326,12 +317,7 @@ impl TextureSlotTracker {
 
 	fn evict_lru(&mut self, variants: &mut [LazyTileVariant], on_evict: &mut impl FnMut(u32)) {
 		let mut candidates: Vec<(u64, u32)> = (self.pinned_count..self.last_used.len()).map(|i| (self.last_used[i], i as u32)).collect();
-		assert!(
-			!candidates.is_empty(),
-			"Cannot GC bindless textures: no non-pinned slots exist (capacity={}, pinned={})",
-			self.capacity,
-			self.pinned_count
-		);
+		assert!(!candidates.is_empty(), "Cannot GC bindless textures: no non-pinned slots exist (capacity={}, pinned={})", self.capacity, self.pinned_count);
 		let evict_count = (self.capacity / 4).max(1).min(candidates.len());
 		candidates.select_nth_unstable_by_key(evict_count - 1, |&(seq, _)| seq);
 		let mut evicted = vec![false; self.last_used.len()];
@@ -577,14 +563,7 @@ pub struct TileMeta {
 }
 
 impl Default for TileMeta {
-	fn default() -> Self {
-		Self {
-			width: 512,
-			height: 512,
-			base_resolution: 512,
-			center_offset_px: [0., 0.],
-		}
-	}
+	fn default() -> Self { Self { width: 512, height: 512, base_resolution: 512, center_offset_px: [0., 0.] } }
 }
 
 fn parse_foliage_bin(bytes: &[u8], dst: &mut Vec<u32>) -> Result<Vec<(u32, u32)>> {
@@ -655,13 +634,7 @@ fn load_spv_module(device: &Arc<Device>, bytes: &[u8]) -> Result<Arc<ShaderModul
 fn upload_2d_texture(context: &Context, commands: &mut Commands, format: Format, width: u32, height: u32, bytes: &[u8]) -> Result<Arc<ImageView>> {
 	let image = Image::new(
 		&context.memory_allocator,
-		&ImageCreateInfo {
-			image_type: ImageType::Dim2d,
-			format,
-			extent: [width.max(1), height.max(1), 1],
-			usage: ImageUsage::TRANSFER_DST | ImageUsage::SAMPLED,
-			..default()
-		},
+		&ImageCreateInfo { image_type: ImageType::Dim2d, format, extent: [width.max(1), height.max(1), 1], usage: ImageUsage::TRANSFER_DST | ImageUsage::SAMPLED, ..default() },
 		&default(),
 	)?;
 	let staging = from_slice(context, BufferUsage::TRANSFER_SRC, bytes)?;
@@ -672,58 +645,27 @@ fn upload_2d_texture(context: &Context, commands: &mut Commands, format: Format,
 fn create_solid_texture(context: &Context, commands: &mut Commands, format: Format, bytes: &[u8]) -> Result<Arc<ImageView>> { upload_2d_texture(context, commands, format, 1, 1, bytes) }
 
 fn load_texture_or_fallback(context: &Context, commands: &mut Commands, path: &Path, fallback_format: Format, fallback_bytes: &[u8]) -> Result<Arc<ImageView>> {
-	if path.exists() {
-		ktx2_loader::load_ktx2(context, commands, path)
-	} else {
-		create_solid_texture(context, commands, fallback_format, fallback_bytes)
-	}
+	if path.exists() { ktx2_loader::load_ktx2(context, commands, path) } else { create_solid_texture(context, commands, fallback_format, fallback_bytes) }
 }
 
 fn create_set_layouts(device: &Arc<Device>, include_shadow_buffer: bool) -> Result<[Arc<DescriptorSetLayout>; 2]> {
 	let set0 = DescriptorSetLayout::new(device, &DescriptorSetLayoutCreateInfo {
-		bindings: &[DescriptorSetLayoutBinding {
-			stages: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
-			..DescriptorSetLayoutBinding::new(DescriptorType::UniformBuffer)
-		}],
+		bindings: &[DescriptorSetLayoutBinding { stages: ShaderStages::VERTEX | ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::UniformBuffer) }],
 		..default()
 	})?;
 
 	let mut set1_bindings = vec![
-		DescriptorSetLayoutBinding {
-			binding: 0,
-			descriptor_count: MAX_BINDLESS_TEXTURES,
-			stages: ShaderStages::FRAGMENT,
-			..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
-		},
-		DescriptorSetLayoutBinding {
-			binding: 1,
-			stages: ShaderStages::FRAGMENT,
-			..DescriptorSetLayoutBinding::new(DescriptorType::Sampler)
-		},
+		DescriptorSetLayoutBinding { binding: 0, descriptor_count: MAX_BINDLESS_TEXTURES, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
+		DescriptorSetLayoutBinding { binding: 1, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler) },
 	];
 
 	if include_shadow_buffer {
-		set1_bindings.push(DescriptorSetLayoutBinding {
-			binding: 2,
-			stages: ShaderStages::FRAGMENT,
-			..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
-		});
-		set1_bindings.push(DescriptorSetLayoutBinding {
-			binding: 3,
-			stages: ShaderStages::FRAGMENT,
-			..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
-		});
-		set1_bindings.push(DescriptorSetLayoutBinding {
-			binding: 4,
-			stages: ShaderStages::FRAGMENT,
-			..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
-		});
+		set1_bindings.push(DescriptorSetLayoutBinding { binding: 2, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) });
+		set1_bindings.push(DescriptorSetLayoutBinding { binding: 3, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer) });
+		set1_bindings.push(DescriptorSetLayoutBinding { binding: 4, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer) });
 	}
 
-	let set1 = DescriptorSetLayout::new(device, &DescriptorSetLayoutCreateInfo {
-		bindings: &set1_bindings,
-		..default()
-	})?;
+	let set1 = DescriptorSetLayout::new(device, &DescriptorSetLayoutCreateInfo { bindings: &set1_bindings, ..default() })?;
 
 	Ok([set0, set1])
 }
@@ -739,25 +681,15 @@ impl HexRenderer {
 		let shadow_fs = shadow_module.entry_point("fragment").unwrap();
 		let shadow_stages = [PipelineShaderStageCreateInfo::new(&shadow_vs), PipelineShaderStageCreateInfo::new(&shadow_fs)];
 		let shadow_set_layouts = create_set_layouts(device, false)?;
-		let shadow_layout = PipelineLayout::new(device, &PipelineLayoutCreateInfo {
-			set_layouts: &[&shadow_set_layouts[0], &shadow_set_layouts[1]],
-			push_constant_ranges: &[] as &[PushConstantRange],
-			..default()
-		})?;
+		let shadow_layout = PipelineLayout::new(device, &PipelineLayoutCreateInfo { set_layouts: &[&shadow_set_layouts[0], &shadow_set_layouts[1]], push_constant_ranges: &[] as &[PushConstantRange], ..default() })?;
 		let shadow_vertex_input = [QuadCornerVertex::per_vertex(), ShadowCasterInstance::per_instance()].definition(&shadow_vs)?;
 
 		let shadow_pipeline = GraphicsPipeline::new(device, None, &GraphicsPipelineCreateInfo {
 			stages: &shadow_stages,
 			vertex_input_state: Some(&shadow_vertex_input),
-			input_assembly_state: Some(&InputAssemblyState {
-				topology: PrimitiveTopology::TriangleList,
-				..default()
-			}),
+			input_assembly_state: Some(&InputAssemblyState { topology: PrimitiveTopology::TriangleList, ..default() }),
 			viewport_state: Some(&default()),
-			rasterization_state: Some(&RasterizationState {
-				cull_mode: CullMode::None,
-				..default()
-			}),
+			rasterization_state: Some(&RasterizationState { cull_mode: CullMode::None, ..default() }),
 			multisample_state: Some(&MultisampleState::default()),
 			color_blend_state: Some(&ColorBlendState {
 				attachments: &[ColorBlendAttachmentState {
@@ -774,13 +706,7 @@ impl HexRenderer {
 				..default()
 			}),
 			dynamic_state: &[DynamicState::Viewport],
-			subpass: Some(
-				(&PipelineRenderingCreateInfo {
-					color_attachment_formats: &[Some(SHADOW_FORMAT)],
-					..default()
-				})
-					.into(),
-			),
+			subpass: Some((&PipelineRenderingCreateInfo { color_attachment_formats: &[Some(SHADOW_FORMAT)], ..default() }).into()),
 			..GraphicsPipelineCreateInfo::new(&shadow_layout)
 		})?;
 
@@ -788,49 +714,20 @@ impl HexRenderer {
 		let hex_fs = hex_module.entry_point("fragment").unwrap();
 		let hex_stages = [PipelineShaderStageCreateInfo::new(&hex_vs), PipelineShaderStageCreateInfo::new(&hex_fs)];
 		let hex_set_layouts = create_set_layouts(device, true)?;
-		let hex_layout = PipelineLayout::new(device, &PipelineLayoutCreateInfo {
-			set_layouts: &[&hex_set_layouts[0], &hex_set_layouts[1]],
-			push_constant_ranges: &[] as &[PushConstantRange],
-			..default()
-		})?;
+		let hex_layout = PipelineLayout::new(device, &PipelineLayoutCreateInfo { set_layouts: &[&hex_set_layouts[0], &hex_set_layouts[1]], push_constant_ranges: &[] as &[PushConstantRange], ..default() })?;
 		let hex_vertex_input = [QuadCornerVertex::per_vertex(), HexTileInstance::per_instance()].definition(&hex_vs)?;
 
 		let hex_pipeline = GraphicsPipeline::new(device, None, &GraphicsPipelineCreateInfo {
 			stages: &hex_stages,
 			vertex_input_state: Some(&hex_vertex_input),
-			input_assembly_state: Some(&InputAssemblyState {
-				topology: PrimitiveTopology::TriangleList,
-				..default()
-			}),
+			input_assembly_state: Some(&InputAssemblyState { topology: PrimitiveTopology::TriangleList, ..default() }),
 			viewport_state: Some(&default()),
-			rasterization_state: Some(&RasterizationState {
-				cull_mode: CullMode::None,
-				..default()
-			}),
+			rasterization_state: Some(&RasterizationState { cull_mode: CullMode::None, ..default() }),
 			multisample_state: Some(&MultisampleState::default()),
-			depth_stencil_state: Some(&DepthStencilState {
-				depth: Some(DepthState {
-					write_enable: true,
-					compare_op: CompareOp::LessOrEqual,
-				}),
-				..default()
-			}),
-			color_blend_state: Some(&ColorBlendState {
-				attachments: &[ColorBlendAttachmentState {
-					blend: Some(AttachmentBlend::alpha()),
-					..default()
-				}],
-				..default()
-			}),
+			depth_stencil_state: Some(&DepthStencilState { depth: Some(DepthState { write_enable: true, compare_op: CompareOp::LessOrEqual }), ..default() }),
+			color_blend_state: Some(&ColorBlendState { attachments: &[ColorBlendAttachmentState { blend: Some(AttachmentBlend::alpha()), ..default() }], ..default() }),
 			dynamic_state: &[DynamicState::Viewport],
-			subpass: Some(
-				(&PipelineRenderingCreateInfo {
-					color_attachment_formats: &[Some(context.format)],
-					depth_attachment_format: Some(Format::D32_SFLOAT),
-					..default()
-				})
-					.into(),
-			),
+			subpass: Some((&PipelineRenderingCreateInfo { color_attachment_formats: &[Some(context.format)], depth_attachment_format: Some(Format::D32_SFLOAT), ..default() }).into()),
 			..GraphicsPipelineCreateInfo::new(&hex_layout)
 		})?;
 
@@ -840,70 +737,25 @@ impl HexRenderer {
 		let scatter_accum_cs = scatter_module.entry_point("scatter_accum").unwrap();
 		let scatter_set0 = DescriptorSetLayout::new(device, &DescriptorSetLayoutCreateInfo {
 			bindings: &[
-				DescriptorSetLayoutBinding {
-					binding: 0,
-					stages: ShaderStages::COMPUTE,
-					..DescriptorSetLayoutBinding::new(DescriptorType::UniformBuffer)
-				},
-				DescriptorSetLayoutBinding {
-					binding: 1,
-					stages: ShaderStages::COMPUTE,
-					..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
-				},
-				DescriptorSetLayoutBinding {
-					binding: 2,
-					stages: ShaderStages::COMPUTE,
-					..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
-				},
-				DescriptorSetLayoutBinding {
-					binding: 3,
-					stages: ShaderStages::COMPUTE,
-					..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
-				},
-				DescriptorSetLayoutBinding {
-					binding: 4,
-					stages: ShaderStages::COMPUTE,
-					..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
-				},
-				DescriptorSetLayoutBinding {
-					binding: 5,
-					stages: ShaderStages::COMPUTE,
-					..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
-				},
+				DescriptorSetLayoutBinding { binding: 0, stages: ShaderStages::COMPUTE, ..DescriptorSetLayoutBinding::new(DescriptorType::UniformBuffer) },
+				DescriptorSetLayoutBinding { binding: 1, stages: ShaderStages::COMPUTE, ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer) },
+				DescriptorSetLayoutBinding { binding: 2, stages: ShaderStages::COMPUTE, ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer) },
+				DescriptorSetLayoutBinding { binding: 3, stages: ShaderStages::COMPUTE, ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer) },
+				DescriptorSetLayoutBinding { binding: 4, stages: ShaderStages::COMPUTE, ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer) },
+				DescriptorSetLayoutBinding { binding: 5, stages: ShaderStages::COMPUTE, ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer) },
 			],
 			..default()
 		})?;
 		let scatter_set1 = DescriptorSetLayout::new(device, &DescriptorSetLayoutCreateInfo {
 			bindings: &[
-				DescriptorSetLayoutBinding {
-					binding: 0,
-					descriptor_count: MAX_BINDLESS_TEXTURES,
-					stages: ShaderStages::COMPUTE,
-					..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
-				},
-				DescriptorSetLayoutBinding {
-					binding: 1,
-					stages: ShaderStages::COMPUTE,
-					..DescriptorSetLayoutBinding::new(DescriptorType::Sampler)
-				},
-				DescriptorSetLayoutBinding {
-					binding: 2,
-					stages: ShaderStages::COMPUTE,
-					..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
-				},
-				DescriptorSetLayoutBinding {
-					binding: 3,
-					stages: ShaderStages::COMPUTE,
-					..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
-				},
+				DescriptorSetLayoutBinding { binding: 0, descriptor_count: MAX_BINDLESS_TEXTURES, stages: ShaderStages::COMPUTE, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
+				DescriptorSetLayoutBinding { binding: 1, stages: ShaderStages::COMPUTE, ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler) },
+				DescriptorSetLayoutBinding { binding: 2, stages: ShaderStages::COMPUTE, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
+				DescriptorSetLayoutBinding { binding: 3, stages: ShaderStages::COMPUTE, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
 			],
 			..default()
 		})?;
-		let scatter_layout = PipelineLayout::new(device, &PipelineLayoutCreateInfo {
-			set_layouts: &[&scatter_set0, &scatter_set1],
-			push_constant_ranges: &[] as &[PushConstantRange],
-			..default()
-		})?;
+		let scatter_layout = PipelineLayout::new(device, &PipelineLayoutCreateInfo { set_layouts: &[&scatter_set0, &scatter_set1], push_constant_ranges: &[] as &[PushConstantRange], ..default() })?;
 		let scatter_pipeline = ComputePipeline::new(device, None, &ComputePipelineCreateInfo::new(PipelineShaderStageCreateInfo::new(&scatter_cs), &scatter_layout))?;
 		let scatter_depth_pipeline = ComputePipeline::new(device, None, &ComputePipelineCreateInfo::new(PipelineShaderStageCreateInfo::new(&scatter_depth_cs), &scatter_layout))?;
 		let scatter_accum_pipeline = ComputePipeline::new(device, None, &ComputePipelineCreateInfo::new(PipelineShaderStageCreateInfo::new(&scatter_accum_cs), &scatter_layout))?;
@@ -913,54 +765,25 @@ impl HexRenderer {
 		let resolve_fs = resolve_module.entry_point("fragment").unwrap();
 		let resolve_stages = [PipelineShaderStageCreateInfo::new(&resolve_vs), PipelineShaderStageCreateInfo::new(&resolve_fs)];
 		let resolve_set0 = DescriptorSetLayout::new(device, &DescriptorSetLayoutCreateInfo {
-			bindings: &[
-				DescriptorSetLayoutBinding {
-					binding: 0,
-					stages: ShaderStages::FRAGMENT,
-					..DescriptorSetLayoutBinding::new(DescriptorType::UniformBuffer)
-				},
-				DescriptorSetLayoutBinding {
-					binding: 1,
-					stages: ShaderStages::FRAGMENT,
-					..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
-				},
-			],
+			bindings: &[DescriptorSetLayoutBinding { binding: 0, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::UniformBuffer) }, DescriptorSetLayoutBinding {
+				binding: 1,
+				stages: ShaderStages::FRAGMENT,
+				..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
+			}],
 			..default()
 		})?;
-		let resolve_layout = PipelineLayout::new(device, &PipelineLayoutCreateInfo {
-			set_layouts: &[&resolve_set0],
-			push_constant_ranges: &[] as &[PushConstantRange],
-			..default()
-		})?;
+		let resolve_layout = PipelineLayout::new(device, &PipelineLayoutCreateInfo { set_layouts: &[&resolve_set0], push_constant_ranges: &[] as &[PushConstantRange], ..default() })?;
 		let resolve_vertex_input = VertexInputState::new();
 		let resolve_pipeline = GraphicsPipeline::new(device, None, &GraphicsPipelineCreateInfo {
 			stages: &resolve_stages,
 			vertex_input_state: Some(&resolve_vertex_input),
-			input_assembly_state: Some(&InputAssemblyState {
-				topology: PrimitiveTopology::TriangleList,
-				..default()
-			}),
+			input_assembly_state: Some(&InputAssemblyState { topology: PrimitiveTopology::TriangleList, ..default() }),
 			viewport_state: Some(&default()),
-			rasterization_state: Some(&RasterizationState {
-				cull_mode: CullMode::None,
-				..default()
-			}),
+			rasterization_state: Some(&RasterizationState { cull_mode: CullMode::None, ..default() }),
 			multisample_state: Some(&MultisampleState::default()),
-			color_blend_state: Some(&ColorBlendState {
-				attachments: &[ColorBlendAttachmentState {
-					blend: Some(AttachmentBlend::alpha()),
-					..default()
-				}],
-				..default()
-			}),
+			color_blend_state: Some(&ColorBlendState { attachments: &[ColorBlendAttachmentState { blend: Some(AttachmentBlend::alpha()), ..default() }], ..default() }),
 			dynamic_state: &[DynamicState::Viewport],
-			subpass: Some(
-				(&PipelineRenderingCreateInfo {
-					color_attachment_formats: &[Some(context.format)],
-					..default()
-				})
-					.into(),
-			),
+			subpass: Some((&PipelineRenderingCreateInfo { color_attachment_formats: &[Some(context.format)], ..default() }).into()),
 			..GraphicsPipelineCreateInfo::new(&resolve_layout)
 		})?;
 
@@ -984,13 +807,7 @@ impl HexRenderer {
 
 		let shadow_image = Image::new(
 			&context.memory_allocator,
-			&ImageCreateInfo {
-				image_type: ImageType::Dim2d,
-				format: SHADOW_FORMAT,
-				extent: [MIN_SHADOW_MAP_SIZE, MIN_SHADOW_MAP_SIZE, 1],
-				usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::SAMPLED,
-				..default()
-			},
+			&ImageCreateInfo { image_type: ImageType::Dim2d, format: SHADOW_FORMAT, extent: [MIN_SHADOW_MAP_SIZE, MIN_SHADOW_MAP_SIZE, 1], usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::SAMPLED, ..default() },
 			&default(),
 		)?;
 		let shadow_buffer = RefCell::new(ImageView::new_default(&shadow_image)?);
@@ -1015,13 +832,7 @@ impl HexRenderer {
 			textures.push(view);
 			swale_decal_tex_ids.push(id);
 		}
-		let dummy_decal = GroundDecal {
-			center_xz: [0., 0.],
-			inv_half_extents: [1., 1.],
-			rot_sin_cos: [0., 1.],
-			tex_id: 0,
-			opacity: 0.,
-		};
+		let dummy_decal = GroundDecal { center_xz: [0., 0.], inv_half_extents: [1., 1.], rot_sin_cos: [0., 1.], tex_id: 0, opacity: 0. };
 		let decal_buf = from_iter(context, BufferUsage::STORAGE_BUFFER, [dummy_decal])?;
 		let decal_index_buf = from_iter(context, BufferUsage::STORAGE_BUFFER, [0u32])?;
 		let mut variants = Vec::with_capacity(TILE_VARIANT_DIRS.len());
@@ -1046,13 +857,7 @@ impl HexRenderer {
 			if dir_name == "debug_tile" {
 				debug_sun_elev = Some(elev_rad);
 			} else if let Some(expected) = sun_elev {
-				assert!(
-					(elev_rad - expected).abs() < 1e-4,
-					"Mismatched sun_elev in {}: {} vs {}",
-					elev_path.display(),
-					elev_rad.to_degrees(),
-					expected.to_degrees()
-				);
+				assert!((elev_rad - expected).abs() < 1e-4, "Mismatched sun_elev in {}: {} vs {}", elev_path.display(), elev_rad.to_degrees(), expected.to_degrees());
 			} else {
 				sun_elev = Some(elev_rad);
 			}
@@ -1075,25 +880,14 @@ impl HexRenderer {
 
 		let dummy_depth_img = Image::new(
 			&context.memory_allocator,
-			&ImageCreateInfo {
-				image_type: ImageType::Dim2d,
-				format: Format::D32_SFLOAT,
-				extent: [1, 1, 1],
-				usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT | ImageUsage::SAMPLED,
-				..default()
-			},
+			&ImageCreateInfo { image_type: ImageType::Dim2d, format: Format::D32_SFLOAT, extent: [1, 1, 1], usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT | ImageUsage::SAMPLED, ..default() },
 			&default(),
 		)?;
 		let dummy_depth = ImageView::new_default(&dummy_depth_img)?;
 		commands
 			.begin_rendering(RenderingInfo {
 				render_area_extent: [1, 1],
-				depth_attachment: Some(RenderingAttachmentInfo {
-					load_op: AttachmentLoadOp::Clear,
-					store_op: AttachmentStoreOp::Store,
-					clear_value: Some(1f32.into()),
-					..RenderingAttachmentInfo::new(dummy_depth.clone())
-				}),
+				depth_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Clear, store_op: AttachmentStoreOp::Store, clear_value: Some(1f32.into()), ..RenderingAttachmentInfo::new(dummy_depth.clone()) }),
 				..default()
 			})?
 			.end_rendering()?;
@@ -1205,11 +999,7 @@ impl HexRenderer {
 	}
 
 	pub fn ensure_proj_textures(&mut self, context: &Context, commands: &mut Commands, variant_idx: usize, yaw_idx: usize) -> Result<ResolvedProjTextures> {
-		if let (Some(albedo_id), Some(height_id), Some(meta)) = (
-			self.variants[variant_idx].yaws[yaw_idx].albedo_id,
-			self.variants[variant_idx].yaws[yaw_idx].height_id,
-			self.variants[variant_idx].yaws[yaw_idx].meta,
-		) {
+		if let (Some(albedo_id), Some(height_id), Some(meta)) = (self.variants[variant_idx].yaws[yaw_idx].albedo_id, self.variants[variant_idx].yaws[yaw_idx].height_id, self.variants[variant_idx].yaws[yaw_idx].meta) {
 			self.slot_tracker.touch(albedo_id);
 			self.slot_tracker.touch(height_id);
 			return Ok(ResolvedProjTextures { albedo_id, height_id, meta });
@@ -1251,14 +1041,7 @@ impl HexRenderer {
 			self.slot_tracker.touch(height_id);
 			self.slot_tracker.touch(shadow_id);
 			self.slot_tracker.touch(biome_mask_id);
-			return Ok(ResolvedTileTextures {
-				albedo_id,
-				normal_id,
-				height_id,
-				shadow_id,
-				biome_mask_id,
-				meta,
-			});
+			return Ok(ResolvedTileTextures { albedo_id, normal_id, height_id, shadow_id, biome_mask_id, meta });
 		}
 		let proj = self.ensure_proj_textures(context, commands, variant_idx, yaw_idx)?;
 		let yaw = yaw_idx * 60;
@@ -1293,22 +1076,11 @@ impl HexRenderer {
 		};
 		if self.variants[variant_idx].yaws[yaw_idx].foliage_mips.is_none() {
 			let bin_path = asset_dir.join(format!("{yaw}_foliage.bin"));
-			let mips = if bin_path.exists() {
-				parse_foliage_bin(&std::fs::read(&bin_path)?, &mut self.foliage_points_cpu)?
-			} else {
-				Vec::new()
-			};
+			let mips = if bin_path.exists() { parse_foliage_bin(&std::fs::read(&bin_path)?, &mut self.foliage_points_cpu)? } else { Vec::new() };
 			self.variants[variant_idx].yaws[yaw_idx].foliage_mips = Some(mips);
 			self.foliage_buf_dirty.set(true);
 		}
-		Ok(ResolvedTileTextures {
-			albedo_id: proj.albedo_id,
-			normal_id,
-			height_id: proj.height_id,
-			shadow_id,
-			biome_mask_id,
-			meta: proj.meta,
-		})
+		Ok(ResolvedTileTextures { albedo_id: proj.albedo_id, normal_id, height_id: proj.height_id, shadow_id, biome_mask_id, meta: proj.meta })
 	}
 
 	pub fn textures(&self) -> &[Arc<ImageView>] { &self.textures }
@@ -1338,23 +1110,9 @@ impl HexRenderer {
 	pub fn decal_buffers(&self) -> (&Subbuffer<[GroundDecal]>, &Subbuffer<[u32]>) { (&self.decal_buf, &self.decal_index_buf) }
 
 	pub fn set_decals(&mut self, context: &Context, decals: &[GroundDecal], indices: &[u32]) -> Result {
-		let dummy_decal = GroundDecal {
-			center_xz: [0., 0.],
-			inv_half_extents: [1., 1.],
-			rot_sin_cos: [0., 1.],
-			tex_id: 0,
-			opacity: 0.,
-		};
-		self.decal_buf = if decals.is_empty() {
-			from_iter(context, BufferUsage::STORAGE_BUFFER, [dummy_decal])?
-		} else {
-			from_iter(context, BufferUsage::STORAGE_BUFFER, decals.iter().copied())?
-		};
-		self.decal_index_buf = if indices.is_empty() {
-			from_iter(context, BufferUsage::STORAGE_BUFFER, [0u32])?
-		} else {
-			from_iter(context, BufferUsage::STORAGE_BUFFER, indices.iter().copied())?
-		};
+		let dummy_decal = GroundDecal { center_xz: [0., 0.], inv_half_extents: [1., 1.], rot_sin_cos: [0., 1.], tex_id: 0, opacity: 0. };
+		self.decal_buf = if decals.is_empty() { from_iter(context, BufferUsage::STORAGE_BUFFER, [dummy_decal])? } else { from_iter(context, BufferUsage::STORAGE_BUFFER, decals.iter().copied())? };
+		self.decal_index_buf = if indices.is_empty() { from_iter(context, BufferUsage::STORAGE_BUFFER, [0u32])? } else { from_iter(context, BufferUsage::STORAGE_BUFFER, indices.iter().copied())? };
 		*self.cached_hex_set1.borrow_mut() = None;
 		Ok(())
 	}
@@ -1370,21 +1128,12 @@ impl HexRenderer {
 	}
 
 	fn ensure_shadow_buffer(&self, context: &Context, shadow_size: [u32; 2]) -> Result<(Arc<ImageView>, [u32; 2])> {
-		let shadow_extent = [
-			shadow_size[0].clamp(MIN_SHADOW_MAP_SIZE, MAX_SHADOW_MAP_SIZE),
-			shadow_size[1].clamp(MIN_SHADOW_MAP_SIZE, MAX_SHADOW_MAP_SIZE),
-		];
+		let shadow_extent = [shadow_size[0].clamp(MIN_SHADOW_MAP_SIZE, MAX_SHADOW_MAP_SIZE), shadow_size[1].clamp(MIN_SHADOW_MAP_SIZE, MAX_SHADOW_MAP_SIZE)];
 		let mut slot = self.shadow_buffer.borrow_mut();
 		if slot.image().extent() != [shadow_extent[0], shadow_extent[1], 1] {
 			let shadow_image = Image::new(
 				&context.memory_allocator,
-				&ImageCreateInfo {
-					image_type: ImageType::Dim2d,
-					format: SHADOW_FORMAT,
-					extent: [shadow_extent[0], shadow_extent[1], 1],
-					usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::SAMPLED,
-					..default()
-				},
+				&ImageCreateInfo { image_type: ImageType::Dim2d, format: SHADOW_FORMAT, extent: [shadow_extent[0], shadow_extent[1], 1], usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::SAMPLED, ..default() },
 				&default(),
 			)?;
 			*slot = ImageView::new_default(&shadow_image)?;
@@ -1393,21 +1142,10 @@ impl HexRenderer {
 	}
 
 	#[allow(clippy::too_many_arguments)]
-	fn render_shadow_pass(
-		&self,
-		context: &Context,
-		commands: &mut Commands,
-		shadow_uniforms: &ShadowUniforms,
-		shadow_casters: &[ShadowCasterInstance],
-		shadow_size: [u32; 2],
-	) -> Result<Arc<ImageView>> {
+	fn render_shadow_pass(&self, context: &Context, commands: &mut Commands, shadow_uniforms: &ShadowUniforms, shadow_casters: &[ShadowCasterInstance], shadow_size: [u32; 2]) -> Result<Arc<ImageView>> {
 		let (shadow_view, shadow_extent) = self.ensure_shadow_buffer(context, shadow_size)?;
 		let shadow_u_buf = from_iter(context, BufferUsage::UNIFORM_BUFFER, [*shadow_uniforms])?;
-		let shadow_u_info = DescriptorBufferInfo {
-			buffer: Some(shadow_u_buf.buffer()),
-			offset: shadow_u_buf.offset(),
-			range: None,
-		};
+		let shadow_u_info = DescriptorBufferInfo { buffer: Some(shadow_u_buf.buffer()), offset: shadow_u_buf.offset(), range: None };
 		let shadow_layouts = self.shadow_pipeline.layout().set_layouts();
 		let shadow_set0 = DescriptorSet::new(&context.descriptor_set_allocator, &shadow_layouts[0], &[WriteDescriptorSet::buffer(0, &shadow_u_info)], &[])?;
 		let tex_gen = self.slot_tracker.generation();
@@ -1418,16 +1156,8 @@ impl HexRenderer {
 				ds.clone()
 			} else {
 				let tex_infos = self.texture_descriptors();
-				let sampler_info = DescriptorImageInfo {
-					sampler: Some(&self.shadow_sampler),
-					..default()
-				};
-				let ds = DescriptorSet::new(
-					&context.descriptor_set_allocator,
-					&shadow_layouts[1],
-					&[WriteDescriptorSet::image_array(0, 0, &tex_infos), WriteDescriptorSet::image(1, &sampler_info)],
-					&[],
-				)?;
+				let sampler_info = DescriptorImageInfo { sampler: Some(&self.shadow_sampler), ..default() };
+				let ds = DescriptorSet::new(&context.descriptor_set_allocator, &shadow_layouts[1], &[WriteDescriptorSet::image_array(0, 0, &tex_infos), WriteDescriptorSet::image(1, &sampler_info)], &[])?;
 				*slot = Some((tex_gen, ds.clone()));
 				ds
 			}
@@ -1444,24 +1174,13 @@ impl HexRenderer {
 				})],
 				..default()
 			})?
-			.set_viewport(
-				0,
-				[Viewport {
-					offset: [0., shadow_extent[1] as f32],
-					extent: [shadow_extent[0] as f32, -(shadow_extent[1] as f32)],
-					..default()
-				}]
-				.into_iter()
-				.collect(),
-			)?
+			.set_viewport(0, [Viewport { offset: [0., shadow_extent[1] as f32], extent: [shadow_extent[0] as f32, -(shadow_extent[1] as f32)], ..default() }].into_iter().collect())?
 			.bind_pipeline_graphics(self.shadow_pipeline.clone())?
 			.bind_descriptor_sets(PipelineBindPoint::Graphics, self.shadow_pipeline.layout().clone(), 0, (shadow_set0, shadow_set1))?;
 
 		if !shadow_casters.is_empty() {
 			let caster_ib = from_iter(context, BufferUsage::VERTEX_BUFFER, shadow_casters.iter().copied())?;
-			commands
-				.bind_vertex_buffers(0, (self.quad_vb.clone(), caster_ib))?
-				.bind_index_buffer(IndexBuffer::U16(self.quad_ib.clone()))?;
+			commands.bind_vertex_buffers(0, (self.quad_vb.clone(), caster_ib))?.bind_index_buffer(IndexBuffer::U16(self.quad_ib.clone()))?;
 			unsafe {
 				commands.draw_indexed(6, shadow_casters.len() as u32, 0, 0, 0)?;
 			}
@@ -1495,13 +1214,7 @@ impl HexRenderer {
 			if needs_new {
 				let depth_img = Image::new(
 					&context.memory_allocator,
-					&ImageCreateInfo {
-						image_type: ImageType::Dim2d,
-						format: Format::D32_SFLOAT,
-						extent,
-						usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT,
-						..default()
-					},
+					&ImageCreateInfo { image_type: ImageType::Dim2d, format: Format::D32_SFLOAT, extent, usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT, ..default() },
 					&default(),
 				)?;
 				*slot = Some(ImageView::new_default(&depth_img)?);
@@ -1509,15 +1222,8 @@ impl HexRenderer {
 			slot.as_ref().unwrap().clone()
 		};
 		let hex_u_buf = from_iter(context, BufferUsage::UNIFORM_BUFFER, [*tile_uniforms])?;
-		let hex_u_info = DescriptorBufferInfo {
-			buffer: Some(hex_u_buf.buffer()),
-			offset: hex_u_buf.offset(),
-			range: None,
-		};
-		let shadow_view_info = DescriptorImageInfo {
-			image_view: Some(&shadow_view),
-			..default()
-		};
+		let hex_u_info = DescriptorBufferInfo { buffer: Some(hex_u_buf.buffer()), offset: hex_u_buf.offset(), range: None };
+		let shadow_view_info = DescriptorImageInfo { image_view: Some(&shadow_view), ..default() };
 		let hex_layouts = self.hex_pipeline.layout().set_layouts();
 		let hex_set0 = DescriptorSet::new(&context.descriptor_set_allocator, &hex_layouts[0], &[WriteDescriptorSet::buffer(0, &hex_u_info)], &[])?;
 		let hex_key = (self.slot_tracker.generation(), Arc::as_ptr(&shadow_view) as usize);
@@ -1527,20 +1233,9 @@ impl HexRenderer {
 				ds.clone()
 			} else {
 				let tex_infos = self.texture_descriptors();
-				let sampler_info = DescriptorImageInfo {
-					sampler: Some(&self.shadow_sampler),
-					..default()
-				};
-				let decal_buf_info = DescriptorBufferInfo {
-					buffer: Some(self.decal_buf.buffer()),
-					offset: self.decal_buf.offset(),
-					range: None,
-				};
-				let decal_idx_info = DescriptorBufferInfo {
-					buffer: Some(self.decal_index_buf.buffer()),
-					offset: self.decal_index_buf.offset(),
-					range: None,
-				};
+				let sampler_info = DescriptorImageInfo { sampler: Some(&self.shadow_sampler), ..default() };
+				let decal_buf_info = DescriptorBufferInfo { buffer: Some(self.decal_buf.buffer()), offset: self.decal_buf.offset(), range: None };
+				let decal_idx_info = DescriptorBufferInfo { buffer: Some(self.decal_index_buf.buffer()), offset: self.decal_index_buf.offset(), range: None };
 				let ds = DescriptorSet::new(
 					&context.descriptor_set_allocator,
 					&hex_layouts[1],
@@ -1566,32 +1261,16 @@ impl HexRenderer {
 					clear_value: Some([0.04f32, 0.06, 0.08, 1.].into()),
 					..RenderingAttachmentInfo::new(target)
 				})],
-				depth_attachment: Some(RenderingAttachmentInfo {
-					load_op: AttachmentLoadOp::Clear,
-					store_op: AttachmentStoreOp::DontCare,
-					clear_value: Some(1f32.into()),
-					..RenderingAttachmentInfo::new(depth_view)
-				}),
+				depth_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Clear, store_op: AttachmentStoreOp::DontCare, clear_value: Some(1f32.into()), ..RenderingAttachmentInfo::new(depth_view) }),
 				..default()
 			})?
-			.set_viewport(
-				0,
-				[Viewport {
-					offset: [0., h],
-					extent: [w, -h],
-					..default()
-				}]
-				.into_iter()
-				.collect(),
-			)?
+			.set_viewport(0, [Viewport { offset: [0., h], extent: [w, -h], ..default() }].into_iter().collect())?
 			.bind_pipeline_graphics(self.hex_pipeline.clone())?
 			.bind_descriptor_sets(PipelineBindPoint::Graphics, self.hex_pipeline.layout().clone(), 0, (hex_set0, hex_set1))?;
 
 		if !tiles.is_empty() {
 			let tile_ib = from_iter(context, BufferUsage::VERTEX_BUFFER, tiles.iter().copied())?;
-			commands
-				.bind_vertex_buffers(0, (self.quad_vb.clone(), tile_ib))?
-				.bind_index_buffer(IndexBuffer::U16(self.quad_ib.clone()))?;
+			commands.bind_vertex_buffers(0, (self.quad_vb.clone(), tile_ib))?.bind_index_buffer(IndexBuffer::U16(self.quad_ib.clone()))?;
 			unsafe {
 				commands.draw_indexed(6, tiles.len() as u32, 0, 0, 0)?;
 			}
@@ -1650,18 +1329,7 @@ impl HexRenderer {
 	}
 
 	#[allow(clippy::too_many_arguments)]
-	pub fn prepare_caster_shadow_bounds(
-		&self,
-		width: f32,
-		height: f32,
-		px_per_world: f32,
-		sin_pitch: f32,
-		cos_pitch: f32,
-		cam_off_px: [f32; 2],
-		view_angle: f32,
-		sun_dir: [f32; 3],
-		scene_key: u64,
-	) -> ([f32; 4], [u32; 2]) {
+	pub fn prepare_caster_shadow_bounds(&self, width: f32, height: f32, px_per_world: f32, sin_pitch: f32, cos_pitch: f32, cam_off_px: [f32; 2], view_angle: f32, sun_dir: [f32; 3], scene_key: u64) -> ([f32; 4], [u32; 2]) {
 		const PAN_PAD: f32 = 3.;
 		let ppw = px_per_world.max(1e-4);
 		let ppw_z = (ppw * sin_pitch).max(1e-4);
@@ -1701,14 +1369,7 @@ impl HexRenderer {
 		(world_to_shadow_uv, shadow_size)
 	}
 
-	pub fn render_caster_shadows(
-		&self,
-		context: &Context,
-		commands: &mut Commands,
-		shadow_uniforms: &ShadowUniforms,
-		shadow_casters: &[ShadowCasterInstance],
-		shadow_size: [u32; 2],
-	) -> Result<Arc<ImageView>> {
+	pub fn render_caster_shadows(&self, context: &Context, commands: &mut Commands, shadow_uniforms: &ShadowUniforms, shadow_casters: &[ShadowCasterInstance], shadow_size: [u32; 2]) -> Result<Arc<ImageView>> {
 		self.render_shadow_pass(context, commands, shadow_uniforms, shadow_casters, shadow_size)
 	}
 
@@ -1729,11 +1390,7 @@ impl HexRenderer {
 		skip_shadow_pass: bool,
 	) -> Result {
 		// Pass 1: Shadow Pass -> offscreen shadow buffer
-		let shadow_view = if !skip_shadow_pass {
-			self.render_shadow_pass(context, commands, shadow_uniforms, shadow_casters, shadow_size)?
-		} else {
-			self.shadow_buffer.borrow().clone()
-		};
+		let shadow_view = if !skip_shadow_pass { self.render_shadow_pass(context, commands, shadow_uniforms, shadow_casters, shadow_size)? } else { self.shadow_buffer.borrow().clone() };
 
 		let extent = target.image().extent();
 		let [w, h, _] = extent;
@@ -1749,34 +1406,18 @@ impl HexRenderer {
 			if needs_new {
 				let buf = Buffer::new_slice::<u32>(
 					&context.memory_allocator,
-					&BufferCreateInfo {
-						usage: BufferUsage::STORAGE_BUFFER | BufferUsage::TRANSFER_DST,
-						..default()
-					},
-					&AllocationCreateInfo {
-						memory_type_filter: MemoryTypeFilter::PREFER_DEVICE,
-						..default()
-					},
+					&BufferCreateInfo { usage: BufferUsage::STORAGE_BUFFER | BufferUsage::TRANSFER_DST, ..default() },
+					&AllocationCreateInfo { memory_type_filter: MemoryTypeFilter::PREFER_DEVICE, ..default() },
 					pixel_count * 2,
 				)?;
-				*slot = Some(ScatterBuffers {
-					extent: [sw, sh],
-					buf,
-					depth_buf: None,
-				});
+				*slot = Some(ScatterBuffers { extent: [sw, sh], buf, depth_buf: None });
 			}
 			let sb = slot.as_mut().unwrap();
 			if use_accum && sb.depth_buf.is_none() {
 				sb.depth_buf = Some(Buffer::new_slice::<u32>(
 					&context.memory_allocator,
-					&BufferCreateInfo {
-						usage: BufferUsage::STORAGE_BUFFER | BufferUsage::TRANSFER_DST,
-						..default()
-					},
-					&AllocationCreateInfo {
-						memory_type_filter: MemoryTypeFilter::PREFER_DEVICE,
-						..default()
-					},
+					&BufferCreateInfo { usage: BufferUsage::STORAGE_BUFFER | BufferUsage::TRANSFER_DST, ..default() },
+					&AllocationCreateInfo { memory_type_filter: MemoryTypeFilter::PREFER_DEVICE, ..default() },
 					pixel_count,
 				)?);
 			}
@@ -1792,18 +1433,9 @@ impl HexRenderer {
 				ds.clone()
 			} else {
 				let tex_infos = self.texture_descriptors();
-				let sampler_info = DescriptorImageInfo {
-					sampler: Some(&self.shadow_sampler),
-					..default()
-				};
-				let shadow_view_info = DescriptorImageInfo {
-					image_view: Some(&shadow_view),
-					..default()
-				};
-				let impostor_depth_info = DescriptorImageInfo {
-					image_view: Some(depth_view_ref),
-					..default()
-				};
+				let sampler_info = DescriptorImageInfo { sampler: Some(&self.shadow_sampler), ..default() };
+				let shadow_view_info = DescriptorImageInfo { image_view: Some(&shadow_view), ..default() };
+				let impostor_depth_info = DescriptorImageInfo { image_view: Some(depth_view_ref), ..default() };
 				let ds = DescriptorSet::new(
 					&context.descriptor_set_allocator,
 					&scatter_layouts[1],
@@ -1841,13 +1473,7 @@ impl HexRenderer {
 				return Ok(None);
 			}
 			let req_mip = (uniforms.shadow_flags >> 8) & 0xFF;
-			let min_tex_mips = tiles
-				.iter()
-				.flat_map(|t| t.tex_ids)
-				.filter_map(|id| self.textures.get(id as usize))
-				.map(|v| v.image().mip_levels())
-				.min()
-				.unwrap_or(1);
+			let min_tex_mips = tiles.iter().flat_map(|t| t.tex_ids).filter_map(|id| self.textures.get(id as usize)).map(|v| v.image().mip_levels()).min().unwrap_or(1);
 			let min_fol_mips = tiles
 				.iter()
 				.filter_map(|t| {
@@ -1869,14 +1495,7 @@ impl HexRenderer {
 			for t in &mut packed_tiles {
 				let v = (t.variant_yaw >> 8) as usize;
 				let y = (t.variant_yaw & 0xFF) as usize;
-				let (offset, count) = self
-					.variants
-					.get(v)
-					.and_then(|var| var.yaws.get(y))
-					.and_then(|ys| ys.foliage_mips.as_ref())
-					.and_then(|m| m.get(mip as usize))
-					.copied()
-					.unwrap_or((0, 0));
+				let (offset, count) = self.variants.get(v).and_then(|var| var.yaws.get(y)).and_then(|ys| ys.foliage_mips.as_ref()).and_then(|m| m.get(mip as usize)).copied().unwrap_or((0, 0));
 				t.point_offset = offset;
 				t.point_count = count;
 				running += count;
@@ -1892,36 +1511,12 @@ impl HexRenderer {
 				&context.descriptor_set_allocator,
 				&scatter_layouts[0],
 				&[
-					WriteDescriptorSet::buffer(0, &DescriptorBufferInfo {
-						buffer: Some(u_buf.buffer()),
-						offset: u_buf.offset(),
-						range: None,
-					}),
-					WriteDescriptorSet::buffer(1, &DescriptorBufferInfo {
-						buffer: Some(t_buf.buffer()),
-						offset: t_buf.offset(),
-						range: None,
-					}),
-					WriteDescriptorSet::buffer(2, &DescriptorBufferInfo {
-						buffer: Some(scatter_buf.buffer()),
-						offset: scatter_buf.offset(),
-						range: None,
-					}),
-					WriteDescriptorSet::buffer(3, &DescriptorBufferInfo {
-						buffer: Some(foliage_buf.buffer()),
-						offset: foliage_buf.offset(),
-						range: None,
-					}),
-					WriteDescriptorSet::buffer(4, &DescriptorBufferInfo {
-						buffer: Some(accum_depth_buf.buffer()),
-						offset: accum_depth_buf.offset(),
-						range: None,
-					}),
-					WriteDescriptorSet::buffer(5, &DescriptorBufferInfo {
-						buffer: Some(scatter_buf.buffer()),
-						offset: scatter_buf.offset(),
-						range: None,
-					}),
+					WriteDescriptorSet::buffer(0, &DescriptorBufferInfo { buffer: Some(u_buf.buffer()), offset: u_buf.offset(), range: None }),
+					WriteDescriptorSet::buffer(1, &DescriptorBufferInfo { buffer: Some(t_buf.buffer()), offset: t_buf.offset(), range: None }),
+					WriteDescriptorSet::buffer(2, &DescriptorBufferInfo { buffer: Some(scatter_buf.buffer()), offset: scatter_buf.offset(), range: None }),
+					WriteDescriptorSet::buffer(3, &DescriptorBufferInfo { buffer: Some(foliage_buf.buffer()), offset: foliage_buf.offset(), range: None }),
+					WriteDescriptorSet::buffer(4, &DescriptorBufferInfo { buffer: Some(accum_depth_buf.buffer()), offset: accum_depth_buf.offset(), range: None }),
+					WriteDescriptorSet::buffer(5, &DescriptorBufferInfo { buffer: Some(scatter_buf.buffer()), offset: scatter_buf.offset(), range: None }),
 				],
 				&[],
 			)?;
@@ -1933,23 +1528,17 @@ impl HexRenderer {
 
 		if use_accum {
 			for pass in [&pass_a, &pass_b].into_iter().flatten() {
-				commands.bind_pipeline_compute(self.scatter_depth_pipeline.clone())?.bind_descriptor_sets(
-					PipelineBindPoint::Compute,
-					self.scatter_depth_pipeline.layout().clone(),
-					0,
-					(pass.0.clone(), scatter_set1.clone()),
-				)?;
+				commands
+					.bind_pipeline_compute(self.scatter_depth_pipeline.clone())?
+					.bind_descriptor_sets(PipelineBindPoint::Compute, self.scatter_depth_pipeline.layout().clone(), 0, (pass.0.clone(), scatter_set1.clone()))?;
 				unsafe {
 					commands.dispatch(pass.1)?;
 				}
 			}
 			for pass in [&pass_a, &pass_b].into_iter().flatten() {
-				commands.bind_pipeline_compute(self.scatter_accum_pipeline.clone())?.bind_descriptor_sets(
-					PipelineBindPoint::Compute,
-					self.scatter_accum_pipeline.layout().clone(),
-					0,
-					(pass.0.clone(), scatter_set1.clone()),
-				)?;
+				commands
+					.bind_pipeline_compute(self.scatter_accum_pipeline.clone())?
+					.bind_descriptor_sets(PipelineBindPoint::Compute, self.scatter_accum_pipeline.layout().clone(), 0, (pass.0.clone(), scatter_set1.clone()))?;
 				unsafe {
 					commands.dispatch(pass.1)?;
 				}
@@ -1957,12 +1546,9 @@ impl HexRenderer {
 		} else {
 			// Single-pass 64-bit atomicMin scatter for both bracketing yaws
 			for pass in [&pass_a, &pass_b].into_iter().flatten() {
-				commands.bind_pipeline_compute(self.scatter_pipeline.clone())?.bind_descriptor_sets(
-					PipelineBindPoint::Compute,
-					self.scatter_pipeline.layout().clone(),
-					0,
-					(pass.0.clone(), scatter_set1.clone()),
-				)?;
+				commands
+					.bind_pipeline_compute(self.scatter_pipeline.clone())?
+					.bind_descriptor_sets(PipelineBindPoint::Compute, self.scatter_pipeline.layout().clone(), 0, (pass.0.clone(), scatter_set1.clone()))?;
 				unsafe {
 					commands.dispatch(pass.1)?;
 				}
@@ -1970,30 +1556,15 @@ impl HexRenderer {
 		}
 
 		// Pass 4: Resolve fullscreen pass -> target
-		let resolve_u = ResolveUniforms {
-			scatter_size: [sw, sh],
-			inv_scale: [sw as f32 / w.max(1) as f32, sh as f32 / h.max(1) as f32],
-			mode: u32::from(use_accum),
-			_pad0: 0,
-			_pad1: 0,
-			_pad2: 0,
-		};
+		let resolve_u = ResolveUniforms { scatter_size: [sw, sh], inv_scale: [sw as f32 / w.max(1) as f32, sh as f32 / h.max(1) as f32], mode: u32::from(use_accum), _pad0: 0, _pad1: 0, _pad2: 0 };
 		let resolve_u_buf = from_iter(context, BufferUsage::UNIFORM_BUFFER, [resolve_u])?;
 		let resolve_layouts = self.resolve_pipeline.layout().set_layouts();
 		let resolve_set0 = DescriptorSet::new(
 			&context.descriptor_set_allocator,
 			&resolve_layouts[0],
 			&[
-				WriteDescriptorSet::buffer(0, &DescriptorBufferInfo {
-					buffer: Some(resolve_u_buf.buffer()),
-					offset: resolve_u_buf.offset(),
-					range: None,
-				}),
-				WriteDescriptorSet::buffer(1, &DescriptorBufferInfo {
-					buffer: Some(scatter_buf.buffer()),
-					offset: scatter_buf.offset(),
-					range: None,
-				}),
+				WriteDescriptorSet::buffer(0, &DescriptorBufferInfo { buffer: Some(resolve_u_buf.buffer()), offset: resolve_u_buf.offset(), range: None }),
+				WriteDescriptorSet::buffer(1, &DescriptorBufferInfo { buffer: Some(scatter_buf.buffer()), offset: scatter_buf.offset(), range: None }),
 			],
 			&[],
 		)?;
@@ -2009,16 +1580,7 @@ impl HexRenderer {
 				})],
 				..default()
 			})?
-			.set_viewport(
-				0,
-				[Viewport {
-					offset: [0., h as f32],
-					extent: [w as f32, -(h as f32)],
-					..default()
-				}]
-				.into_iter()
-				.collect(),
-			)?
+			.set_viewport(0, [Viewport { offset: [0., h as f32], extent: [w as f32, -(h as f32)], ..default() }].into_iter().collect())?
 			.bind_pipeline_graphics(self.resolve_pipeline.clone())?
 			.bind_descriptor_sets(PipelineBindPoint::Graphics, self.resolve_pipeline.layout().clone(), 0, resolve_set0)?;
 		unsafe {

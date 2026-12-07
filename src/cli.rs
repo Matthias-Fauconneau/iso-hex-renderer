@@ -158,10 +158,7 @@ fn parse_pan(s: &str) -> std::result::Result<[f32; 2], String> {
 }
 
 fn parse_resolution(s: &str) -> std::result::Result<[u32; 2], String> {
-	let (w_str, h_str) = s
-		.trim()
-		.split_once(['x', 'X', ','])
-		.ok_or_else(|| format!("Invalid --resolution '{s}'. Expected WxH (e.g. 1920x1080)"))?;
+	let (w_str, h_str) = s.trim().split_once(['x', 'X', ',']).ok_or_else(|| format!("Invalid --resolution '{s}'. Expected WxH (e.g. 1920x1080)"))?;
 	let w: u32 = w_str.trim().parse().map_err(|_| format!("Invalid width in --resolution '{s}'"))?;
 	let h: u32 = h_str.trim().parse().map_err(|_| format!("Invalid height in --resolution '{s}'"))?;
 	if w == 0 || h == 0 {

@@ -1,7 +1,7 @@
+use std::{path::{Path, PathBuf}, process::Command};
+
 use clap::Args;
 use image::{ImageBuffer, Rgb, RgbImage, imageops::FilterType};
-use std::path::{Path, PathBuf};
-use std::process::Command;
 
 #[derive(Args, Debug, Clone)]
 pub struct CompareArgs {
@@ -69,11 +69,7 @@ pub fn split_args(s: &str) -> Vec<String> {
 pub fn ensure_release_binary(repo_root: &Path, no_build: bool) -> Result<PathBuf, String> {
 	let bin_path = repo_root.join("target/release/iso-hex-renderer");
 	if !no_build {
-		let status = Command::new("cargo")
-			.args(["build", "--release"])
-			.current_dir(repo_root)
-			.status()
-			.map_err(|e| format!("Failed to invoke cargo build --release: {e}"))?;
+		let status = Command::new("cargo").args(["build", "--release"]).current_dir(repo_root).status().map_err(|e| format!("Failed to invoke cargo build --release: {e}"))?;
 		if !status.success() {
 			return Err(format!("cargo build --release failed with {status}"));
 		}
@@ -83,20 +79,9 @@ pub fn ensure_release_binary(repo_root: &Path, no_build: bool) -> Result<PathBuf
 	Ok(bin_path)
 }
 
-pub fn run_render(
-	bin_path: &Path,
-	extra_args: &[String],
-	common_args: &[String],
-	resolution: &str,
-	out_path: &Path,
-	quiet: bool,
-) -> Result<(), String> {
+pub fn run_render(bin_path: &Path, extra_args: &[String], common_args: &[String], resolution: &str, out_path: &Path, quiet: bool) -> Result<(), String> {
 	let mut cmd = Command::new(bin_path);
-	cmd.args(["--resolution", resolution])
-		.args(common_args)
-		.args(extra_args)
-		.arg("-o")
-		.arg(out_path);
+	cmd.args(["--resolution", resolution]).args(common_args).args(extra_args).arg("-o").arg(out_path);
 	if quiet {
 		let output = cmd.output().map_err(|e| format!("Failed to run {}: {e}", bin_path.display()))?;
 		if !output.status.success() {
@@ -142,12 +127,7 @@ pub fn compute_stats(img_a: &RgbImage, img_b: &RgbImage) -> Result<CompareStats,
 		}
 	}
 
-	Ok(CompareStats {
-		bright_a: sum_a / channel_count,
-		bright_b: sum_b / channel_count,
-		pct_differ: (differ_pixels as f64 / pixel_count) * 100.,
-		mae: sum_abs / channel_count,
-	})
+	Ok(CompareStats { bright_a: sum_a / channel_count, bright_b: sum_b / channel_count, pct_differ: (differ_pixels as f64 / pixel_count) * 100., mae: sum_abs / channel_count })
 }
 
 pub fn save_preview(img_a: &RgbImage, img_b: &RgbImage, preview_width: u32, preview_path: &Path) -> Result<(), String> {
@@ -156,11 +136,7 @@ pub fn save_preview(img_a: &RgbImage, img_b: &RgbImage, preview_width: u32, prev
 	let ph = (((h as f64) * (pw as f64 / w.max(1) as f64)).round() as u32).max(1);
 
 	let mut diff_img: RgbImage = ImageBuffer::new(w, h);
-	for (dst, (pa, pb)) in diff_img
-		.as_mut()
-		.chunks_exact_mut(3)
-		.zip(img_a.as_raw().chunks_exact(3).zip(img_b.as_raw().chunks_exact(3)))
-	{
+	for (dst, (pa, pb)) in diff_img.as_mut().chunks_exact_mut(3).zip(img_a.as_raw().chunks_exact(3).zip(img_b.as_raw().chunks_exact(3))) {
 		for c in 0..3 {
 			let d = (pa[c] as i32 - pb[c] as i32).abs() * 4;
 			dst[c] = d.clamp(0, 255) as u8;
@@ -182,16 +158,10 @@ pub fn save_preview(img_a: &RgbImage, img_b: &RgbImage, preview_width: u32, prev
 	if let Some(parent) = preview_path.parent() {
 		std::fs::create_dir_all(parent).map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
 	}
-	strip
-		.save(preview_path)
-		.map_err(|e| format!("Failed to save {}: {e}", preview_path.display()))
+	strip.save(preview_path).map_err(|e| format!("Failed to save {}: {e}", preview_path.display()))
 }
 
-pub fn load_rgb(path: &Path) -> Result<RgbImage, String> {
-	image::open(path)
-		.map(|img| img.to_rgb8())
-		.map_err(|e| format!("Failed to load {}: {e}", path.display()))
-}
+pub fn load_rgb(path: &Path) -> Result<RgbImage, String> { image::open(path).map(|img| img.to_rgb8()).map_err(|e| format!("Failed to load {}: {e}", path.display())) }
 
 /// Compute the `(x, y)` centroid of pixels differing from the top-left background pixel.
 pub fn foreground_centroid(img: &RgbImage) -> Option<(f64, f64, usize)> {
@@ -214,11 +184,7 @@ pub fn foreground_centroid(img: &RgbImage) -> Option<(f64, f64, usize)> {
 			}
 		}
 	}
-	if count == 0 {
-		None
-	} else {
-		Some((sum_x / count as f64, sum_y / count as f64, count))
-	}
+	if count == 0 { None } else { Some((sum_x / count as f64, sum_y / count as f64, count)) }
 }
 
 pub fn run(args: CompareArgs, repo_root: &Path) -> Result<(), String> {

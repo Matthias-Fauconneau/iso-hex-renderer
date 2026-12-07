@@ -1,15 +1,9 @@
+use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::Mutex, time::Instant};
+
 use clap::Args;
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::Instant;
 
-use crate::assert_seamless::assert_directory_seamless;
-use crate::glb::{
-	GlbDoc, accessor_elem_size, collect_glb_files, count_glb_triangles, format_bytes, prune_empty_primitives,
-	remap_accessors_and_repack_bin, resolve_glb_opt, run_glb_opt,
-};
+use crate::{assert_seamless::assert_directory_seamless, glb::{GlbDoc, accessor_elem_size, collect_glb_files, count_glb_triangles, format_bytes, prune_empty_primitives, remap_accessors_and_repack_bin, resolve_glb_opt, run_glb_opt}};
 
 #[derive(Args, Debug, Clone)]
 pub struct OptimizeImpostorsArgs {
@@ -92,14 +86,7 @@ fn find_root(parent: &mut [usize], mut x: usize) -> usize {
 	x
 }
 
-fn connected_border_mask(
-	verts: &[[f32; 3]],
-	tris: &[[u32; 3]],
-	large_tri: &[bool],
-	border_tri: &[bool],
-	hex_apothem: f64,
-	border_eps: f64,
-) -> Vec<bool> {
+fn connected_border_mask(verts: &[[f32; 3]], tris: &[[u32; 3]], large_tri: &[bool], border_tri: &[bool], hex_apothem: f64, border_eps: f64) -> Vec<bool> {
 	let n_tris = tris.len();
 	let mut parent: Vec<usize> = (0..n_tris).collect();
 	let mut pos_map: HashMap<(i64, i64, i64), usize> = HashMap::new();
@@ -108,11 +95,7 @@ fn connected_border_mask(
 		let rt = find_root(&mut parent, t);
 		for idx in [i0, i1, i2] {
 			let v = verts[idx as usize];
-			let key = (
-				(v[0] as f64 * 10000.).round() as i64,
-				(v[1] as f64 * 10000.).round() as i64,
-				(v[2] as f64 * 10000.).round() as i64,
-			);
+			let key = ((v[0] as f64 * 10000.).round() as i64, (v[1] as f64 * 10000.).round() as i64, (v[2] as f64 * 10000.).round() as i64);
 			if let Some(&other) = pos_map.get(&key) {
 				let ro = find_root(&mut parent, other);
 				if ro != rt {
@@ -127,28 +110,15 @@ fn connected_border_mask(
 	let core_limit = hex_apothem - border_eps;
 	let mut interior_large_comps: HashSet<usize> = HashSet::new();
 	for (t, &[i0, i1, i2]) in tris.iter().enumerate() {
-		if large_tri[t]
-			&& (hex_dist(verts[i0 as usize]) < core_limit
-				|| hex_dist(verts[i1 as usize]) < core_limit
-				|| hex_dist(verts[i2 as usize]) < core_limit)
-		{
+		if large_tri[t] && (hex_dist(verts[i0 as usize]) < core_limit || hex_dist(verts[i1 as usize]) < core_limit || hex_dist(verts[i2 as usize]) < core_limit) {
 			interior_large_comps.insert(find_root(&mut parent, t));
 		}
 	}
 
-	(0..n_tris)
-		.map(|t| border_tri[t] && interior_large_comps.contains(&find_root(&mut parent, t)))
-		.collect()
+	(0..n_tris).map(|t| border_tri[t] && interior_large_comps.contains(&find_root(&mut parent, t))).collect()
 }
 
-fn trim_small_triangles(
-	src: &Path,
-	dst: &Path,
-	min_area: f64,
-	hex_apothem: f64,
-	border_eps: f64,
-	omit_materials: &[String],
-) -> Result<usize, String> {
+fn trim_small_triangles(src: &Path, dst: &Path, min_area: f64, hex_apothem: f64, border_eps: f64, omit_materials: &[String]) -> Result<usize, String> {
 	let mut doc = GlbDoc::read(src)?;
 	let mats = doc.json.get("materials").and_then(|v| v.as_array()).cloned().unwrap_or_default();
 	let mut src_tris = 0usize;
@@ -156,21 +126,11 @@ fn trim_small_triangles(
 	let mesh_count = doc.json.get("meshes").and_then(|v| v.as_array()).map(|m| m.len()).unwrap_or(0);
 
 	for m_idx in 0..mesh_count {
-		let prims = doc.json["meshes"][m_idx]
-			.get("primitives")
-			.and_then(|v| v.as_array())
-			.cloned()
-			.unwrap_or_default();
+		let prims = doc.json["meshes"][m_idx].get("primitives").and_then(|v| v.as_array()).cloned().unwrap_or_default();
 		let mut kept_prims: Vec<Value> = Vec::new();
 
 		for prim in prims {
-			let mat_name = prim
-				.get("material")
-				.and_then(|v| v.as_u64())
-				.and_then(|i| mats.get(i as usize))
-				.and_then(|m| m.get("name"))
-				.and_then(|n| n.as_str())
-				.unwrap_or("");
+			let mat_name = prim.get("material").and_then(|v| v.as_u64()).and_then(|i| mats.get(i as usize)).and_then(|m| m.get("name")).and_then(|n| n.as_str()).unwrap_or("");
 			if omit_materials.iter().any(|pat| mat_name.contains(pat)) {
 				if prim.get("mode").and_then(|v| v.as_u64()).unwrap_or(4) == 4 {
 					if let Some(idx_acc) = prim.get("indices").and_then(|v| v.as_u64()) {
@@ -184,12 +144,7 @@ fn trim_small_triangles(
 				kept_prims.push(prim);
 				continue;
 			}
-			let Some(pos_idx) = prim
-				.get("attributes")
-				.and_then(|a| a.get("POSITION"))
-				.and_then(|v| v.as_u64())
-				.map(|v| v as usize)
-			else {
+			let Some(pos_idx) = prim.get("attributes").and_then(|a| a.get("POSITION")).and_then(|v| v.as_u64()).map(|v| v as usize) else {
 				kept_prims.push(prim);
 				continue;
 			};
@@ -217,11 +172,7 @@ fn trim_small_triangles(
 			let mut tris = Vec::with_capacity(n_tris);
 			let mut large_tri = vec![false; n_tris];
 			let mut border_tri = vec![false; n_tris];
-			let on_border: Option<Vec<bool>> = if border_eps > 0. {
-				Some(verts.iter().map(|&v| is_on_hex_border(v, hex_apothem, border_eps)).collect())
-			} else {
-				None
-			};
+			let on_border: Option<Vec<bool>> = if border_eps > 0. { Some(verts.iter().map(|&v| is_on_hex_border(v, hex_apothem, border_eps)).collect()) } else { None };
 
 			let mut any_large = false;
 			let mut any_small_border = false;
@@ -251,18 +202,7 @@ fn trim_small_triangles(
 				}
 			}
 
-			let keep_border = if any_large && any_small_border {
-				Some(connected_border_mask(
-					&verts,
-					&tris,
-					&large_tri,
-					&border_tri,
-					hex_apothem,
-					border_eps,
-				))
-			} else {
-				None
-			};
+			let keep_border = if any_large && any_small_border { Some(connected_border_mask(&verts, &tris, &large_tri, &border_tri, hex_apothem, border_eps)) } else { None };
 
 			let mut kept_inds: Vec<u32> = Vec::new();
 			for (t, &[i0, i1, i2]) in tris.iter().enumerate() {
@@ -292,33 +232,14 @@ fn trim_small_triangles(
 					*v = v_remap[v];
 				}
 
-				let attr_pairs: Vec<(String, usize)> = prim
-					.get("attributes")
-					.and_then(|v| v.as_object())
-					.map(|obj| {
-						obj.iter()
-							.filter_map(|(k, v)| v.as_u64().map(|i| (k.clone(), i as usize)))
-							.collect()
-					})
-					.unwrap_or_default();
+				let attr_pairs: Vec<(String, usize)> = prim.get("attributes").and_then(|v| v.as_object()).map(|obj| obj.iter().filter_map(|(k, v)| v.as_u64().map(|i| (k.clone(), i as usize))).collect()).unwrap_or_default();
 
 				for (attr_name, attr_acc_idx) in attr_pairs {
 					let elem_size = accessor_elem_size(&doc.json["accessors"][attr_acc_idx])?;
-					let attr_bv_idx = doc.json["accessors"][attr_acc_idx]["bufferView"]
-						.as_u64()
-						.ok_or("attribute missing bufferView")? as usize;
-					let attr_stride = doc.json["bufferViews"][attr_bv_idx]
-						.get("byteStride")
-						.and_then(|v| v.as_u64())
-						.unwrap_or(elem_size as u64) as usize;
-					let attr_off = doc.json["bufferViews"][attr_bv_idx]
-						.get("byteOffset")
-						.and_then(|v| v.as_u64())
-						.unwrap_or(0) as usize
-						+ doc.json["accessors"][attr_acc_idx]
-							.get("byteOffset")
-							.and_then(|v| v.as_u64())
-							.unwrap_or(0) as usize;
+					let attr_bv_idx = doc.json["accessors"][attr_acc_idx]["bufferView"].as_u64().ok_or("attribute missing bufferView")? as usize;
+					let attr_stride = doc.json["bufferViews"][attr_bv_idx].get("byteStride").and_then(|v| v.as_u64()).unwrap_or(elem_size as u64) as usize;
+					let attr_off =
+						doc.json["bufferViews"][attr_bv_idx].get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize + doc.json["accessors"][attr_acc_idx].get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
 
 					let mut packed = Vec::with_capacity(used_verts.len() * elem_size);
 					for &old_i in &used_verts {
@@ -347,17 +268,8 @@ fn trim_small_triangles(
 				}
 			}
 
-			let idx_bv_idx = doc.json["accessors"][idx_acc_idx]["bufferView"]
-				.as_u64()
-				.ok_or("index accessor missing bufferView")? as usize;
-			let idx_off = doc.json["bufferViews"][idx_bv_idx]
-				.get("byteOffset")
-				.and_then(|v| v.as_u64())
-				.unwrap_or(0) as usize
-				+ doc.json["accessors"][idx_acc_idx]
-					.get("byteOffset")
-					.and_then(|v| v.as_u64())
-					.unwrap_or(0) as usize;
+			let idx_bv_idx = doc.json["accessors"][idx_acc_idx]["bufferView"].as_u64().ok_or("index accessor missing bufferView")? as usize;
+			let idx_off = doc.json["bufferViews"][idx_bv_idx].get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize + doc.json["accessors"][idx_acc_idx].get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
 
 			let step = if idx_ct == 5123 { 2 } else { 4 };
 			for (k, &val) in kept_inds.iter().enumerate() {
@@ -397,42 +309,22 @@ fn optimize_one(
 	omit_materials: &[String],
 ) -> Result<OptimizeResult, String> {
 	let name = src.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
-	let src_bytes = std::fs::metadata(src)
-		.map_err(|e| format!("Failed to stat {}: {e}", src.display()))?
-		.len();
+	let src_bytes = std::fs::metadata(src).map_err(|e| format!("Failed to stat {}: {e}", src.display()))?.len();
 
 	if !force && dst.exists() {
 		let sm = std::fs::metadata(src).and_then(|m| m.modified()).ok();
 		let dm = std::fs::metadata(dst).and_then(|m| m.modified()).ok();
 		if let (Some(sm), Some(dm)) = (sm, dm) {
 			if dm >= sm {
-				return Ok(OptimizeResult {
-					name,
-					src_tris: count_glb_triangles(src)?,
-					dst_tris: count_glb_triangles(dst)?,
-					src_bytes,
-					dst_bytes: std::fs::metadata(dst).map(|m| m.len()).unwrap_or(0),
-					skipped: true,
-				});
+				return Ok(OptimizeResult { name, src_tris: count_glb_triangles(src)?, dst_tris: count_glb_triangles(dst)?, src_bytes, dst_bytes: std::fs::metadata(dst).map(|m| m.len()).unwrap_or(0), skipped: true });
 			}
 		}
 	}
 
 	let src_tris = count_glb_triangles(src)?;
 	if dry_run {
-		println!(
-			"DRY-RUN: trim(min_area={min_area}) + {glb_opt} --ratio {ratio:.4} --error {error} {} {}",
-			src.display(),
-			dst.display()
-		);
-		return Ok(OptimizeResult {
-			name,
-			src_tris,
-			dst_tris: src_tris,
-			src_bytes,
-			dst_bytes: 0,
-			skipped: false,
-		});
+		println!("DRY-RUN: trim(min_area={min_area}) + {glb_opt} --ratio {ratio:.4} --error {error} {} {}", src.display(), dst.display());
+		return Ok(OptimizeResult { name, src_tris, dst_tris: src_tris, src_bytes, dst_bytes: 0, skipped: false });
 	}
 
 	if let Some(parent) = dst.parent() {
@@ -455,14 +347,7 @@ fn optimize_one(
 	}
 	let src_tris = work?;
 
-	Ok(OptimizeResult {
-		name,
-		src_tris,
-		dst_tris: count_glb_triangles(dst)?,
-		src_bytes,
-		dst_bytes: std::fs::metadata(dst).map(|m| m.len()).unwrap_or(0),
-		skipped: false,
-	})
+	Ok(OptimizeResult { name, src_tris, dst_tris: count_glb_triangles(dst)?, src_bytes, dst_bytes: std::fs::metadata(dst).map(|m| m.len()).unwrap_or(0), skipped: false })
 }
 
 pub fn run(args: OptimizeImpostorsArgs, repo_root: &Path) -> Result<(), String> {
@@ -477,11 +362,7 @@ pub fn run(args: OptimizeImpostorsArgs, repo_root: &Path) -> Result<(), String> 
 	}
 
 	let output_dir = args.output_dir.unwrap_or_else(|| repo_root.join("assets/impostors"));
-	let glb_opt = if args.dry_run && args.glb_opt.is_none() {
-		"glb-opt".to_string()
-	} else {
-		resolve_glb_opt(args.glb_opt.as_deref(), repo_root)?
-	};
+	let glb_opt = if args.dry_run && args.glb_opt.is_none() { "glb-opt".to_string() } else { resolve_glb_opt(args.glb_opt.as_deref(), repo_root)? };
 
 	let inputs = if args.inputs.is_empty() {
 		collect_glb_files(&repo_root.join("assets/3d"))?
@@ -497,18 +378,9 @@ pub fn run(args: OptimizeImpostorsArgs, repo_root: &Path) -> Result<(), String> 
 		return Err("No .glb files found to optimize.".to_string());
 	}
 
-	let omit_materials: Vec<String> = args
-		.omit_materials
-		.iter()
-		.flat_map(|s| s.split(','))
-		.map(|s| s.trim().to_string())
-		.filter(|s| !s.is_empty())
-		.collect();
+	let omit_materials: Vec<String> = args.omit_materials.iter().flat_map(|s| s.split(',')).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
 
-	let jobs = args
-		.jobs
-		.unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get().min(8)).unwrap_or(1))
-		.max(1);
+	let jobs = args.jobs.unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get().min(8)).unwrap_or(1)).max(1);
 
 	let t0 = Instant::now();
 	let queue = Mutex::new(inputs.iter().enumerate());
@@ -529,20 +401,7 @@ pub fn run(args: OptimizeImpostorsArgs, repo_root: &Path) -> Result<(), String> 
 					}
 					let name = src.file_name().and_then(|x| x.to_str()).unwrap_or("");
 					let dst = output_dir.join(name);
-					match optimize_one(
-						src,
-						&dst,
-						&glb_opt,
-						args.min_area,
-						args.hex_apothem,
-						args.border_eps,
-						args.ratio,
-						args.error,
-						args.preserve_colors,
-						args.force,
-						args.dry_run,
-						&omit_materials,
-					) {
+					match optimize_one(src, &dst, &glb_opt, args.min_area, args.hex_apothem, args.border_eps, args.ratio, args.error, args.preserve_colors, args.force, args.dry_run, &omit_materials) {
 						Ok(r) => results.lock().unwrap().push(r),
 						Err(e) => {
 							let mut err = first_err.lock().unwrap();
@@ -565,14 +424,7 @@ pub fn run(args: OptimizeImpostorsArgs, repo_root: &Path) -> Result<(), String> 
 	results.sort_by(|a, b| a.name.cmp(&b.name));
 	for res in &results {
 		let tag = if res.skipped { " (cached)" } else { "" };
-		println!(
-			"  {:<28} {:>9} -> {:>6} tris  ({} -> {}){tag}",
-			res.name,
-			res.src_tris,
-			res.dst_tris,
-			format_bytes(res.src_bytes),
-			format_bytes(res.dst_bytes),
-		);
+		println!("  {:<28} {:>9} -> {:>6} tris  ({} -> {}){tag}", res.name, res.src_tris, res.dst_tris, format_bytes(res.src_bytes), format_bytes(res.dst_bytes),);
 	}
 
 	let elapsed = t0.elapsed().as_secs_f64();
@@ -592,13 +444,7 @@ pub fn run(args: OptimizeImpostorsArgs, repo_root: &Path) -> Result<(), String> 
 	if !args.dry_run {
 		let rep = assert_directory_seamless(&output_dir, 0.005, 0.03, 0.005)?;
 		if rep.tiles_checked > 0 {
-			println!(
-				"Seamless check OK ({}): {} tiles (max_land_diff={:.5}, max_river_diff={:.5})",
-				rep.directory.display(),
-				rep.tiles_checked,
-				rep.max_land_diff,
-				rep.max_river_diff
-			);
+			println!("Seamless check OK ({}): {} tiles (max_land_diff={:.5}, max_river_diff={:.5})", rep.directory.display(), rep.tiles_checked, rep.max_land_diff, rep.max_river_diff);
 		}
 	}
 	Ok(())

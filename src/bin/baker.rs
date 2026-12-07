@@ -1,17 +1,15 @@
 //! Fast headless Vulkano + ctt baker for modular 3D hex tiles.
+type Result<T = (), E = Box<dyn std::error::Error>> = std::result::Result<T, E>;
 use std::{collections::{HashMap, HashSet}, fs::{self, OpenOptions}, io::Write, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::{AtomicUsize, Ordering}, mpsc}, thread};
+
 use clap::{CommandFactory, Parser, ValueEnum, error::ErrorKind};
 use gltf::material::AlphaMode as GltfAlphaMode;
 use serde_json::json;
 use vulkano::{
 	VulkanLibrary, buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, IndexBuffer, Subbuffer},
-	command_buffer::{
-		AutoCommandBufferBuilder, CommandBufferUsage, CopyBufferToImageInfo, CopyImageToBufferInfo, PrimaryCommandBufferAbstract, RenderingAttachmentInfo, RenderingInfo,
-		allocator::StandardCommandBufferAllocator,
-	},
+	command_buffer::{AutoCommandBufferBuilder, CommandBufferUsage, CopyBufferToImageInfo, CopyImageToBufferInfo, PrimaryCommandBufferAbstract, RenderingAttachmentInfo, RenderingInfo, allocator::StandardCommandBufferAllocator},
 	descriptor_set::{
-		DescriptorBufferInfo, DescriptorImageInfo, DescriptorSet, WriteDescriptorSet, allocator::StandardDescriptorSetAllocator,
-		layout::{DescriptorSetLayout, DescriptorSetLayoutBinding, DescriptorSetLayoutCreateInfo, DescriptorType},
+		DescriptorBufferInfo, DescriptorImageInfo, DescriptorSet, WriteDescriptorSet, allocator::StandardDescriptorSetAllocator, layout::{DescriptorSetLayout, DescriptorSetLayoutBinding, DescriptorSetLayoutCreateInfo, DescriptorType},
 	},
 	device::{Device, DeviceCreateInfo, DeviceFeatures, Queue, QueueCreateInfo, QueueFlags}, format::Format,
 	image::{Image, ImageCreateInfo, ImageType, ImageUsage, sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo}, view::ImageView}, instance::{Instance, InstanceCreateInfo},
@@ -19,9 +17,8 @@ use vulkano::{
 	pipeline::{
 		DynamicState, GraphicsPipeline, PipelineBindPoint, PipelineLayout, PipelineShaderStageCreateInfo,
 		graphics::{
-			GraphicsPipelineCreateInfo, color_blend::{AttachmentBlend, BlendFactor, BlendOp, ColorBlendAttachmentState, ColorBlendState}, depth_stencil::{CompareOp, DepthState, DepthStencilState},
-			input_assembly::InputAssemblyState, multisample::MultisampleState, rasterization::{CullMode, FrontFace, RasterizationState}, subpass::PipelineRenderingCreateInfo,
-			vertex_input::{Vertex, VertexDefinition}, viewport::Viewport,
+			GraphicsPipelineCreateInfo, color_blend::{AttachmentBlend, BlendFactor, BlendOp, ColorBlendAttachmentState, ColorBlendState}, depth_stencil::{CompareOp, DepthState, DepthStencilState}, input_assembly::InputAssemblyState,
+			multisample::MultisampleState, rasterization::{CullMode, FrontFace, RasterizationState}, subpass::PipelineRenderingCreateInfo, vertex_input::{Vertex, VertexDefinition}, viewport::Viewport,
 		},
 		layout::PipelineLayoutCreateInfo,
 	},
@@ -53,12 +50,7 @@ impl Quat {
 	fn mul(self, rhs: Self) -> Self {
 		let [ax, ay, az, aw] = self.0;
 		let [bx, by, bz, bw] = rhs.0;
-		Self([
-			aw * bx + ax * bw + ay * bz - az * by,
-			aw * by - ax * bz + ay * bw + az * bx,
-			aw * bz + ax * by - ay * bx + az * bw,
-			aw * bw - ax * bx - ay * by - az * bz,
-		])
+		Self([aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz])
 	}
 
 	fn inverse(self) -> Self { Self([-self.0[0], -self.0[1], -self.0[2], self.0[3]]) }
@@ -102,11 +94,7 @@ fn mat4_mul(a: [[f32; 4]; 4], b: [[f32; 4]; 4]) -> [[f32; 4]; 4] {
 }
 
 fn mat4_mul_point(m: [[f32; 4]; 4], p: [f32; 3]) -> [f32; 3] {
-	[
-		m[0][0] * p[0] + m[1][0] * p[1] + m[2][0] * p[2] + m[3][0],
-		m[0][1] * p[0] + m[1][1] * p[1] + m[2][1] * p[2] + m[3][1],
-		m[0][2] * p[0] + m[1][2] * p[1] + m[2][2] * p[2] + m[3][2],
-	]
+	[m[0][0] * p[0] + m[1][0] * p[1] + m[2][0] * p[2] + m[3][0], m[0][1] * p[0] + m[1][1] * p[1] + m[2][1] * p[2] + m[3][1], m[0][2] * p[0] + m[1][2] * p[1] + m[2][2] * p[2] + m[3][2]]
 }
 
 fn mat3_inv_transpose(m: [[f32; 4]; 4]) -> [[f32; 4]; 3] {
@@ -118,12 +106,7 @@ fn mat3_inv_transpose(m: [[f32; 4]; 4]) -> [[f32; 4]; 3] {
 	let r2 = cross(c0, c1);
 	let det = dot3(c0, r0);
 	let inv_det = if det.abs() > 1e-12 { 1. / det } else { 1. };
-	[[r0[0] * inv_det, r0[1] * inv_det, r0[2] * inv_det, 0.], [r1[0] * inv_det, r1[1] * inv_det, r1[2] * inv_det, 0.], [
-		r2[0] * inv_det,
-		r2[1] * inv_det,
-		r2[2] * inv_det,
-		0.,
-	]]
+	[[r0[0] * inv_det, r0[1] * inv_det, r0[2] * inv_det, 0.], [r1[0] * inv_det, r1[1] * inv_det, r1[2] * inv_det, 0.], [r2[0] * inv_det, r2[1] * inv_det, r2[2] * inv_det, 0.]]
 }
 
 /// Orthographic view-projection matrix (camera looking along -Z in rotated space, Cartesian +Y-up clip, Z in [0, 1] for negative viewport height).
@@ -132,12 +115,7 @@ fn ortho_view_proj(eye: [f32; 3], rot: Quat, width: f32, height: f32, near: f32,
 	let cy = rot.rotate_vec3([0., 1., 0.]);
 	let cz = rot.rotate_vec3([0., 0., 1.]);
 	// View matrix: world -> camera space (rows are cx, cy, cz)
-	let view = [[cx[0], cy[0], cz[0], 0.], [cx[1], cy[1], cz[1], 0.], [cx[2], cy[2], cz[2], 0.], [
-		-dot3(cx, eye),
-		-dot3(cy, eye),
-		-dot3(cz, eye),
-		1.,
-	]];
+	let view = [[cx[0], cy[0], cz[0], 0.], [cx[1], cy[1], cz[1], 0.], [cx[2], cy[2], cz[2], 0.], [-dot3(cx, eye), -dot3(cy, eye), -dot3(cz, eye), 1.]];
 	// Ortho: x in [-1, 1], y in [-1, 1] (+Y up for negative viewport height), z in [0, 1] for camera looking down -Z.
 	let sx = 2. / width;
 	let sy = 2. / height;
@@ -282,15 +260,7 @@ struct LightAngleArg(Angle);
 
 fn parse_output_path(value: &str) -> Result<PathBuf, String> {
 	let path = PathBuf::from(value);
-	if path
-		.extension()
-		.and_then(|e| e.to_str())
-		.is_some_and(|e| e.eq_ignore_ascii_case("png") || e.eq_ignore_ascii_case("ktx2"))
-	{
-		Ok(path)
-	} else {
-		Err(format!("output path must end with .png or .ktx2: {value}"))
-	}
+	if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("png") || e.eq_ignore_ascii_case("ktx2")) { Ok(path) } else { Err(format!("output path must end with .png or .ktx2: {value}")) }
 }
 
 fn parse_pair(value: &str) -> Result<Angle, String> {
@@ -302,10 +272,7 @@ fn parse_pair(value: &str) -> Result<Angle, String> {
 
 fn parse_view_spec(value: &str) -> Result<ViewSpec, String> {
 	let angle = parse_pair(value)?;
-	Ok(ViewSpec {
-		name: value.trim().to_string(),
-		angle,
-	})
+	Ok(ViewSpec { name: value.trim().to_string(), angle })
 }
 
 fn parse_light(value: &str) -> Result<LightAngleArg, String> { Ok(LightAngleArg(parse_pair(value)?)) }
@@ -349,11 +316,7 @@ fn resolve_output_path(template: &Path, view_name: &str, light_name: &str, mode_
 	}
 	let ext = template.extension().and_then(|e| e.to_str()).unwrap_or("ktx2");
 	let stem = template.file_stem().and_then(|s| s.to_str()).unwrap_or("render");
-	let file_name = if include_light_in_suffix {
-		format!("{stem}-{view_name}-{light_name}-{mode_name}.{ext}")
-	} else {
-		format!("{stem}-{view_name}-{mode_name}.{ext}")
-	};
+	let file_name = if include_light_in_suffix { format!("{stem}-{view_name}-{light_name}-{mode_name}.{ext}") } else { format!("{stem}-{view_name}-{mode_name}.{ext}") };
 	match template.parent() {
 		Some(p) if !p.as_os_str().is_empty() => p.join(file_name),
 		_ => PathBuf::from(file_name),
@@ -375,13 +338,7 @@ fn resolve_passes(template: &Path, views: &[ViewSpec], lights: &[LightSpec], mod
 				if !seen.insert(output.clone()) {
 					CliArgs::command().error(ErrorKind::ValueValidation, format!("duplicate output path: {}", output.display())).exit();
 				}
-				passes.push(RenderPassSpec {
-					view: view.angle,
-					light: light.angle,
-					mode,
-					output,
-					sun_rel: None,
-				});
+				passes.push(RenderPassSpec { view: view.angle, light: light.angle, mode, output, sun_rel: None });
 			}
 		}
 	}
@@ -456,16 +413,7 @@ fn compute_ortho_fit(points: &[[f32; 3]], rotation: Quat, base_resolution: u32, 
 	let center_vx = center_px_x / ppu;
 	let center_vy = center_px_y / ppu;
 
-	OrthoFit {
-		width,
-		height,
-		base_resolution,
-		center_offset_px: [center_px_x, -center_px_y],
-		exact_world_width,
-		exact_world_height,
-		center_vx,
-		center_vy,
-	}
+	OrthoFit { width, height, base_resolution, center_offset_px: [center_px_x, -center_px_y], exact_world_width, exact_world_height, center_vx, center_vy }
 }
 
 // ---------------------------------------------------------------------------
@@ -537,26 +485,8 @@ struct LoadedModel {
 // ---------------------------------------------------------------------------
 
 enum SaveKind {
-	Pass {
-		bytes: Vec<u8>,
-		width: u32,
-		height: u32,
-		is_rgba16f: bool,
-		output: PathBuf,
-		mode: RenderMode,
-		ktx2: Ktx2Options,
-		meta: (u32, u32, u32, [f32; 2]),
-		receiver_mask: Option<Arc<Vec<bool>>>,
-	},
-	SunCaster {
-		bytes: Vec<u8>,
-		width: u32,
-		height: u32,
-		out_dir: PathBuf,
-		zstd: bool,
-		meta: (u32, u32, u32, [f32; 2]),
-		sun_rel: usize,
-	},
+	Pass { bytes: Vec<u8>, width: u32, height: u32, is_rgba16f: bool, output: PathBuf, mode: RenderMode, ktx2: Ktx2Options, meta: (u32, u32, u32, [f32; 2]), receiver_mask: Option<Arc<Vec<bool>>> },
+	SunCaster { bytes: Vec<u8>, width: u32, height: u32, out_dir: PathBuf, zstd: bool, meta: (u32, u32, u32, [f32; 2]), sun_rel: usize },
 }
 
 struct SavePool {
@@ -598,12 +528,7 @@ impl SavePool {
 				}
 			}));
 		}
-		Self {
-			tx: Some(tx),
-			in_flight,
-			errors,
-			workers,
-		}
+		Self { tx: Some(tx), in_flight, errors, workers }
 	}
 
 	fn submit(&self, job: SaveKind) {
@@ -615,13 +540,13 @@ impl SavePool {
 		}
 	}
 
-	fn finish(mut self) -> Result<(), String> {
+	fn finish(mut self) -> Result {
 		self.tx.take();
 		for h in self.workers.drain(..) {
 			let _ = h.join();
 		}
 		let errs = self.errors.lock().unwrap();
-		if errs.is_empty() { Ok(()) } else { Err(errs.join("\n")) }
+		if errs.is_empty() { Ok(()) } else { Err(errs.join("\n").into()) }
 	}
 }
 
@@ -654,20 +579,7 @@ fn f16_bytes_to_u16(chunk: &[u8]) -> u16 {
 }
 
 fn save_pass_kind(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-	let SaveKind::Pass {
-		bytes,
-		width,
-		height,
-		is_rgba16f,
-		output,
-		mode,
-		ktx2,
-		meta,
-		receiver_mask,
-	} = job
-	else {
-		unreachable!()
-	};
+	let SaveKind::Pass { bytes, width, height, is_rgba16f, output, mode, ktx2, meta, receiver_mask } = job else { unreachable!() };
 	if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
 		fs::create_dir_all(parent)?;
 	}
@@ -882,39 +794,13 @@ fn dilate_rgba16_rgb(w: usize, h: usize, rgba16_bytes: &mut [u8], passes: usize)
 fn encode_ktx2_mips(mips: &[(Vec<u8>, u32, u32)], bytes_per_pixel: u32, in_format: ctt::Format, target_str: &str, zstd: bool) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
 	use ctt::FormatExt as _;
 	let target_format = match ctt::parse_format(target_str)? {
-		ctt::TargetFormat::Compressed { format: f, encoder } => ctt::TargetFormat::Compressed {
-			format: f.with_color_space(ctt::ColorSpace::Linear),
-			encoder,
-		},
+		ctt::TargetFormat::Compressed { format: f, encoder } => ctt::TargetFormat::Compressed { format: f.with_color_space(ctt::ColorSpace::Linear), encoder },
 		ctt::TargetFormat::Uncompressed(f) => ctt::TargetFormat::Uncompressed(f.with_color_space(ctt::ColorSpace::Linear)),
 	};
 	let container = if zstd { ctt::Container::ktx2_zstd(0) } else { ctt::Container::ktx2() };
-	let surfaces: Vec<ctt::SurfaceRef<'_>> = mips
-		.iter()
-		.map(|(data, width, height)| ctt::SurfaceRef {
-			data,
-			width: *width,
-			height: *height,
-			depth: 1,
-			stride: (*width) * bytes_per_pixel,
-			slice_stride: 0,
-		})
-		.collect();
-	let img = ctt::ImageRef {
-		surfaces: vec![surfaces],
-		kind: ctt::TextureKind::Texture2D,
-		desc: ctt::FormatDesc {
-			format: in_format,
-			color_space: ctt::ColorSpace::Linear,
-			alpha: ctt::AlphaMode::Opaque,
-		},
-	};
-	let output = ctt::convert(img, ctt::ConvertSettings {
-		format: Some(target_format),
-		container,
-		allow_discarding_alpha: true,
-		..Default::default()
-	})?;
+	let surfaces: Vec<ctt::SurfaceRef<'_>> = mips.iter().map(|(data, width, height)| ctt::SurfaceRef { data, width: *width, height: *height, depth: 1, stride: (*width) * bytes_per_pixel, slice_stride: 0 }).collect();
+	let img = ctt::ImageRef { surfaces: vec![surfaces], kind: ctt::TextureKind::Texture2D, desc: ctt::FormatDesc { format: in_format, color_space: ctt::ColorSpace::Linear, alpha: ctt::AlphaMode::Opaque } };
+	let output = ctt::convert(img, ctt::ConvertSettings { format: Some(target_format), container, allow_discarding_alpha: true, ..Default::default() })?;
 	let ctt::PipelineOutput::Encoded(bytes) = output else {
 		return Err("ctt did not produce encoded KTX2 bytes".into());
 	};
@@ -1248,18 +1134,7 @@ fn encode_foliage_bin(mips: &[(Vec<u8>, u32, u32)]) -> Vec<u8> {
 }
 
 fn save_sun_caster(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-	let SaveKind::SunCaster {
-		bytes,
-		width,
-		height,
-		out_dir,
-		zstd,
-		meta,
-		sun_rel,
-	} = job
-	else {
-		unreachable!()
-	};
+	let SaveKind::SunCaster { bytes, width, height, out_dir, zstd, meta, sun_rel } = job else { unreachable!() };
 	fs::create_dir_all(out_dir)?;
 	write_meta_json(&out_dir.join(format!("sun_meta_{sun_rel}.json")), *meta)?;
 	if *sun_rel == 0 {
@@ -1359,10 +1234,7 @@ fn save_ktx2(raw_bytes: &[u8], width: u32, height: u32, is_rgba16f: bool, output
 	let target_format = {
 		use ctt::FormatExt as _;
 		match parsed_format {
-			ctt::TargetFormat::Compressed { format: f, encoder } => ctt::TargetFormat::Compressed {
-				format: f.with_color_space(color_space),
-				encoder,
-			},
+			ctt::TargetFormat::Compressed { format: f, encoder } => ctt::TargetFormat::Compressed { format: f.with_color_space(color_space), encoder },
 			ctt::TargetFormat::Uncompressed(f) => ctt::TargetFormat::Uncompressed(f.with_color_space(color_space)),
 		}
 	};
@@ -1377,11 +1249,7 @@ fn save_ktx2(raw_bytes: &[u8], width: u32, height: u32, is_rgba16f: bool, output
 	let generate_mips = ktx2.mipmap && (ktx2.mipmap_modes.is_empty() || ktx2.mipmap_modes.contains(&mode));
 
 	if mode == RenderMode::Foliage {
-		let mips = if generate_mips {
-			build_rgba8_mips(width as usize, height as usize, owned_bytes, true, false, false, ktx2.mipmap_count)
-		} else {
-			vec![(owned_bytes, width, height)]
-		};
+		let mips = if generate_mips { build_rgba8_mips(width as usize, height as usize, owned_bytes, true, false, false, ktx2.mipmap_count) } else { vec![(owned_bytes, width, height)] };
 		let bin_bytes = encode_foliage_bin(&mips);
 		let bin_path = output_path.with_extension("bin");
 		let mut f = OpenOptions::new().write(true).create(true).truncate(true).open(bin_path)?;
@@ -1403,46 +1271,16 @@ fn save_ktx2(raw_bytes: &[u8], width: u32, height: u32, is_rgba16f: bool, output
 			RenderMode::Foliage => build_rgba8_mips(width as usize, height as usize, owned_bytes, true, false, false, ktx2.mipmap_count),
 			RenderMode::Shadow | RenderMode::BiomeMask => build_rgba8_mips(width as usize, height as usize, owned_bytes, false, false, false, ktx2.mipmap_count),
 		};
-		let surfaces: Vec<ctt::SurfaceRef<'_>> = mips
-			.iter()
-			.map(|(data, w, h)| ctt::SurfaceRef {
-				data,
-				width: *w,
-				height: *h,
-				depth: 1,
-				stride: (*w) * (stride / width),
-				slice_stride: 0,
-			})
-			.collect();
-		let ctt_image = ctt::ImageRef {
-			surfaces: vec![surfaces],
-			kind: ctt::TextureKind::Texture2D,
-			desc: ctt::FormatDesc { format, color_space, alpha },
-		};
-		let output = ctt::convert(ctt_image, ctt::ConvertSettings {
-			format: Some(target_format),
-			container,
-			allow_discarding_alpha: true,
-			..Default::default()
-		})?;
+		let surfaces: Vec<ctt::SurfaceRef<'_>> = mips.iter().map(|(data, w, h)| ctt::SurfaceRef { data, width: *w, height: *h, depth: 1, stride: (*w) * (stride / width), slice_stride: 0 }).collect();
+		let ctt_image = ctt::ImageRef { surfaces: vec![surfaces], kind: ctt::TextureKind::Texture2D, desc: ctt::FormatDesc { format, color_space, alpha } };
+		let output = ctt::convert(ctt_image, ctt::ConvertSettings { format: Some(target_format), container, allow_discarding_alpha: true, ..Default::default() })?;
 		let ctt::PipelineOutput::Encoded(bytes) = output else {
 			return Err("ctt did not produce encoded KTX2 bytes".into());
 		};
 		bytes
 	} else {
-		let surface = ctt::SurfaceRef {
-			data: &owned_bytes,
-			width,
-			height,
-			depth: 1,
-			stride,
-			slice_stride: 0,
-		};
-		let ctt_image = ctt::ImageRef {
-			surfaces: vec![vec![surface]],
-			kind: ctt::TextureKind::Texture2D,
-			desc: ctt::FormatDesc { format, color_space, alpha },
-		};
+		let surface = ctt::SurfaceRef { data: &owned_bytes, width, height, depth: 1, stride, slice_stride: 0 };
+		let ctt_image = ctt::ImageRef { surfaces: vec![vec![surface]], kind: ctt::TextureKind::Texture2D, desc: ctt::FormatDesc { format, color_space, alpha } };
 		let output = ctt::convert(ctt_image, ctt::ConvertSettings {
 			format: Some(target_format),
 			container,
@@ -1499,32 +1337,13 @@ fn create_headless_device() -> (Arc<Device>, Arc<Queue>) {
 	let library = unsafe { VulkanLibrary::new() }.expect("Vulkan library not found");
 	let instance = Instance::new(&library, &InstanceCreateInfo::default()).expect("Failed to create Vulkan instance");
 
-	let physical_device = instance
-		.enumerate_physical_devices()
-		.expect("Failed to enumerate Vulkan devices")
-		.into_iter()
-		.next()
-		.expect("No Vulkan physical device found");
+	let physical_device = instance.enumerate_physical_devices().expect("Failed to enumerate Vulkan devices").into_iter().next().expect("No Vulkan physical device found");
 
-	let queue_family_index = physical_device
-		.queue_family_properties()
-		.iter()
-		.position(|q| q.queue_flags.contains(QueueFlags::GRAPHICS))
-		.expect("No graphics queue family") as u32;
+	let queue_family_index = physical_device.queue_family_properties().iter().position(|q| q.queue_flags.contains(QueueFlags::GRAPHICS)).expect("No graphics queue family") as u32;
 
-	let features = DeviceFeatures {
-		dynamic_rendering: true,
-		..Default::default()
-	};
-	let (device, queues) = Device::new(&physical_device, &DeviceCreateInfo {
-		queue_create_infos: &[QueueCreateInfo {
-			queue_family_index,
-			..Default::default()
-		}],
-		enabled_features: &features,
-		..Default::default()
-	})
-	.expect("Failed to create Vulkan device");
+	let features = DeviceFeatures { dynamic_rendering: true, ..Default::default() };
+	let (device, queues) = Device::new(&physical_device, &DeviceCreateInfo { queue_create_infos: &[QueueCreateInfo { queue_family_index, ..Default::default() }], enabled_features: &features, ..Default::default() })
+		.expect("Failed to create Vulkan device");
 
 	(device, queues.into_iter().next().unwrap())
 }
@@ -1533,38 +1352,18 @@ fn upload_rgba_texture(queue: &Arc<Queue>, mem: &Arc<StandardMemoryAllocator>, c
 	upload_rgba_texture_fmt(queue, mem, cmd_alloc, width, height, rgba, Format::R8G8B8A8_SRGB)
 }
 
-fn upload_rgba_texture_fmt(
-	queue: &Arc<Queue>,
-	mem: &Arc<StandardMemoryAllocator>,
-	cmd_alloc: &Arc<StandardCommandBufferAllocator>,
-	width: u32,
-	height: u32,
-	rgba: &[u8],
-	format: Format,
-) -> Arc<ImageView> {
+fn upload_rgba_texture_fmt(queue: &Arc<Queue>, mem: &Arc<StandardMemoryAllocator>, cmd_alloc: &Arc<StandardCommandBufferAllocator>, width: u32, height: u32, rgba: &[u8], format: Format) -> Arc<ImageView> {
 	let img = Image::new(
 		mem,
-		&ImageCreateInfo {
-			image_type: ImageType::Dim2d,
-			format,
-			extent: [width, height, 1],
-			usage: ImageUsage::TRANSFER_DST | ImageUsage::SAMPLED,
-			..Default::default()
-		},
+		&ImageCreateInfo { image_type: ImageType::Dim2d, format, extent: [width, height, 1], usage: ImageUsage::TRANSFER_DST | ImageUsage::SAMPLED, ..Default::default() },
 		&AllocationCreateInfo::default(),
 	)
 	.unwrap();
 
 	let staging = Buffer::from_iter(
 		mem,
-		&BufferCreateInfo {
-			usage: BufferUsage::TRANSFER_SRC,
-			..Default::default()
-		},
-		&AllocationCreateInfo {
-			memory_type_filter: MemoryTypeFilter::PREFER_HOST | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
-			..Default::default()
-		},
+		&BufferCreateInfo { usage: BufferUsage::TRANSFER_SRC, ..Default::default() },
+		&AllocationCreateInfo { memory_type_filter: MemoryTypeFilter::PREFER_HOST | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE, ..Default::default() },
 		rgba.iter().copied(),
 	)
 	.unwrap();
@@ -1636,44 +1435,19 @@ fn load_glb(
 		let occ_view = occ_idx.and_then(|i| tex_views.get(i)).cloned().unwrap_or_else(|| black_unorm_view.clone());
 		let u_buf = Buffer::from_data(
 			mem,
-			&BufferCreateInfo {
-				usage: BufferUsage::UNIFORM_BUFFER,
-				..Default::default()
-			},
-			&AllocationCreateInfo {
-				memory_type_filter: MemoryTypeFilter::PREFER_DEVICE | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
-				..Default::default()
-			},
+			&BufferCreateInfo { usage: BufferUsage::UNIFORM_BUFFER, ..Default::default() },
+			&AllocationCreateInfo { memory_type_filter: MemoryTypeFilter::PREFER_DEVICE | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE, ..Default::default() },
 			push,
 		)
 		.unwrap();
-		let img_info = DescriptorImageInfo {
-			image_view: Some(&view),
-			..Default::default()
-		};
-		let samp_info = DescriptorImageInfo {
-			sampler: Some(sampler),
-			..Default::default()
-		};
-		let buf_info = DescriptorBufferInfo {
-			buffer: Some(u_buf.buffer()),
-			offset: u_buf.offset(),
-			range: Some(u_buf.size()),
-			..Default::default()
-		};
-		let occ_info = DescriptorImageInfo {
-			image_view: Some(&occ_view),
-			..Default::default()
-		};
+		let img_info = DescriptorImageInfo { image_view: Some(&view), ..Default::default() };
+		let samp_info = DescriptorImageInfo { sampler: Some(sampler), ..Default::default() };
+		let buf_info = DescriptorBufferInfo { buffer: Some(u_buf.buffer()), offset: u_buf.offset(), range: Some(u_buf.size()), ..Default::default() };
+		let occ_info = DescriptorImageInfo { image_view: Some(&occ_view), ..Default::default() };
 		DescriptorSet::new(
 			ds_alloc,
 			mat_layout,
-			&[
-				WriteDescriptorSet::image(0, &img_info),
-				WriteDescriptorSet::image(1, &samp_info),
-				WriteDescriptorSet::buffer(2, &buf_info),
-				WriteDescriptorSet::image(3, &occ_info),
-			],
+			&[WriteDescriptorSet::image(0, &img_info), WriteDescriptorSet::image(1, &samp_info), WriteDescriptorSet::buffer(2, &buf_info), WriteDescriptorSet::image(3, &occ_info)],
 			&[],
 		)
 		.unwrap()
@@ -1727,25 +1501,13 @@ fn load_glb(
 					.zip(uvs)
 					.zip(colors)
 					.zip(biome_weights)
-					.map(|((((position, normal), uv), color), biome_weight)| MeshVertex {
-						position,
-						normal,
-						uv,
-						color,
-						biome_weight,
-					})
+					.map(|((((position, normal), uv), color), biome_weight)| MeshVertex { position, normal, uv, color, biome_weight })
 					.collect();
 
 				let vb = Buffer::from_iter(
 					mem,
-					&BufferCreateInfo {
-						usage: BufferUsage::VERTEX_BUFFER,
-						..Default::default()
-					},
-					&AllocationCreateInfo {
-						memory_type_filter: MemoryTypeFilter::PREFER_DEVICE | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
-						..Default::default()
-					},
+					&BufferCreateInfo { usage: BufferUsage::VERTEX_BUFFER, ..Default::default() },
+					&AllocationCreateInfo { memory_type_filter: MemoryTypeFilter::PREFER_DEVICE | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE, ..Default::default() },
 					vertices,
 				)
 				.unwrap();
@@ -1753,14 +1515,8 @@ fn load_glb(
 				let index_count = indices.len() as u32;
 				let ib = Buffer::from_iter(
 					mem,
-					&BufferCreateInfo {
-						usage: BufferUsage::INDEX_BUFFER,
-						..Default::default()
-					},
-					&AllocationCreateInfo {
-						memory_type_filter: MemoryTypeFilter::PREFER_DEVICE | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
-						..Default::default()
-					},
+					&BufferCreateInfo { usage: BufferUsage::INDEX_BUFFER, ..Default::default() },
+					&AllocationCreateInfo { memory_type_filter: MemoryTypeFilter::PREFER_DEVICE | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE, ..Default::default() },
 					indices,
 				)
 				.unwrap();
@@ -1784,14 +1540,7 @@ fn load_glb(
 					has_biome_mask_tex: u32::from(occ_idx.is_some()),
 				});
 
-				primitives.push(GpuPrimitive {
-					vb,
-					ib,
-					index_count,
-					double_sided: mat.double_sided(),
-					casts_shadow,
-					mat_ds,
-				});
+				primitives.push(GpuPrimitive { vb, ib, index_count, double_sided: mat.double_sided(), casts_shadow, mat_ds });
 			}
 		}
 
@@ -1829,33 +1578,19 @@ fn create_pipeline(
 	let stages = [PipelineShaderStageCreateInfo::new(&vs), PipelineShaderStageCreateInfo::new(&fs)];
 
 	let color_formats: Vec<Option<Format>> = color_format.into_iter().map(Some).collect();
-	let subpass = PipelineRenderingCreateInfo {
-		color_attachment_formats: &color_formats,
-		depth_attachment_format: Some(Format::D32_SFLOAT),
-		..Default::default()
-	};
+	let subpass = PipelineRenderingCreateInfo { color_attachment_formats: &color_formats, depth_attachment_format: Some(Format::D32_SFLOAT), ..Default::default() };
 
 	let attachments = [blend.unwrap_or_default()];
-	let color_blend_state = color_format.map(|_| ColorBlendState {
-		attachments: &attachments,
-		..Default::default()
-	});
+	let color_blend_state = color_format.map(|_| ColorBlendState { attachments: &attachments, ..Default::default() });
 
 	GraphicsPipeline::new(device, None, &GraphicsPipelineCreateInfo {
 		stages: &stages,
 		vertex_input_state: Some(&vertex_input_state),
 		input_assembly_state: Some(&InputAssemblyState::default()),
 		viewport_state: Some(&Default::default()),
-		rasterization_state: Some(&RasterizationState {
-			cull_mode,
-			front_face: FrontFace::CounterClockwise,
-			..Default::default()
-		}),
+		rasterization_state: Some(&RasterizationState { cull_mode, front_face: FrontFace::CounterClockwise, ..Default::default() }),
 		multisample_state: Some(&MultisampleState::default()),
-		depth_stencil_state: Some(&DepthStencilState {
-			depth: Some(DepthState::simple()),
-			..Default::default()
-		}),
+		depth_stencil_state: Some(&DepthStencilState { depth: Some(DepthState::simple()), ..Default::default() }),
 		color_blend_state: color_blend_state.as_ref(),
 		dynamic_state: &[DynamicState::Viewport],
 		subpass: Some((&subpass).into()),
@@ -1864,30 +1599,14 @@ fn create_pipeline(
 	.unwrap()
 }
 
-fn main() { run_baker(CliArgs::parse()); }
+fn main() -> Result { run_baker(CliArgs::parse()) }
 
-fn run_baker(args: CliArgs) {
-	let views = if args.view.is_empty() {
-		vec![ViewSpec {
-			name: "front".to_string(),
-			angle: Angle { yaw_deg: 0., pitch_deg: 0. },
-		}]
-	} else {
-		args.view
-	};
+fn run_baker(args: CliArgs) -> Result {
+	let views = if args.view.is_empty() { vec![ViewSpec { name: "front".to_string(), angle: Angle { yaw_deg: 0., pitch_deg: 0. } }] } else { args.view };
 	let lights = if args.light.is_empty() {
-		vec![LightSpec {
-			name: "default".to_string(),
-			angle: Angle { yaw_deg: 33.69, pitch_deg: 48.19 },
-		}]
+		vec![LightSpec { name: "default".to_string(), angle: Angle { yaw_deg: 33.69, pitch_deg: 48.19 } }]
 	} else {
-		args.light
-			.into_iter()
-			.map(|l| LightSpec {
-				name: format!("{},{}", l.0.yaw_deg, l.0.pitch_deg),
-				angle: l.0,
-			})
-			.collect()
+		args.light.into_iter().map(|l| LightSpec { name: format!("{},{}", l.0.yaw_deg, l.0.pitch_deg), angle: l.0 }).collect()
 	};
 	let modes = if args.mode.is_empty() { vec![RenderMode::Albedo] } else { args.mode };
 	if modes.contains(&RenderMode::Foliage) && args.impostor.is_none() {
@@ -1897,13 +1616,7 @@ fn run_baker(args: CliArgs) {
 	if args.sun_out.is_some() {
 		let sun_angle = args.sun_view.as_ref().map(|v| v.angle).unwrap_or(views[0].angle);
 		for sun_rel in 0..6 {
-			passes.push(RenderPassSpec {
-				view: sun_angle,
-				light: lights[0].angle,
-				mode: RenderMode::WorldY,
-				output: PathBuf::new(),
-				sun_rel: Some(sun_rel),
-			});
+			passes.push(RenderPassSpec { view: sun_angle, light: lights[0].angle, mode: RenderMode::WorldY, output: PathBuf::new(), sun_rel: Some(sun_rel) });
 		}
 	}
 	let ktx2_opts = Ktx2Options {
@@ -1920,13 +1633,7 @@ fn run_baker(args: CliArgs) {
 	let cmd_alloc = Arc::new(StandardCommandBufferAllocator::new(&device, &Default::default()));
 	let ds_alloc = Arc::new(StandardDescriptorSetAllocator::new(&device, &Default::default()));
 
-	let tex_sampler = Sampler::new(&device, &SamplerCreateInfo {
-		mag_filter: Filter::Linear,
-		min_filter: Filter::Linear,
-		address_mode: [SamplerAddressMode::ClampToEdge; 3],
-		..Default::default()
-	})
-	.unwrap();
+	let tex_sampler = Sampler::new(&device, &SamplerCreateInfo { mag_filter: Filter::Linear, min_filter: Filter::Linear, address_mode: [SamplerAddressMode::ClampToEdge; 3], ..Default::default() }).unwrap();
 
 	let shadow_sampler = Sampler::new(&device, &SamplerCreateInfo {
 		mag_filter: Filter::Linear,
@@ -1939,62 +1646,22 @@ fn run_baker(args: CliArgs) {
 
 	// Descriptor set 0: PassUniforms + shadow_map + shadow_sampler
 	let pass_bindings = [
-		DescriptorSetLayoutBinding {
-			binding: 0,
-			stages: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
-			..DescriptorSetLayoutBinding::new(DescriptorType::UniformBuffer)
-		},
-		DescriptorSetLayoutBinding {
-			binding: 1,
-			stages: ShaderStages::FRAGMENT,
-			..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
-		},
-		DescriptorSetLayoutBinding {
-			binding: 2,
-			stages: ShaderStages::FRAGMENT,
-			..DescriptorSetLayoutBinding::new(DescriptorType::Sampler)
-		},
+		DescriptorSetLayoutBinding { binding: 0, stages: ShaderStages::VERTEX | ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::UniformBuffer) },
+		DescriptorSetLayoutBinding { binding: 1, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
+		DescriptorSetLayoutBinding { binding: 2, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler) },
 	];
-	let pass_layout = DescriptorSetLayout::new(&device, &DescriptorSetLayoutCreateInfo {
-		bindings: &pass_bindings,
-		..Default::default()
-	})
-	.unwrap();
+	let pass_layout = DescriptorSetLayout::new(&device, &DescriptorSetLayoutCreateInfo { bindings: &pass_bindings, ..Default::default() }).unwrap();
 
 	// Descriptor set 1: base_color_tex + base_color_sampler + DrawPush uniform
 	let mat_bindings = [
-		DescriptorSetLayoutBinding {
-			binding: 0,
-			stages: ShaderStages::FRAGMENT,
-			..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
-		},
-		DescriptorSetLayoutBinding {
-			binding: 1,
-			stages: ShaderStages::FRAGMENT,
-			..DescriptorSetLayoutBinding::new(DescriptorType::Sampler)
-		},
-		DescriptorSetLayoutBinding {
-			binding: 2,
-			stages: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
-			..DescriptorSetLayoutBinding::new(DescriptorType::UniformBuffer)
-		},
-		DescriptorSetLayoutBinding {
-			binding: 3,
-			stages: ShaderStages::FRAGMENT,
-			..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
-		},
+		DescriptorSetLayoutBinding { binding: 0, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
+		DescriptorSetLayoutBinding { binding: 1, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler) },
+		DescriptorSetLayoutBinding { binding: 2, stages: ShaderStages::VERTEX | ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::UniformBuffer) },
+		DescriptorSetLayoutBinding { binding: 3, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
 	];
-	let mat_layout = DescriptorSetLayout::new(&device, &DescriptorSetLayoutCreateInfo {
-		bindings: &mat_bindings,
-		..Default::default()
-	})
-	.unwrap();
+	let mat_layout = DescriptorSetLayout::new(&device, &DescriptorSetLayoutCreateInfo { bindings: &mat_bindings, ..Default::default() }).unwrap();
 
-	let pipeline_layout = PipelineLayout::new(&device, &PipelineLayoutCreateInfo {
-		set_layouts: &[&pass_layout, &mat_layout],
-		..Default::default()
-	})
-	.unwrap();
+	let pipeline_layout = PipelineLayout::new(&device, &PipelineLayoutCreateInfo { set_layouts: &[&pass_layout, &mat_layout], ..Default::default() }).unwrap();
 
 	let spv_words = bytes_to_words(BAKER_SPV).unwrap();
 	let shader_mod = unsafe { ShaderModule::new(&device, &ShaderModuleCreateInfo::new(&spv_words)) }.unwrap();
@@ -2013,26 +1680,8 @@ fn run_baker(args: CliArgs) {
 
 	// Pipelines: [back_cull, no_cull]
 	let pipe_albedo = [
-		create_pipeline(
-			&device,
-			&pipeline_layout,
-			&shader_mod,
-			"vs_main",
-			"fs_albedo",
-			Some(Format::R8G8B8A8_SRGB),
-			CullMode::Back,
-			Some(alpha_blend.clone()),
-		),
-		create_pipeline(
-			&device,
-			&pipeline_layout,
-			&shader_mod,
-			"vs_main",
-			"fs_albedo",
-			Some(Format::R8G8B8A8_SRGB),
-			CullMode::None,
-			Some(alpha_blend.clone()),
-		),
+		create_pipeline(&device, &pipeline_layout, &shader_mod, "vs_main", "fs_albedo", Some(Format::R8G8B8A8_SRGB), CullMode::Back, Some(alpha_blend.clone())),
+		create_pipeline(&device, &pipeline_layout, &shader_mod, "vs_main", "fs_albedo", Some(Format::R8G8B8A8_SRGB), CullMode::None, Some(alpha_blend.clone())),
 	];
 	let pipe_normals = [
 		create_pipeline(&device, &pipeline_layout, &shader_mod, "vs_main", "fs_normals", Some(Format::R16G16B16A16_SFLOAT), CullMode::Back, None),
@@ -2060,23 +1709,13 @@ fn run_baker(args: CliArgs) {
 	];
 
 	let model = load_glb(&args.model, &queue, &mem, &cmd_alloc, &ds_alloc, &mat_layout, &tex_sampler);
-	let impostor_model = if modes.contains(&RenderMode::Foliage) {
-		args.impostor.as_ref().map(|path| load_glb(path, &queue, &mem, &cmd_alloc, &ds_alloc, &mat_layout, &tex_sampler))
-	} else {
-		None
-	};
+	let impostor_model = if modes.contains(&RenderMode::Foliage) { args.impostor.as_ref().map(|path| load_glb(path, &queue, &mem, &cmd_alloc, &ds_alloc, &mat_layout, &tex_sampler)) } else { None };
 
 	// Pre-render shadow map per unique light angle
 	let mut shadow_maps: HashMap<(u32, u32), (Arc<ImageView>, [[f32; 4]; 4])> = HashMap::new();
 	let dummy_shadow_img = Image::new(
 		&mem,
-		&ImageCreateInfo {
-			image_type: ImageType::Dim2d,
-			format: Format::D32_SFLOAT,
-			extent: [1, 1, 1],
-			usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT | ImageUsage::SAMPLED,
-			..Default::default()
-		},
+		&ImageCreateInfo { image_type: ImageType::Dim2d, format: Format::D32_SFLOAT, extent: [1, 1, 1], usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT | ImageUsage::SAMPLED, ..Default::default() },
 		&AllocationCreateInfo::default(),
 	)
 	.unwrap();
@@ -2113,14 +1752,8 @@ fn run_baker(args: CliArgs) {
 
 		let u_buf = Buffer::from_data(
 			&mem,
-			&BufferCreateInfo {
-				usage: BufferUsage::UNIFORM_BUFFER,
-				..Default::default()
-			},
-			&AllocationCreateInfo {
-				memory_type_filter: MemoryTypeFilter::PREFER_DEVICE | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
-				..Default::default()
-			},
+			&BufferCreateInfo { usage: BufferUsage::UNIFORM_BUFFER, ..Default::default() },
+			&AllocationCreateInfo { memory_type_filter: MemoryTypeFilter::PREFER_DEVICE | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE, ..Default::default() },
 			PassUniforms {
 				view_proj: light_vp,
 				light_view_proj: light_vp,
@@ -2135,68 +1768,28 @@ fn run_baker(args: CliArgs) {
 			},
 		)
 		.unwrap();
-		let u_info = DescriptorBufferInfo {
-			buffer: Some(u_buf.buffer()),
-			offset: u_buf.offset(),
-			range: Some(u_buf.size()),
-			..Default::default()
-		};
-		let shadow_img_info = DescriptorImageInfo {
-			image_view: Some(&dummy_shadow_view),
-			..Default::default()
-		};
-		let shadow_samp_info = DescriptorImageInfo {
-			sampler: Some(&shadow_sampler),
-			..Default::default()
-		};
-		let pass_ds = DescriptorSet::new(
-			&ds_alloc,
-			&pass_layout,
-			&[
-				WriteDescriptorSet::buffer(0, &u_info),
-				WriteDescriptorSet::image(1, &shadow_img_info),
-				WriteDescriptorSet::image(2, &shadow_samp_info),
-			],
-			&[],
-		)
-		.unwrap();
+		let u_info = DescriptorBufferInfo { buffer: Some(u_buf.buffer()), offset: u_buf.offset(), range: Some(u_buf.size()), ..Default::default() };
+		let shadow_img_info = DescriptorImageInfo { image_view: Some(&dummy_shadow_view), ..Default::default() };
+		let shadow_samp_info = DescriptorImageInfo { sampler: Some(&shadow_sampler), ..Default::default() };
+		let pass_ds = DescriptorSet::new(&ds_alloc, &pass_layout, &[WriteDescriptorSet::buffer(0, &u_info), WriteDescriptorSet::image(1, &shadow_img_info), WriteDescriptorSet::image(2, &shadow_samp_info)], &[]).unwrap();
 
 		let mut builder = AutoCommandBufferBuilder::primary(cmd_alloc.clone(), queue.queue_family_index(), CommandBufferUsage::OneTimeSubmit).unwrap();
 		builder
 			.begin_rendering(RenderingInfo {
-				depth_attachment: Some(RenderingAttachmentInfo {
-					load_op: AttachmentLoadOp::Clear,
-					store_op: AttachmentStoreOp::Store,
-					clear_value: Some(1f32.into()),
-					..RenderingAttachmentInfo::new(depth_view.clone())
-				}),
+				depth_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Clear, store_op: AttachmentStoreOp::Store, clear_value: Some(1f32.into()), ..RenderingAttachmentInfo::new(depth_view.clone()) }),
 				..Default::default()
 			})
 			.unwrap()
-			.set_viewport(
-				0,
-				[Viewport {
-					offset: [0., SHADOW_MAP_SIZE as f32],
-					extent: [SHADOW_MAP_SIZE as f32, -(SHADOW_MAP_SIZE as f32)],
-					min_depth: 0.,
-					max_depth: 1.,
-				}]
-				.into_iter()
-				.collect(),
-			)
+			.set_viewport(0, [Viewport { offset: [0., SHADOW_MAP_SIZE as f32], extent: [SHADOW_MAP_SIZE as f32, -(SHADOW_MAP_SIZE as f32)], min_depth: 0., max_depth: 1. }].into_iter().collect())
 			.unwrap();
 
 		for prim in &model.primitives {
 			let pipe = &pipe_shadow_depth[usize::from(prim.double_sided)];
 			builder
-				.bind_pipeline_graphics(pipe.clone())
-				.unwrap()
-				.bind_descriptor_sets(PipelineBindPoint::Graphics, pipeline_layout.clone(), 0, vec![pass_ds.clone(), prim.mat_ds.clone()])
-				.unwrap()
-				.bind_vertex_buffers(0, prim.vb.clone())
-				.unwrap()
-				.bind_index_buffer(IndexBuffer::U32(prim.ib.clone()))
-				.unwrap();
+				.bind_pipeline_graphics(pipe.clone())?
+				.bind_descriptor_sets(PipelineBindPoint::Graphics, pipeline_layout.clone(), 0, vec![pass_ds.clone(), prim.mat_ds.clone()])?
+				.bind_vertex_buffers(0, prim.vb.clone())?
+				.bind_index_buffer(IndexBuffer::U32(prim.ib.clone()))?;
 			unsafe {
 				builder.draw_indexed(prim.index_count, 1, 0, 0, 0).unwrap();
 			}
@@ -2219,11 +1812,7 @@ fn run_baker(args: CliArgs) {
 		} else {
 			pass.view.rotation()
 		};
-		let pass_res = if pass.sun_rel.is_some() {
-			args.sun_resolution.unwrap_or(args.resolution)
-		} else {
-			args.resolution
-		};
+		let pass_res = if pass.sun_rel.is_some() { args.sun_resolution.unwrap_or(args.resolution) } else { args.resolution };
 		let fit = compute_ortho_fit(&model.points, view_rot, pass_res, args.scale, args.tight_fit);
 
 		let distance = model.radius * 4. + 10.;
@@ -2247,14 +1836,8 @@ fn run_baker(args: CliArgs) {
 		let light_dir = norm3(pass.light.rotation().rotate_vec3([0., 0., 1.]));
 		let u_buf = Buffer::from_data(
 			&mem,
-			&BufferCreateInfo {
-				usage: BufferUsage::UNIFORM_BUFFER,
-				..Default::default()
-			},
-			&AllocationCreateInfo {
-				memory_type_filter: MemoryTypeFilter::PREFER_DEVICE | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
-				..Default::default()
-			},
+			&BufferCreateInfo { usage: BufferUsage::UNIFORM_BUFFER, ..Default::default() },
+			&AllocationCreateInfo { memory_type_filter: MemoryTypeFilter::PREFER_DEVICE | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE, ..Default::default() },
 			PassUniforms {
 				view_proj,
 				light_view_proj: light_vp,
@@ -2269,31 +1852,10 @@ fn run_baker(args: CliArgs) {
 			},
 		)
 		.unwrap();
-		let u_info = DescriptorBufferInfo {
-			buffer: Some(u_buf.buffer()),
-			offset: u_buf.offset(),
-			range: Some(u_buf.size()),
-			..Default::default()
-		};
-		let shadow_img_info = DescriptorImageInfo {
-			image_view: Some(&shadow_view),
-			..Default::default()
-		};
-		let shadow_samp_info = DescriptorImageInfo {
-			sampler: Some(&shadow_sampler),
-			..Default::default()
-		};
-		let pass_ds = DescriptorSet::new(
-			&ds_alloc,
-			&pass_layout,
-			&[
-				WriteDescriptorSet::buffer(0, &u_info),
-				WriteDescriptorSet::image(1, &shadow_img_info),
-				WriteDescriptorSet::image(2, &shadow_samp_info),
-			],
-			&[],
-		)
-		.unwrap();
+		let u_info = DescriptorBufferInfo { buffer: Some(u_buf.buffer()), offset: u_buf.offset(), range: Some(u_buf.size()), ..Default::default() };
+		let shadow_img_info = DescriptorImageInfo { image_view: Some(&shadow_view), ..Default::default() };
+		let shadow_samp_info = DescriptorImageInfo { sampler: Some(&shadow_sampler), ..Default::default() };
+		let pass_ds = DescriptorSet::new(&ds_alloc, &pass_layout, &[WriteDescriptorSet::buffer(0, &u_info), WriteDescriptorSet::image(1, &shadow_img_info), WriteDescriptorSet::image(2, &shadow_samp_info)], &[]).unwrap();
 
 		if pass.mode == RenderMode::Foliage {
 			let imp = impostor_model.as_ref().expect("impostor model required for foliage mode");
@@ -2314,14 +1876,8 @@ fn run_baker(args: CliArgs) {
 				let d_view = ImageView::new_default(&d_img).unwrap();
 				let d_buf = Buffer::new_slice::<u8>(
 					&mem,
-					&BufferCreateInfo {
-						usage: BufferUsage::TRANSFER_DST,
-						..Default::default()
-					},
-					&AllocationCreateInfo {
-						memory_type_filter: MemoryTypeFilter::PREFER_HOST | MemoryTypeFilter::HOST_RANDOM_ACCESS,
-						..Default::default()
-					},
+					&BufferCreateInfo { usage: BufferUsage::TRANSFER_DST, ..Default::default() },
+					&AllocationCreateInfo { memory_type_filter: MemoryTypeFilter::PREFER_HOST | MemoryTypeFilter::HOST_RANDOM_ACCESS, ..Default::default() },
 					depth_bytes_len as u64,
 				)
 				.unwrap();
@@ -2329,26 +1885,11 @@ fn run_baker(args: CliArgs) {
 				let mut builder = AutoCommandBufferBuilder::primary(cmd_alloc.clone(), queue.queue_family_index(), CommandBufferUsage::OneTimeSubmit).unwrap();
 				builder
 					.begin_rendering(RenderingInfo {
-						depth_attachment: Some(RenderingAttachmentInfo {
-							load_op: AttachmentLoadOp::Clear,
-							store_op: AttachmentStoreOp::Store,
-							clear_value: Some(1f32.into()),
-							..RenderingAttachmentInfo::new(d_view)
-						}),
+						depth_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Clear, store_op: AttachmentStoreOp::Store, clear_value: Some(1f32.into()), ..RenderingAttachmentInfo::new(d_view) }),
 						..Default::default()
 					})
 					.unwrap()
-					.set_viewport(
-						0,
-						[Viewport {
-							offset: [0., fit.height as f32],
-							extent: [fit.width as f32, -(fit.height as f32)],
-							min_depth: 0.,
-							max_depth: 1.,
-						}]
-						.into_iter()
-						.collect(),
-					)
+					.set_viewport(0, [Viewport { offset: [0., fit.height as f32], extent: [fit.width as f32, -(fit.height as f32)], min_depth: 0., max_depth: 1. }].into_iter().collect())
 					.unwrap();
 
 				for prim in &m.primitives {
@@ -2407,40 +1948,22 @@ fn run_baker(args: CliArgs) {
 			} else {
 				let mask_img = Image::new(
 					&mem,
-					&ImageCreateInfo {
-						image_type: ImageType::Dim2d,
-						format: Format::R8_UNORM,
-						extent: [fit.width, fit.height, 1],
-						usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::TRANSFER_SRC,
-						..Default::default()
-					},
+					&ImageCreateInfo { image_type: ImageType::Dim2d, format: Format::R8_UNORM, extent: [fit.width, fit.height, 1], usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::TRANSFER_SRC, ..Default::default() },
 					&AllocationCreateInfo::default(),
 				)
 				.unwrap();
 				let mask_view = ImageView::new_default(&mask_img).unwrap();
 				let mask_depth_img = Image::new(
 					&mem,
-					&ImageCreateInfo {
-						image_type: ImageType::Dim2d,
-						format: Format::D32_SFLOAT,
-						extent: [fit.width, fit.height, 1],
-						usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT,
-						..Default::default()
-					},
+					&ImageCreateInfo { image_type: ImageType::Dim2d, format: Format::D32_SFLOAT, extent: [fit.width, fit.height, 1], usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT, ..Default::default() },
 					&AllocationCreateInfo::default(),
 				)
 				.unwrap();
 				let mask_depth_view = ImageView::new_default(&mask_depth_img).unwrap();
 				let mask_readback = Buffer::new_slice::<u8>(
 					&mem,
-					&BufferCreateInfo {
-						usage: BufferUsage::TRANSFER_DST,
-						..Default::default()
-					},
-					&AllocationCreateInfo {
-						memory_type_filter: MemoryTypeFilter::PREFER_HOST | MemoryTypeFilter::HOST_RANDOM_ACCESS,
-						..Default::default()
-					},
+					&BufferCreateInfo { usage: BufferUsage::TRANSFER_DST, ..Default::default() },
+					&AllocationCreateInfo { memory_type_filter: MemoryTypeFilter::PREFER_HOST | MemoryTypeFilter::HOST_RANDOM_ACCESS, ..Default::default() },
 					(fit.width as u64) * (fit.height as u64),
 				)
 				.unwrap();
@@ -2453,26 +1976,11 @@ fn run_baker(args: CliArgs) {
 						clear_value: Some([0f32, 0., 0., 0.].into()),
 						..RenderingAttachmentInfo::new(mask_view)
 					})],
-					depth_attachment: Some(RenderingAttachmentInfo {
-						load_op: AttachmentLoadOp::Clear,
-						store_op: AttachmentStoreOp::DontCare,
-						clear_value: Some(1f32.into()),
-						..RenderingAttachmentInfo::new(mask_depth_view)
-					}),
+					depth_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Clear, store_op: AttachmentStoreOp::DontCare, clear_value: Some(1f32.into()), ..RenderingAttachmentInfo::new(mask_depth_view) }),
 					..Default::default()
 				})
 				.unwrap()
-				.set_viewport(
-					0,
-					[Viewport {
-						offset: [0., fit.height as f32],
-						extent: [fit.width as f32, -(fit.height as f32)],
-						min_depth: 0.,
-						max_depth: 1.,
-					}]
-					.into_iter()
-					.collect(),
-				)
+				.set_viewport(0, [Viewport { offset: [0., fit.height as f32], extent: [fit.width as f32, -(fit.height as f32)], min_depth: 0., max_depth: 1. }].into_iter().collect())
 				.unwrap();
 				for prim in &model.primitives {
 					let pipe = &pipe_receiver_mask[usize::from(prim.double_sided)];
@@ -2514,13 +2022,7 @@ fn run_baker(args: CliArgs) {
 
 		let color_img = Image::new(
 			&mem,
-			&ImageCreateInfo {
-				image_type: ImageType::Dim2d,
-				format: color_fmt,
-				extent: [render_w, render_h, 1],
-				usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::TRANSFER_SRC,
-				..Default::default()
-			},
+			&ImageCreateInfo { image_type: ImageType::Dim2d, format: color_fmt, extent: [render_w, render_h, 1], usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::TRANSFER_SRC, ..Default::default() },
 			&AllocationCreateInfo::default(),
 		)
 		.unwrap();
@@ -2528,13 +2030,7 @@ fn run_baker(args: CliArgs) {
 
 		let depth_img = Image::new(
 			&mem,
-			&ImageCreateInfo {
-				image_type: ImageType::Dim2d,
-				format: Format::D32_SFLOAT,
-				extent: [render_w, render_h, 1],
-				usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT,
-				..Default::default()
-			},
+			&ImageCreateInfo { image_type: ImageType::Dim2d, format: Format::D32_SFLOAT, extent: [render_w, render_h, 1], usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT, ..Default::default() },
 			&AllocationCreateInfo::default(),
 		)
 		.unwrap();
@@ -2544,14 +2040,8 @@ fn run_baker(args: CliArgs) {
 		let readback_len = (render_w as usize) * (render_h as usize) * pixel_bytes;
 		let readback_buf = Buffer::new_slice::<u8>(
 			&mem,
-			&BufferCreateInfo {
-				usage: BufferUsage::TRANSFER_DST,
-				..Default::default()
-			},
-			&AllocationCreateInfo {
-				memory_type_filter: MemoryTypeFilter::PREFER_HOST | MemoryTypeFilter::HOST_RANDOM_ACCESS,
-				..Default::default()
-			},
+			&BufferCreateInfo { usage: BufferUsage::TRANSFER_DST, ..Default::default() },
+			&AllocationCreateInfo { memory_type_filter: MemoryTypeFilter::PREFER_HOST | MemoryTypeFilter::HOST_RANDOM_ACCESS, ..Default::default() },
 			readback_len as u64,
 		)
 		.unwrap();
@@ -2565,26 +2055,11 @@ fn run_baker(args: CliArgs) {
 					clear_value: Some(clear_rgba.into()),
 					..RenderingAttachmentInfo::new(color_view)
 				})],
-				depth_attachment: Some(RenderingAttachmentInfo {
-					load_op: AttachmentLoadOp::Clear,
-					store_op: AttachmentStoreOp::DontCare,
-					clear_value: Some(1f32.into()),
-					..RenderingAttachmentInfo::new(depth_view)
-				}),
+				depth_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Clear, store_op: AttachmentStoreOp::DontCare, clear_value: Some(1f32.into()), ..RenderingAttachmentInfo::new(depth_view) }),
 				..Default::default()
 			})
 			.unwrap()
-			.set_viewport(
-				0,
-				[Viewport {
-					offset: [0., render_h as f32],
-					extent: [render_w as f32, -(render_h as f32)],
-					min_depth: 0.,
-					max_depth: 1.,
-				}]
-				.into_iter()
-				.collect(),
-			)
+			.set_viewport(0, [Viewport { offset: [0., render_h as f32], extent: [render_w as f32, -(render_h as f32)], min_depth: 0., max_depth: 1. }].into_iter().collect())
 			.unwrap();
 
 		for prim in &model.primitives {
@@ -2593,23 +2068,15 @@ fn run_baker(args: CliArgs) {
 			}
 			let pipe = &pipes[usize::from(prim.double_sided)];
 			builder
-				.bind_pipeline_graphics(pipe.clone())
-				.unwrap()
-				.bind_descriptor_sets(PipelineBindPoint::Graphics, pipeline_layout.clone(), 0, vec![pass_ds.clone(), prim.mat_ds.clone()])
-				.unwrap()
-				.bind_vertex_buffers(0, prim.vb.clone())
-				.unwrap()
-				.bind_index_buffer(IndexBuffer::U32(prim.ib.clone()))
-				.unwrap();
+				.bind_pipeline_graphics(pipe.clone())?
+				.bind_descriptor_sets(PipelineBindPoint::Graphics, pipeline_layout.clone(), 0, vec![pass_ds.clone(), prim.mat_ds.clone()])?
+				.bind_vertex_buffers(0, prim.vb.clone())?
+				.bind_index_buffer(IndexBuffer::U32(prim.ib.clone()))?;
 			unsafe {
 				builder.draw_indexed(prim.index_count, 1, 0, 0, 0).unwrap();
 			}
 		}
-		builder
-			.end_rendering()
-			.unwrap()
-			.copy_image_to_buffer(CopyImageToBufferInfo::new(color_img, readback_buf.clone()))
-			.unwrap();
+		builder.end_rendering().unwrap().copy_image_to_buffer(CopyImageToBufferInfo::new(color_img, readback_buf.clone())).unwrap();
 
 		let cb = builder.build().unwrap();
 		cb.execute(queue.clone()).unwrap().then_signal_fence_and_flush().unwrap().wait(None).unwrap();
@@ -2617,15 +2084,7 @@ fn run_baker(args: CliArgs) {
 		let bytes = readback_buf.read().unwrap().to_vec();
 		if let Some(sun_rel) = pass.sun_rel {
 			let out_dir = args.sun_out.as_ref().expect("sun_out set");
-			pool.submit(SaveKind::SunCaster {
-				bytes,
-				width: fit.width,
-				height: fit.height,
-				out_dir: out_dir.clone(),
-				zstd: ktx2_opts.zstd,
-				meta: (fit.width, fit.height, fit.base_resolution, fit.center_offset_px),
-				sun_rel,
-			});
+			pool.submit(SaveKind::SunCaster { bytes, width: fit.width, height: fit.height, out_dir: out_dir.clone(), zstd: ktx2_opts.zstd, meta: (fit.width, fit.height, fit.base_resolution, fit.center_offset_px), sun_rel });
 		} else {
 			pool.submit(SaveKind::Pass {
 				bytes,
@@ -2640,11 +2099,7 @@ fn run_baker(args: CliArgs) {
 			});
 		}
 	}
-
-	if let Err(err) = pool.finish() {
-		eprintln!("{err}");
-		std::process::exit(1);
-	}
+	pool.finish()
 }
 
 #[cfg(test)]
@@ -2709,29 +2164,24 @@ mod tests {
 		let _ = fs::remove_dir_all(&tmp_dir);
 		fs::create_dir_all(&tmp_dir).unwrap();
 
+		let model = model_path.to_str().unwrap();
+		let out = tmp_dir.join("tile.png").to_str().unwrap();
 		run_baker(CliArgs::parse_from([
 			"baker",
-			model_path.to_str().unwrap(),
+			model,
 			"--ortho",
-			"--view",
-			"0,45",
-			"--light",
-			"180,77",
-			"--mode",
-			"albedo",
-			"--mode",
-			"normals",
-			"--mode",
-			"world-y",
-			"--mode",
-			"shadow",
+			"--view=0,45",
+			"--light=180,77",
+			"--mode=albedo",
+			"--mode=normals",
+			"--mode=world-y",
+			"--mode=shadow",
 			"--output",
-			tmp_dir.join("tile.png").to_str().unwrap(),
-			"--scale",
-			"1/2/6",
-			"--resolution",
-			"512",
-		]));
+			out,
+			"--scale=1/2/6",
+			"--resolution=512",
+		]))
+		.unwrap();
 
 		let albedo = image::open(tmp_dir.join("tile-0,45-albedo.png")).unwrap().to_rgba8();
 		assert_eq!(albedo.dimensions(), (560, 518));
@@ -2760,10 +2210,7 @@ mod tests {
 		assert!(cnt_low > 1000 && cnt_high > 1000, "expected both ground and canopy pixels: low={cnt_low}, high={cnt_high}");
 		let mean_low_y = sum_low_y as f64 / cnt_low as f64;
 		let mean_high_y = sum_high_y as f64 / cnt_high as f64;
-		assert!(
-			mean_high_y < mean_low_y - 20.,
-			"baked tile is vertically flipped: canopy mean_y={mean_high_y:.1} should be above ground mean_y={mean_low_y:.1}"
-		);
+		assert!(mean_high_y < mean_low_y - 20., "baked tile is vertically flipped: canopy mean_y={mean_high_y:.1} should be above ground mean_y={mean_low_y:.1}");
 
 		let shadow = image::open(tmp_dir.join("tile-0,45-shadow.png")).unwrap().to_rgba8();
 		let lit = shadow.pixels().filter(|p| p[3] > 0 && p[0] > 200).count();

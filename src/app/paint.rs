@@ -76,13 +76,7 @@ impl App {
 			let (data, uv) = ProceduralWorld::build_biome_map(&self.cells, proc_world, 256, self.shrub_world);
 			self.renderer.set_biome_map(context, commands, 256, 256, &data, uv)?;
 			let (decals, decal_indices, slices) = if !self.debug_world && !self.water_world && !self.shrub_world {
-				build_terrain_decals(
-					&self.cells,
-					&self.mangrove_world,
-					self.renderer.limestone_decal_tex_ids(),
-					self.renderer.swale_decal_tex_ids(),
-					self.mangrove_world.params().seed,
-				)
+				build_terrain_decals(&self.cells, &self.mangrove_world, self.renderer.limestone_decal_tex_ids(), self.renderer.swale_decal_tex_ids(), self.mangrove_world.params().seed)
 			} else {
 				(Vec::new(), Vec::new(), vec![0u32; self.cells.len()])
 			};
@@ -96,13 +90,7 @@ impl App {
 		// World bounds -> [0, 1] shadow buffer UV, centered on the camera
 		let (world_to_shadow_uv, caster_shadow_size) = build_caster_shadow_uv(width, height, px_per_world, sin, cos, cam_off_px);
 
-		let shadow_uniforms = ShadowUniforms {
-			world_to_shadow_uv,
-			sun_dir: sun_view,
-			penumbra_scale: 0.08,
-			height_scale: self.renderer.height_scale,
-			_pad: [0.; 3],
-		};
+		let shadow_uniforms = ShadowUniforms { world_to_shadow_uv, sun_dir: sun_view, penumbra_scale: 0.08, height_scale: self.renderer.height_scale, _pad: [0.; 3] };
 
 		let frame = FrameParams {
 			size,
@@ -133,11 +121,7 @@ impl App {
 			return self.paint_3d(context, commands, target, &frame, effective_mode);
 		}
 
-		if effective_mode == RendererMode::Scatter || is_rotating {
-			self.paint_scatter(context, commands, target, &frame)
-		} else {
-			self.paint_sprites(context, commands, target, &frame)
-		}
+		if effective_mode == RendererMode::Scatter || is_rotating { self.paint_scatter(context, commands, target, &frame) } else { self.paint_sprites(context, commands, target, &frame) }
 	}
 
 	fn paint_3d(&mut self, context: &Context, commands: &mut Commands, target: Arc<ImageView>, frame: &FrameParams, effective_mode: RendererMode) -> Result {
@@ -161,41 +145,17 @@ impl App {
 		let use_caster = matches!(self.shadow_3d_mode, Shadow3dMode::Caster | Shadow3dMode::Both) && self.lighting_mode.has_shadows();
 		let shadow_ref_angle = ((frame.view_angle / FRAC_PI_3).floor() + 0.5) * FRAC_PI_3;
 		let (sin_sr, cos_sr) = shadow_ref_angle.sin_cos();
-		let sun_shadow_view = [
-			self.sun_dir[0] * cos_sr - self.sun_dir[2] * sin_sr,
-			self.sun_dir[1],
-			self.sun_dir[0] * sin_sr + self.sun_dir[2] * cos_sr,
-		];
+		let sun_shadow_view = [self.sun_dir[0] * cos_sr - self.sun_dir[2] * sin_sr, self.sun_dir[1], self.sun_dir[0] * sin_sr + self.sun_dir[2] * cos_sr];
 		let shadow_cam_scale = frame.tile_px / REF_TILE_PX;
 		let shadow_screen_cam = rotate_iso(self.camera_offset, shadow_ref_angle, frame.sin);
 		let shadow_cam_off_px = [shadow_screen_cam[0] * shadow_cam_scale, shadow_screen_cam[1] * shadow_cam_scale];
 
 		let (world_to_shadow_uv, _caster_shadow_size, caster_shadow_buf) = if use_caster {
 			let scene_key = self.scene_key();
-			if let Some((uv, sz, view)) = self.renderer.cached_caster_shadow(
-				frame.width,
-				frame.height,
-				frame.px_per_world,
-				frame.sin,
-				frame.cos,
-				shadow_cam_off_px,
-				shadow_ref_angle,
-				self.sun_dir,
-				scene_key,
-			) {
+			if let Some((uv, sz, view)) = self.renderer.cached_caster_shadow(frame.width, frame.height, frame.px_per_world, frame.sin, frame.cos, shadow_cam_off_px, shadow_ref_angle, self.sun_dir, scene_key) {
 				(uv, sz, Some(view))
 			} else {
-				let (uv, sz) = self.renderer.prepare_caster_shadow_bounds(
-					frame.width,
-					frame.height,
-					frame.px_per_world,
-					frame.sin,
-					frame.cos,
-					shadow_cam_off_px,
-					shadow_ref_angle,
-					self.sun_dir,
-					scene_key,
-				);
+				let (uv, sz) = self.renderer.prepare_caster_shadow_bounds(frame.width, frame.height, frame.px_per_world, frame.sin, frame.cos, shadow_cam_off_px, shadow_ref_angle, self.sun_dir, scene_key);
 				let mut local_shadow_uniforms = frame.shadow_uniforms;
 				local_shadow_uniforms.world_to_shadow_uv = uv;
 				local_shadow_uniforms.sun_dir = sun_shadow_view;
@@ -212,11 +172,7 @@ impl App {
 			let blend = (step_pos - k).clamp(0., 1.);
 			let a = (k as i32).rem_euclid(6) as usize;
 			let b = (a + 1) % 6;
-			let mode = if effective_mode == RendererMode::Impostor3d && self.impostor_shading != ImpostorShadingMode::Mesh {
-				self.impostor_shading as u32
-			} else {
-				3
-			};
+			let mode = if effective_mode == RendererMode::Impostor3d && self.impostor_shading != ImpostorShadingMode::Mesh { self.impostor_shading as u32 } else { 3 };
 			(a, b, blend, mode)
 		} else {
 			(0, 0, 0., 0)
@@ -261,20 +217,7 @@ impl App {
 			RendererMode::Impostor3d => self.impostor_renderer.as_mut().unwrap(),
 			_ => unreachable!(),
 		};
-		mesh3d.render(
-			context,
-			commands,
-			target,
-			&uniforms,
-			shadow_size,
-			&mesh_cells,
-			scene_key,
-			caster_shadow_buf.as_ref(),
-			proj_tex_descs,
-			Some(&biome_view),
-			decal_buf,
-			decal_idx_buf,
-		)
+		mesh3d.render(context, commands, target, &uniforms, shadow_size, &mesh_cells, scene_key, caster_shadow_buf.as_ref(), proj_tex_descs, Some(&biome_view), decal_buf, decal_idx_buf)
 	}
 
 	fn paint_scatter(&mut self, context: &Context, commands: &mut Commands, target: Arc<ImageView>, frame: &FrameParams) -> Result {
@@ -290,41 +233,17 @@ impl App {
 		let use_intra = !matches!(self.shadow_3d_mode, Shadow3dMode::Caster);
 		let shadow_ref_angle = ((frame.view_angle / FRAC_PI_3).floor() + 0.5) * FRAC_PI_3;
 		let (sin_sr, cos_sr) = shadow_ref_angle.sin_cos();
-		let sun_shadow_view = [
-			self.sun_dir[0] * cos_sr - self.sun_dir[2] * sin_sr,
-			self.sun_dir[1],
-			self.sun_dir[0] * sin_sr + self.sun_dir[2] * cos_sr,
-		];
+		let sun_shadow_view = [self.sun_dir[0] * cos_sr - self.sun_dir[2] * sin_sr, self.sun_dir[1], self.sun_dir[0] * sin_sr + self.sun_dir[2] * cos_sr];
 		let shadow_cam_scale = frame.tile_px / REF_TILE_PX;
 		let shadow_screen_cam = rotate_iso(self.camera_offset, shadow_ref_angle, frame.sin);
 		let shadow_cam_off_px = [shadow_screen_cam[0] * shadow_cam_scale, shadow_screen_cam[1] * shadow_cam_scale];
 
 		let (world_to_shadow_uv, caster_shadow_size, caster_shadow_buf) = if use_caster && self.lighting_mode.has_shadows() {
 			let scene_key = self.scene_key();
-			if let Some((uv, sz, view)) = self.renderer.cached_caster_shadow(
-				frame.width,
-				frame.height,
-				frame.px_per_world,
-				frame.sin,
-				frame.cos,
-				shadow_cam_off_px,
-				shadow_ref_angle,
-				self.sun_dir,
-				scene_key,
-			) {
+			if let Some((uv, sz, view)) = self.renderer.cached_caster_shadow(frame.width, frame.height, frame.px_per_world, frame.sin, frame.cos, shadow_cam_off_px, shadow_ref_angle, self.sun_dir, scene_key) {
 				(uv, sz, Some(view))
 			} else {
-				let (uv, sz) = self.renderer.prepare_caster_shadow_bounds(
-					frame.width,
-					frame.height,
-					frame.px_per_world,
-					frame.sin,
-					frame.cos,
-					shadow_cam_off_px,
-					shadow_ref_angle,
-					self.sun_dir,
-					scene_key,
-				);
+				let (uv, sz) = self.renderer.prepare_caster_shadow_bounds(frame.width, frame.height, frame.px_per_world, frame.sin, frame.cos, shadow_cam_off_px, shadow_ref_angle, self.sun_dir, scene_key);
 				let mut local_shadow_uniforms = frame.shadow_uniforms;
 				local_shadow_uniforms.world_to_shadow_uv = uv;
 				local_shadow_uniforms.sun_dir = sun_shadow_view;
@@ -368,20 +287,7 @@ impl App {
 		let proj_tex_descs = Some((self.renderer.textures(), self.renderer.textures_gen()));
 		let (decal_buf, decal_idx_buf) = self.renderer.decal_buffers();
 		let impostor = self.impostor_renderer.as_mut().unwrap();
-		impostor.render(
-			context,
-			commands,
-			target.clone(),
-			&imp_uniforms,
-			shadow_size,
-			&mesh_cells,
-			scene_key,
-			caster_shadow_buf.as_ref(),
-			proj_tex_descs,
-			Some(&biome_view),
-			decal_buf,
-			decal_idx_buf,
-		)?;
+		impostor.render(context, commands, target.clone(), &imp_uniforms, shadow_size, &mesh_cells, scene_key, caster_shadow_buf.as_ref(), proj_tex_descs, Some(&biome_view), decal_buf, decal_idx_buf)?;
 		let impostor_depth = impostor.depth_view();
 
 		// Select scatter mip level from screen tile size (cap at 512px/tile when zoomed in).
@@ -437,14 +343,7 @@ impl App {
 
 			if need_scatter_casters {
 				let (caster_tex_id, sun_meta) = self.renderer.ensure_sun_caster(context, commands, cell.variant_index, sun_rel)?;
-				shadow_casters.push(Self::make_shadow_caster(
-					view_world_pos,
-					cell.caster_height,
-					caster_tex_id,
-					&sun_meta,
-					frame.view_angle,
-					self.sun_dir[1],
-				));
+				shadow_casters.push(Self::make_shadow_caster(view_world_pos, cell.caster_height, caster_tex_id, &sun_meta, frame.view_angle, self.sun_dir[1]));
 			}
 
 			if use_a {
@@ -452,18 +351,7 @@ impl App {
 				let meta_scale_a = scatter_tile_px / meta_a.base_resolution.max(1) as f32;
 				let sprite_size_a = [meta_a.width as f32 * meta_scale_a, meta_a.height as f32 * meta_scale_a];
 				let center_offset_a = [meta_a.center_offset_px[0] * meta_scale_a, meta_a.center_offset_px[1] * meta_scale_a];
-				if scatter_tile_visible(
-					[sx, sy],
-					sprite_size_a,
-					center_offset_a,
-					cell.caster_height,
-					scatter_y_scale,
-					frame.sin,
-					frame.delta_a,
-					scatter_cam_off,
-					scatter_w as f32,
-					scatter_h as f32,
-				) {
+				if scatter_tile_visible([sx, sy], sprite_size_a, center_offset_a, cell.caster_height, scatter_y_scale, frame.sin, frame.delta_a, scatter_cam_off, scatter_w as f32, scatter_h as f32) {
 					let tex_a = self.renderer.ensure_sprite_textures(context, commands, cell.variant_index, yaw_a, sun_rel)?;
 					tiles_a.push(ScatterTile {
 						screen_pos: [sx, sy],
@@ -488,18 +376,7 @@ impl App {
 				let meta_scale_b = scatter_tile_px / meta_b.base_resolution.max(1) as f32;
 				let sprite_size_b = [meta_b.width as f32 * meta_scale_b, meta_b.height as f32 * meta_scale_b];
 				let center_offset_b = [meta_b.center_offset_px[0] * meta_scale_b, meta_b.center_offset_px[1] * meta_scale_b];
-				if scatter_tile_visible(
-					[sx, sy],
-					sprite_size_b,
-					center_offset_b,
-					cell.caster_height,
-					scatter_y_scale,
-					frame.sin,
-					frame.delta_b,
-					scatter_cam_off,
-					scatter_w as f32,
-					scatter_h as f32,
-				) {
+				if scatter_tile_visible([sx, sy], sprite_size_b, center_offset_b, cell.caster_height, scatter_y_scale, frame.sin, frame.delta_b, scatter_cam_off, scatter_w as f32, scatter_h as f32) {
 					let tex_b = self.renderer.ensure_sprite_textures(context, commands, cell.variant_index, yaw_b, sun_rel)?;
 					tiles_b.push(ScatterTile {
 						screen_pos: [sx, sy],
@@ -609,19 +486,10 @@ impl App {
 			let sy = (row_dy / 1.5) * wz - wy * frame.y_scale;
 			let sun_rel = cell.yaw_index % 6;
 			let (caster_tex_id, sun_meta) = self.renderer.ensure_sun_caster(context, commands, cell.variant_index, sun_rel)?;
-			let tex = self
-				.renderer
-				.ensure_sprite_textures(context, commands, cell.variant_index, (cell.yaw_index + frame.yaw_a_idx) % 6, sun_rel)?;
+			let tex = self.renderer.ensure_sprite_textures(context, commands, cell.variant_index, (cell.yaw_index + frame.yaw_a_idx) % 6, sun_rel)?;
 
 			let yaw_radians = (cell.yaw_index as f32) * FRAC_PI_3 + frame.view_angle;
-			shadow_casters.push(Self::make_shadow_caster(
-				view_world_pos,
-				cell.caster_height,
-				caster_tex_id,
-				&sun_meta,
-				frame.view_angle,
-				self.sun_dir[1],
-			));
+			shadow_casters.push(Self::make_shadow_caster(view_world_pos, cell.caster_height, caster_tex_id, &sun_meta, frame.view_angle, self.sun_dir[1]));
 
 			let meta_scale = frame.tile_px / tex.meta.base_resolution.max(1) as f32;
 			let sprite_w = tex.meta.width as f32 * meta_scale;
@@ -643,8 +511,7 @@ impl App {
 			});
 		}
 
-		self.renderer
-			.render(context, commands, target, &frame.shadow_uniforms, &shadow_casters, frame.caster_shadow_size, &tile_uniforms, &tiles)
+		self.renderer.render(context, commands, target, &frame.shadow_uniforms, &shadow_casters, frame.caster_shadow_size, &tile_uniforms, &tiles)
 	}
 }
 
@@ -669,18 +536,7 @@ fn sorted_view_cells(cells: &[HexCell], sin_v: f32, cos_v: f32) -> Vec<(f32, f32
 }
 
 #[allow(clippy::too_many_arguments)]
-fn scatter_tile_visible(
-	screen_pos: [f32; 2],
-	sprite_size: [f32; 2],
-	center_offset: [f32; 2],
-	max_local_y: f32,
-	y_scale: f32,
-	sin_pitch: f32,
-	delta: f32,
-	cam_off: [f32; 2],
-	vp_w: f32,
-	vp_h: f32,
-) -> bool {
+fn scatter_tile_visible(screen_pos: [f32; 2], sprite_size: [f32; 2], center_offset: [f32; 2], max_local_y: f32, y_scale: f32, sin_pitch: f32, delta: f32, cam_off: [f32; 2], vp_w: f32, vp_h: f32) -> bool {
 	let half_w = 0.5 * sprite_size[0];
 	let half_h = 0.5 * sprite_size[1];
 	let (sin_d, cos_d) = delta.sin_cos();

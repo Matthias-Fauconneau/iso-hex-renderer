@@ -410,15 +410,7 @@ pub fn build_water_grid(radius: i32) -> Vec<HexCell> {
 				(1, -1) => 0,
 				_ => (q * 2 + r).rem_euclid(6) as usize,
 			};
-			cells.push(HexCell {
-				q,
-				r,
-				world_pos: [x, 0., z],
-				variant_index: WATER_VARIANT_INDEX,
-				yaw_index,
-				caster_height: 1.,
-				decal_slice: 0,
-			});
+			cells.push(HexCell { q, r, world_pos: [x, 0., z], variant_index: WATER_VARIANT_INDEX, yaw_index, caster_height: 1., decal_slice: 0 });
 		}
 	}
 	cells.sort_by_key(|c| (-c.r, c.q));
@@ -438,15 +430,7 @@ pub fn build_shrub_grid(radius: i32) -> Vec<HexCell> {
 			let pick = (q * 7 + r * 13).rem_euclid(6) as usize;
 			let variant_index = FULL_LAND_VARIANTS[pick % FULL_LAND_VARIANTS.len()];
 			let yaw_index = (q * 2 + r).rem_euclid(6) as usize;
-			cells.push(HexCell {
-				q,
-				r,
-				world_pos: [x, 0., z],
-				variant_index,
-				yaw_index,
-				caster_height: 1.,
-				decal_slice: 0,
-			});
+			cells.push(HexCell { q, r, world_pos: [x, 0., z], variant_index, yaw_index, caster_height: 1., decal_slice: 0 });
 		}
 	}
 	cells.sort_by_key(|c| (-c.r, c.q));
@@ -473,15 +457,7 @@ pub fn build_debug_grid(radius: i32) -> Vec<HexCell> {
 				(1, -1) => 0,
 				_ => (q * 2 + r).rem_euclid(6) as usize,
 			};
-			cells.push(HexCell {
-				q,
-				r,
-				world_pos: [x, 0., z],
-				variant_index: DEBUG_VARIANT_INDEX,
-				yaw_index,
-				caster_height: 1.,
-				decal_slice: 0,
-			});
+			cells.push(HexCell { q, r, world_pos: [x, 0., z], variant_index: DEBUG_VARIANT_INDEX, yaw_index, caster_height: 1., decal_slice: 0 });
 		}
 	}
 	cells.sort_by_key(|c| (-c.r, c.q));
@@ -510,12 +486,7 @@ pub fn summarize_used_tiles(cells: &[HexCell]) -> Vec<UsedTileSummary> {
 		.enumerate()
 		.filter_map(|(variant_index, &name)| {
 			let count = counts[variant_index];
-			(count > 0).then(|| UsedTileSummary {
-				variant_index,
-				name,
-				count,
-				yaw_counts: yaw_counts[variant_index],
-			})
+			(count > 0).then(|| UsedTileSummary { variant_index, name, count, yaw_counts: yaw_counts[variant_index] })
 		})
 		.collect()
 }
@@ -570,12 +541,7 @@ mod tests {
 		assert!(world.extend_for_view(1280., 720., 64., sin_p, 0., [0., 0.]));
 		let initial_count = world.cells().len();
 		assert!(initial_count > 0);
-		let snapshot: std::collections::HashMap<(i32, i32), (usize, usize)> = world
-			.cells()
-			.iter()
-			.filter(|c| c.variant_index < FEATURE_VARIANT_START)
-			.map(|c| ((c.q, c.r), (c.variant_index, c.yaw_index)))
-			.collect();
+		let snapshot: std::collections::HashMap<(i32, i32), (usize, usize)> = world.cells().iter().filter(|c| c.variant_index < FEATURE_VARIANT_START).map(|c| ((c.q, c.r), (c.variant_index, c.yaw_index))).collect();
 
 		// Stationary camera should not generate new cells
 		assert!(!world.extend_for_view(1280., 720., 64., sin_p, 0., [0., 0.]));
@@ -611,15 +577,7 @@ mod tests {
 
 	#[test]
 	fn connectivity_validator_rejects_invalid_edges() {
-		let make_cell = |q: i32, r: i32, variant_index: usize, yaw_index: usize| HexCell {
-			q,
-			r,
-			world_pos: [0., 0., 0.],
-			variant_index,
-			yaw_index,
-			caster_height: 1.,
-			decal_slice: 0,
-		};
+		let make_cell = |q: i32, r: i32, variant_index: usize, yaw_index: usize| HexCell { q, r, world_pos: [0., 0., 0.], variant_index, yaw_index, caster_height: 1., decal_slice: 0 };
 
 		// Full land bordering full water (water/land mismatch)
 		let land_next_to_water = vec![

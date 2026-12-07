@@ -6,9 +6,9 @@ mod glb;
 mod optimize_3d;
 mod optimize_impostors;
 
+use std::{path::PathBuf, process::ExitCode};
+
 use clap::{Parser, Subcommand};
-use std::path::PathBuf;
-use std::process::ExitCode;
 
 #[derive(Parser)]
 #[command(name = "asset-tools", about = "Asset pipeline and E2E verification tools")]

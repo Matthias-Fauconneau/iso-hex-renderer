@@ -1,10 +1,9 @@
+use std::{collections::BTreeSet, path::{Path, PathBuf}};
+
 use clap::Args;
 use serde_json::json;
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
 
-use crate::assert_seamless::assert_directory_seamless;
-use crate::glb::{GlbDoc, collect_glb_files};
+use crate::{assert_seamless::assert_directory_seamless, glb::{GlbDoc, collect_glb_files}};
 
 #[derive(Args, Debug, Clone)]
 pub struct AlignArgs {
@@ -16,14 +15,7 @@ pub struct AlignArgs {
 	pub dry_run: bool,
 }
 
-fn get_prev_offset(doc: &GlbDoc) -> f64 {
-	doc.json
-		.get("asset")
-		.and_then(|a| a.get("extras"))
-		.and_then(|e| e.get("align_y_offset"))
-		.and_then(|v| v.as_f64())
-		.unwrap_or(0.)
-}
+fn get_prev_offset(doc: &GlbDoc) -> f64 { doc.json.get("asset").and_then(|a| a.get("extras")).and_then(|e| e.get("align_y_offset")).and_then(|v| v.as_f64()).unwrap_or(0.) }
 
 fn set_offset_metadata(doc: &mut GlbDoc, offset: f64) {
 	if doc.json.get("asset").is_none() {
@@ -139,10 +131,7 @@ pub fn run(args: AlignArgs, repo_root: &Path) -> Result<(), String> {
 	let target_offset = -global_orig_min_y;
 	let to_update: Vec<_> = states.iter().filter(|(_, _, prev)| (target_offset - *prev).abs() >= 1e-7).collect();
 
-	println!(
-		"Checked {} GLB file(s). Original global min Y = {global_orig_min_y:.9}, target offset = {target_offset:+.9}",
-		targets.len()
-	);
+	println!("Checked {} GLB file(s). Original global min Y = {global_orig_min_y:.9}, target offset = {target_offset:+.9}", targets.len());
 
 	let dirs: BTreeSet<PathBuf> = targets.iter().filter_map(|p| p.parent().map(Path::to_path_buf)).collect();
 
@@ -152,13 +141,7 @@ pub fn run(args: AlignArgs, repo_root: &Path) -> Result<(), String> {
 			for d in dirs {
 				let rep = assert_directory_seamless(&d, 0.005, 0.03, 0.005)?;
 				if rep.tiles_checked > 0 {
-					println!(
-						"Seamless check OK ({}): {} tiles (max_land_diff={:.5}, max_river_diff={:.5})",
-						rep.directory.display(),
-						rep.tiles_checked,
-						rep.max_land_diff,
-						rep.max_river_diff
-					);
+					println!("Seamless check OK ({}): {} tiles (max_land_diff={:.5}, max_river_diff={:.5})", rep.directory.display(), rep.tiles_checked, rep.max_land_diff, rep.max_river_diff);
 				}
 			}
 		}
@@ -181,21 +164,12 @@ pub fn run(args: AlignArgs, repo_root: &Path) -> Result<(), String> {
 		}
 	}
 
-	println!(
-		"Updated {} GLB file(s) to offset {target_offset:+.9} (stored in asset.extras.align_y_offset). Global min Y = {new_global_min_y:.9}",
-		to_update.len()
-	);
+	println!("Updated {} GLB file(s) to offset {target_offset:+.9} (stored in asset.extras.align_y_offset). Global min Y = {new_global_min_y:.9}", to_update.len());
 
 	for d in dirs {
 		let rep = assert_directory_seamless(&d, 0.005, 0.03, 0.005)?;
 		if rep.tiles_checked > 0 {
-			println!(
-				"Seamless check OK ({}): {} tiles (max_land_diff={:.5}, max_river_diff={:.5})",
-				rep.directory.display(),
-				rep.tiles_checked,
-				rep.max_land_diff,
-				rep.max_river_diff
-			);
+			println!("Seamless check OK ({}): {} tiles (max_land_diff={:.5}, max_river_diff={:.5})", rep.directory.display(), rep.tiles_checked, rep.max_land_diff, rep.max_river_diff);
 		}
 	}
 

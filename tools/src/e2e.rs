@@ -1,6 +1,6 @@
+use std::{path::{Path, PathBuf}, process::Command};
+
 use clap::Args;
-use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::compare::{compute_stats, ensure_release_binary, foreground_centroid, load_rgb, run_render, save_preview, split_args};
 
@@ -49,22 +49,8 @@ struct ParityCase {
 }
 
 const PARITY_CASES: &[ParityCase] = &[
-	ParityCase {
-		name: "debug_sprite_vs_3d_origin",
-		a_args: "--renderer sprite",
-		b_args: "--renderer 3d --3d-shadow map",
-		common_args: "--debug-world --pan 0,0",
-		max_pct_differ: 6.,
-		max_mae: 1.5,
-	},
-	ParityCase {
-		name: "debug_sprite_vs_3d_pan_y",
-		a_args: "--renderer sprite",
-		b_args: "--renderer 3d --3d-shadow map",
-		common_args: "--debug-world --pan 0,120",
-		max_pct_differ: 6.,
-		max_mae: 1.5,
-	},
+	ParityCase { name: "debug_sprite_vs_3d_origin", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--debug-world --pan 0,0", max_pct_differ: 6., max_mae: 1.5 },
+	ParityCase { name: "debug_sprite_vs_3d_pan_y", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--debug-world --pan 0,120", max_pct_differ: 6., max_mae: 1.5 },
 	ParityCase {
 		name: "debug_sprite_vs_3d_yaw15_pan",
 		a_args: "--renderer sprite",
@@ -121,38 +107,10 @@ const PARITY_CASES: &[ParityCase] = &[
 		max_pct_differ: 12.,
 		max_mae: 3.,
 	},
-	ParityCase {
-		name: "mangrove_sprite_vs_3d_origin",
-		a_args: "--renderer sprite",
-		b_args: "--renderer 3d --3d-shadow map",
-		common_args: "--pan 0,0",
-		max_pct_differ: 75.,
-		max_mae: 16.,
-	},
-	ParityCase {
-		name: "mangrove_sprite_vs_3d_pan_y",
-		a_args: "--renderer sprite",
-		b_args: "--renderer 3d --3d-shadow map",
-		common_args: "--pan 0,120",
-		max_pct_differ: 75.,
-		max_mae: 16.,
-	},
-	ParityCase {
-		name: "mangrove_scatter_vs_3d_pan_y",
-		a_args: "--renderer scatter",
-		b_args: "--renderer 3d --3d-shadow map",
-		common_args: "--pan 0,120",
-		max_pct_differ: 75.,
-		max_mae: 16.,
-	},
-	ParityCase {
-		name: "mangrove_impostor_vs_3d_pan_y",
-		a_args: "--renderer impostor",
-		b_args: "--renderer 3d --3d-shadow map",
-		common_args: "--pan 0,120",
-		max_pct_differ: 75.,
-		max_mae: 16.,
-	},
+	ParityCase { name: "mangrove_sprite_vs_3d_origin", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--pan 0,0", max_pct_differ: 75., max_mae: 16. },
+	ParityCase { name: "mangrove_sprite_vs_3d_pan_y", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--pan 0,120", max_pct_differ: 75., max_mae: 16. },
+	ParityCase { name: "mangrove_scatter_vs_3d_pan_y", a_args: "--renderer scatter", b_args: "--renderer 3d --3d-shadow map", common_args: "--pan 0,120", max_pct_differ: 75., max_mae: 16. },
+	ParityCase { name: "mangrove_impostor_vs_3d_pan_y", a_args: "--renderer impostor", b_args: "--renderer 3d --3d-shadow map", common_args: "--pan 0,120", max_pct_differ: 75., max_mae: 16. },
 	ParityCase {
 		name: "shrub_scatter_mesh_vs_sprite",
 		a_args: "--renderer scatter --impostor-shading mesh",
@@ -177,14 +135,7 @@ const PARITY_CASES: &[ParityCase] = &[
 		max_pct_differ: 30.,
 		max_mae: 5.,
 	},
-	ParityCase {
-		name: "shrub_sprite_vs_3d_zoom_out",
-		a_args: "--renderer sprite",
-		b_args: "--renderer 3d --3d-shadow map",
-		common_args: "--shrub-world --zoom 0.25",
-		max_pct_differ: 3.,
-		max_mae: 1.,
-	},
+	ParityCase { name: "shrub_sprite_vs_3d_zoom_out", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--shrub-world --zoom 0.25", max_pct_differ: 3., max_mae: 1. },
 	ParityCase {
 		name: "acacia_scatter_mesh_vs_sprite_zoom_out",
 		a_args: "--renderer scatter --impostor-shading mesh",
@@ -203,9 +154,7 @@ fn check_baked_assets(repo_root: &Path) -> Result<usize, String> {
 
 	let mut tile_dirs: Vec<PathBuf> = Vec::new();
 	for entry in std::fs::read_dir(&baked_root).map_err(|e| format!("Failed to read {}: {e}", baked_root.display()))? {
-		let path = entry
-			.map_err(|e| format!("Failed to read entry in {}: {e}", baked_root.display()))?
-			.path();
+		let path = entry.map_err(|e| format!("Failed to read entry in {}: {e}", baked_root.display()))?.path();
 		if !path.is_dir() {
 			continue;
 		}
@@ -231,17 +180,11 @@ fn check_baked_assets(repo_root: &Path) -> Result<usize, String> {
 		for meta_name in ["pitch", "sun_elev", "height_scale"] {
 			let p = dir.join(meta_name);
 			let txt = std::fs::read_to_string(&p).map_err(|e| format!("Missing/unreadable {}: {e}", p.display()))?;
-			txt.trim()
-				.parse::<f32>()
-				.map_err(|e| format!("Invalid float in {}: {e}", p.display()))?;
+			txt.trim().parse::<f32>().map_err(|e| format!("Invalid float in {}: {e}", p.display()))?;
 		}
 
 		for yaw in (0..=300).step_by(60) {
-			let mut ktx2_files = vec![
-				format!("{yaw}_albedo.ktx2"),
-				format!("{yaw}_normal.ktx2"),
-				format!("{yaw}_height.ktx2"),
-			];
+			let mut ktx2_files = vec![format!("{yaw}_albedo.ktx2"), format!("{yaw}_normal.ktx2"), format!("{yaw}_height.ktx2")];
 			for sun_rel in 0..6 {
 				ktx2_files.push(format!("{yaw}_shadow_{sun_rel}.ktx2"));
 			}
@@ -255,10 +198,7 @@ fn check_baked_assets(repo_root: &Path) -> Result<usize, String> {
 				let expected_levels = (w.max(h).ilog2() + 1).min(7);
 				let levels = reader.header().level_count;
 				if levels != expected_levels {
-					return Err(format!(
-						"{}: expected {expected_levels} mip levels ({w}x{h}), found {levels}",
-						p.display()
-					));
+					return Err(format!("{}: expected {expected_levels} mip levels ({w}x{h}), found {levels}", p.display()));
 				}
 				checked_files += 1;
 			}
@@ -282,14 +222,7 @@ fn check_baked_assets(repo_root: &Path) -> Result<usize, String> {
 }
 
 /// Always disable close-zoom auto-switching to 3D in E2E renders so each mode is tested directly.
-fn run_e2e_render(
-	bin_path: &Path,
-	extra_args: &[String],
-	common_args: &[String],
-	resolution: &str,
-	out_path: &Path,
-	quiet: bool,
-) -> Result<(), String> {
+fn run_e2e_render(bin_path: &Path, extra_args: &[String], common_args: &[String], resolution: &str, out_path: &Path, quiet: bool) -> Result<(), String> {
 	let mut with_flag = Vec::with_capacity(common_args.len() + 2);
 	with_flag.push("--3d-tile-px".to_string());
 	with_flag.push("0".to_string());
@@ -311,10 +244,8 @@ fn check_pan_direction_mode(bin_path: &Path, args: &E2eArgs, mode_name: &str, mo
 	let img_b = load_rgb(&b_path)?;
 	let height = img_a.height() as f64;
 	let expected_shift = 120. * (height / 2400.);
-	let (_, cy_a, count_a) =
-		foreground_centroid(&img_a).ok_or_else(|| format!("pan_direction_{mode_name}: no foreground pixels in pan 0,0"))?;
-	let (_, cy_b, count_b) =
-		foreground_centroid(&img_b).ok_or_else(|| format!("pan_direction_{mode_name}: no foreground pixels in pan 0,120"))?;
+	let (_, cy_a, count_a) = foreground_centroid(&img_a).ok_or_else(|| format!("pan_direction_{mode_name}: no foreground pixels in pan 0,0"))?;
+	let (_, cy_b, count_b) = foreground_centroid(&img_b).ok_or_else(|| format!("pan_direction_{mode_name}: no foreground pixels in pan 0,120"))?;
 	let dy = cy_b - cy_a;
 
 	if (dy + expected_shift).abs() > 2.5 {
@@ -339,14 +270,7 @@ fn check_upright_and_culling(bin_path: &Path, args: &E2eArgs) -> Result<(), Stri
 	std::fs::create_dir_all(&case_dir).map_err(|e| format!("Failed to create {}: {e}", case_dir.display()))?;
 	let out_path = case_dir.join("3d_albedo.png");
 
-	run_e2e_render(
-		bin_path,
-		&split_args("--renderer 3d --3d-shadow map --lighting albedo --debug-world --pan 0,0"),
-		&[],
-		&args.resolution,
-		&out_path,
-		true,
-	)?;
+	run_e2e_render(bin_path, &split_args("--renderer 3d --3d-shadow map --lighting albedo --debug-world --pan 0,0"), &[], &args.resolution, &out_path, true)?;
 
 	let img = load_rgb(&out_path)?;
 	let (w, h) = img.dimensions();
@@ -394,27 +318,18 @@ fn check_upright_and_culling(bin_path: &Path, args: &E2eArgs) -> Result<(), Stri
 		));
 	}
 	if orange_cnt == 0 {
-		return Err(format!(
-			"upright_and_culling (upright) failed: no orange pillar tip found in {} (image: {})",
-			"east_pillar ROI",
-			out_path.display()
-		));
+		return Err(format!("upright_and_culling (upright) failed: no orange pillar tip found in {} (image: {})", "east_pillar ROI", out_path.display()));
 	}
 	let orange_mean_y = orange_sum_y / orange_cnt as f64;
 	let blue_mean_y = blue_sum_y / blue_front as f64;
 	if orange_mean_y >= blue_mean_y {
-		return Err(format!(
-			"upright_and_culling (upright) failed: orange tip (y={orange_mean_y:.1}) should be above blue base/wall (y={blue_mean_y:.1}) (image: {})",
-			out_path.display()
-		));
+		return Err(format!("upright_and_culling (upright) failed: orange tip (y={orange_mean_y:.1}) should be above blue base/wall (y={blue_mean_y:.1}) (image: {})", out_path.display()));
 	}
 
 	if !args.keep_artifacts {
 		let _ = std::fs::remove_dir_all(&case_dir);
 	}
-	println!(
-		"[PASS] upright_and_culling (blue_front={blue_front}, yellow_back={yellow_back}, tip_y={orange_mean_y:.1} < wall_y={blue_mean_y:.1})"
-	);
+	println!("[PASS] upright_and_culling (blue_front={blue_front}, yellow_back={yellow_back}, tip_y={orange_mean_y:.1} < wall_y={blue_mean_y:.1})");
 	Ok(())
 }
 
@@ -469,11 +384,7 @@ pub fn run(args: E2eArgs, repo_root: &Path) -> Result<(), String> {
 
 	if !args.skip_cargo_test {
 		println!("== Tier 1: cargo test ==");
-		let status = Command::new("cargo")
-			.args(["test", "-p", "iso-hex-renderer"])
-			.current_dir(repo_root)
-			.status()
-			.map_err(|e| format!("Failed to invoke cargo test: {e}"))?;
+		let status = Command::new("cargo").args(["test", "-p", "iso-hex-renderer"]).current_dir(repo_root).status().map_err(|e| format!("Failed to invoke cargo test: {e}"))?;
 		if !status.success() {
 			failures.push(format!("cargo test failed with {status}"));
 		}
@@ -510,12 +421,7 @@ pub fn run(args: E2eArgs, repo_root: &Path) -> Result<(), String> {
 		let bin_path = ensure_release_binary(repo_root, args.no_build)?;
 		let filter = args.filter.as_deref();
 
-		for (mode_name, mode_flags) in [
-			("sprite", "--renderer sprite"),
-			("3d", "--renderer 3d --3d-shadow map"),
-			("impostor", "--renderer impostor"),
-			("scatter", "--renderer scatter"),
-		] {
+		for (mode_name, mode_flags) in [("sprite", "--renderer sprite"), ("3d", "--renderer 3d --3d-shadow map"), ("impostor", "--renderer impostor"), ("scatter", "--renderer scatter")] {
 			let check_name = format!("pan_direction_{mode_name}");
 			if filter.is_none_or(|f| check_name.contains(f)) {
 				if let Err(e) = check_pan_direction_mode(&bin_path, &args, mode_name, mode_flags) {
@@ -535,11 +441,7 @@ pub fn run(args: E2eArgs, repo_root: &Path) -> Result<(), String> {
 		// At zoom=6, the radius=1 waterworld covers the frame and its 4 inner tile
 		// triple-junctions lie well inside the central ROI.
 		for &(name, cli, roi) in &[
-			(
-				"waterworld_closeup_3d",
-				"--renderer 3d --3d-shadow map --water-world --zoom 6",
-				(0.10, 0.90, 0.15, 0.85),
-			),
+			("waterworld_closeup_3d", "--renderer 3d --3d-shadow map --water-world --zoom 6", (0.10, 0.90, 0.15, 0.85)),
 			("land_closeup_3d", "--renderer 3d --zoom 16 --pan 400,-200", (0., 1., 0., 1.)),
 		] {
 			if filter.is_none_or(|f| name.contains(f)) {
@@ -576,15 +478,7 @@ pub fn run(args: E2eArgs, repo_root: &Path) -> Result<(), String> {
 					if stats.pct_differ > case.max_pct_differ || stats.mae > case.max_mae {
 						let preview = case_dir.join("preview.png");
 						let _ = save_preview(&img_a, &img_b, 480, &preview);
-						let msg = format!(
-							"{}: diff={:.2}% (limit {:.2}%), mae={:.2} (limit {:.2}); preview: {}",
-							case.name,
-							stats.pct_differ,
-							case.max_pct_differ,
-							stats.mae,
-							case.max_mae,
-							preview.display()
-						);
+						let msg = format!("{}: diff={:.2}% (limit {:.2}%), mae={:.2} (limit {:.2}); preview: {}", case.name, stats.pct_differ, case.max_pct_differ, stats.mae, case.max_mae, preview.display());
 						eprintln!("[FAIL] {msg}");
 						failures.push(msg);
 					} else {

@@ -3,10 +3,7 @@ mod paint;
 use std::{f32::consts::FRAC_PI_3, path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant}};
 
 use ui::{Event, EventContext, Result, Widget, int2, size, vulkan::{BufferUsage, Commands, Context, Image, ImageCreateInfo, ImageType, ImageUsage, ImageView, default}};
-use vulkano::{
-	buffer::{Buffer, BufferCreateInfo}, command_buffer::{AutoCommandBufferBuilder, CommandBufferUsage, CopyImageToBufferInfo}, memory::allocator::{AllocationCreateInfo, MemoryTypeFilter},
-	sync::{self, GpuFuture},
-};
+use vulkano::{buffer::{Buffer, BufferCreateInfo}, command_buffer::{AutoCommandBufferBuilder, CommandBufferUsage, CopyImageToBufferInfo}, memory::allocator::{AllocationCreateInfo, MemoryTypeFilter}, sync::{self, GpuFuture}};
 
 use crate::{
 	cli::AppConfig, modes::{ImpostorShadingMode, LightingMode, RendererMode, Shadow3dMode}, renderer::{HexRenderer, ShadowCasterInstance, TileMeta, mesh3d::{Mesh3dCell, Mesh3dRenderer}},
@@ -67,9 +64,7 @@ fn normalize3(v: [f32; 3]) -> [f32; 3] {
 	[v[0] / len, v[1] / len, v[2] / len]
 }
 
-fn resolve_effective_renderer_mode(base_mode: RendererMode, tile_px: f32, close_3d_tile_px: f32) -> RendererMode {
-	if close_3d_tile_px > 0. && tile_px >= close_3d_tile_px { RendererMode::Mesh3d } else { base_mode }
-}
+fn resolve_effective_renderer_mode(base_mode: RendererMode, tile_px: f32, close_3d_tile_px: f32) -> RendererMode { if close_3d_tile_px > 0. && tile_px >= close_3d_tile_px { RendererMode::Mesh3d } else { base_mode } }
 
 pub struct App {
 	renderer: HexRenderer,
@@ -112,21 +107,9 @@ impl App {
 		let props = context.device.physical_device().properties();
 		println!("Using GPU: {} ({:?})", props.device_name, props.device_type);
 		let renderer = HexRenderer::new(context, commands, Path::new("assets/baked"))?;
-		let mesh3d_renderer = if cfg.renderer_mode == RendererMode::Mesh3d && !cfg.source_3d {
-			Some(Mesh3dRenderer::new(context, commands, Path::new("assets"))?)
-		} else {
-			None
-		};
-		let source_3d_renderer = if cfg.renderer_mode == RendererMode::Mesh3d && cfg.source_3d {
-			Some(Mesh3dRenderer::new_source(context, commands, Path::new("assets"))?)
-		} else {
-			None
-		};
-		let impostor_renderer = if matches!(cfg.renderer_mode, RendererMode::Impostor3d | RendererMode::Scatter) {
-			Some(Mesh3dRenderer::new_impostors(context, commands, Path::new("assets"))?)
-		} else {
-			None
-		};
+		let mesh3d_renderer = if cfg.renderer_mode == RendererMode::Mesh3d && !cfg.source_3d { Some(Mesh3dRenderer::new(context, commands, Path::new("assets"))?) } else { None };
+		let source_3d_renderer = if cfg.renderer_mode == RendererMode::Mesh3d && cfg.source_3d { Some(Mesh3dRenderer::new_source(context, commands, Path::new("assets"))?) } else { None };
+		let impostor_renderer = if matches!(cfg.renderer_mode, RendererMode::Impostor3d | RendererMode::Scatter) { Some(Mesh3dRenderer::new_impostors(context, commands, Path::new("assets"))?) } else { None };
 		let world_params_path = PathBuf::from(DEFAULT_WORLD_PARAMS_PATH);
 		let params = ProceduralParams::load_or_default(&world_params_path);
 		let mut mangrove_world = ProceduralWorld::with_params(params);
@@ -220,12 +203,7 @@ impl App {
 			self.view_yaw_index = nearest_step.rem_euclid(6) as usize;
 			let to_angle = (nearest_step as f32) * FRAC_PI_3;
 			if !self.rotating && (cur_angle - to_angle).abs() > 1e-4 {
-				self.yaw_transition = Some(YawTransition {
-					from_angle: cur_angle,
-					to_angle,
-					start_time: now,
-					duration: Duration::from_millis(180),
-				});
+				self.yaw_transition = Some(YawTransition { from_angle: cur_angle, to_angle, start_time: now, duration: Duration::from_millis(180) });
 			} else {
 				self.yaw_transition = None;
 			}
@@ -267,47 +245,25 @@ impl App {
 		}
 	}
 
-	pub(super) fn build_proj_mesh_cells(
-		renderer: &mut HexRenderer,
-		cells: &[HexCell],
-		context: &Context,
-		commands: &mut Commands,
-		yaw_a_idx: usize,
-		yaw_b_idx: usize,
-		use_proj: bool,
-	) -> Result<Vec<Mesh3dCell>> {
+	pub(super) fn build_proj_mesh_cells(renderer: &mut HexRenderer, cells: &[HexCell], context: &Context, commands: &mut Commands, yaw_a_idx: usize, yaw_b_idx: usize, use_proj: bool) -> Result<Vec<Mesh3dCell>> {
 		let sqrt3 = 3f32.sqrt();
 		let mut mesh_cells = Vec::with_capacity(cells.len());
 		for c in cells {
 			let (tex_a_albedo, tex_a_height, tex_a_shadow, rect_a, tex_b_albedo, tex_b_height, tex_b_shadow, rect_b) = if use_proj {
 				let sun_rel = c.yaw_index % 6;
 				let a = renderer.ensure_sprite_textures(context, commands, c.variant_index, (c.yaw_index + yaw_a_idx) % 6, sun_rel)?;
-				let b = if yaw_b_idx == yaw_a_idx {
-					a
-				} else {
-					renderer.ensure_sprite_textures(context, commands, c.variant_index, (c.yaw_index + yaw_b_idx) % 6, sun_rel)?
-				};
+				let b = if yaw_b_idx == yaw_a_idx { a } else { renderer.ensure_sprite_textures(context, commands, c.variant_index, (c.yaw_index + yaw_b_idx) % 6, sun_rel)? };
 				let ppw_a = a.meta.base_resolution.max(1) as f32 / sqrt3;
 				let ppw_b = b.meta.base_resolution.max(1) as f32 / sqrt3;
 				(
 					a.albedo_id,
 					a.height_id,
 					a.shadow_id,
-					[
-						a.meta.width as f32 / ppw_a,
-						a.meta.height as f32 / ppw_a,
-						a.meta.center_offset_px[0] / ppw_a,
-						a.meta.center_offset_px[1] / ppw_a,
-					],
+					[a.meta.width as f32 / ppw_a, a.meta.height as f32 / ppw_a, a.meta.center_offset_px[0] / ppw_a, a.meta.center_offset_px[1] / ppw_a],
 					b.albedo_id,
 					b.height_id,
 					b.shadow_id,
-					[
-						b.meta.width as f32 / ppw_b,
-						b.meta.height as f32 / ppw_b,
-						b.meta.center_offset_px[0] / ppw_b,
-						b.meta.center_offset_px[1] / ppw_b,
-					],
+					[b.meta.width as f32 / ppw_b, b.meta.height as f32 / ppw_b, b.meta.center_offset_px[0] / ppw_b, b.meta.center_offset_px[1] / ppw_b],
 				)
 			} else {
 				(0, 0, 0, [1., 1., 0., 0.], 0, 0, 0, [1., 1., 0., 0.])
@@ -343,14 +299,7 @@ impl App {
 		}
 	}
 
-	pub(super) fn build_shadow_casters(
-		renderer: &mut HexRenderer,
-		cells: &[HexCell],
-		context: &Context,
-		commands: &mut Commands,
-		view_angle: f32,
-		sin_sun_elev: f32,
-	) -> Result<Vec<ShadowCasterInstance>> {
+	pub(super) fn build_shadow_casters(renderer: &mut HexRenderer, cells: &[HexCell], context: &Context, commands: &mut Commands, view_angle: f32, sin_sun_elev: f32) -> Result<Vec<ShadowCasterInstance>> {
 		let (sin_v, cos_v) = view_angle.sin_cos();
 		let mut casters = Vec::with_capacity(cells.len());
 		for cell in cells {
@@ -360,14 +309,7 @@ impl App {
 			let wz = wx0 * sin_v + wz0 * cos_v;
 			let sun_rel = cell.yaw_index % 6;
 			let (caster_tex_id, sun_meta) = renderer.ensure_sun_caster(context, commands, cell.variant_index, sun_rel)?;
-			casters.push(Self::make_shadow_caster(
-				[wx, cell.world_pos[1], wz],
-				cell.caster_height,
-				caster_tex_id,
-				&sun_meta,
-				view_angle,
-				sin_sun_elev,
-			));
+			casters.push(Self::make_shadow_caster([wx, cell.world_pos[1], wz], cell.caster_height, caster_tex_id, &sun_meta, view_angle, sin_sun_elev));
 		}
 		Ok(casters)
 	}
@@ -403,12 +345,7 @@ impl App {
 			};
 			let to_angle = base_target + (delta_steps as f32) * FRAC_PI_3;
 			self.free_yaw = to_angle;
-			self.yaw_transition = Some(YawTransition {
-				from_angle,
-				to_angle,
-				start_time: now,
-				duration: Duration::from_millis(240),
-			});
+			self.yaw_transition = Some(YawTransition { from_angle, to_angle, start_time: now, duration: Duration::from_millis(240) });
 			return;
 		}
 		let base_target = match &self.yaw_transition {
@@ -417,12 +354,7 @@ impl App {
 		};
 		let to_angle = base_target + (delta_steps as f32) * FRAC_PI_3;
 		self.view_yaw_index = (self.view_yaw_index as isize + delta_steps).rem_euclid(6) as usize;
-		self.yaw_transition = Some(YawTransition {
-			from_angle,
-			to_angle,
-			start_time: now,
-			duration: Duration::from_millis(240),
-		});
+		self.yaw_transition = Some(YawTransition { from_angle, to_angle, start_time: now, duration: Duration::from_millis(240) });
 	}
 
 	/// Render the current view offscreen and save it as an RGBA PNG.
@@ -431,13 +363,7 @@ impl App {
 		let height = size.y;
 		let target_image = Image::new(
 			&context.memory_allocator,
-			&ImageCreateInfo {
-				image_type: ImageType::Dim2d,
-				format: context.format,
-				extent: [width, height, 1],
-				usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::TRANSFER_SRC,
-				..default()
-			},
+			&ImageCreateInfo { image_type: ImageType::Dim2d, format: context.format, extent: [width, height, 1], usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::TRANSFER_SRC, ..default() },
 			&default(),
 		)?;
 		let target_view = ImageView::new_default(&target_image)?;
@@ -446,24 +372,15 @@ impl App {
 
 		let readback = Buffer::new_slice::<u8>(
 			&context.memory_allocator,
-			&BufferCreateInfo {
-				usage: BufferUsage::TRANSFER_DST,
-				..default()
-			},
-			&AllocationCreateInfo {
-				memory_type_filter: MemoryTypeFilter::PREFER_HOST | MemoryTypeFilter::HOST_RANDOM_ACCESS,
-				..default()
-			},
+			&BufferCreateInfo { usage: BufferUsage::TRANSFER_DST, ..default() },
+			&AllocationCreateInfo { memory_type_filter: MemoryTypeFilter::PREFER_HOST | MemoryTypeFilter::HOST_RANDOM_ACCESS, ..default() },
 			(width * height * 4) as u64,
 		)?;
 
 		commands.copy_image_to_buffer(CopyImageToBufferInfo::new(target_image, readback.clone()))?;
 
 		let cmd_buf = commands.build()?;
-		sync::now(context.device.clone())
-			.then_execute(context.queue.clone(), cmd_buf)?
-			.then_signal_fence_and_flush()?
-			.wait(None)?;
+		sync::now(context.device.clone()).then_execute(context.queue.clone(), cmd_buf)?.then_signal_fence_and_flush()?.wait(None)?;
 
 		let bgra = readback.read()?;
 		let mut rgba = Vec::with_capacity((width * height * 4) as usize);
@@ -532,12 +449,7 @@ impl Widget for App {
 						let nearest_step = (self.drag_angle / FRAC_PI_3).round() as isize;
 						self.view_yaw_index = nearest_step.rem_euclid(6) as usize;
 						let to_angle = (nearest_step as f32) * FRAC_PI_3;
-						self.yaw_transition = Some(YawTransition {
-							from_angle: self.drag_angle,
-							to_angle,
-							start_time: now,
-							duration: Duration::from_millis(180),
-						});
+						self.yaw_transition = Some(YawTransition { from_angle: self.drag_angle, to_angle, start_time: now, duration: Duration::from_millis(180) });
 					}
 					Ok(true)
 				} else {
@@ -547,10 +459,7 @@ impl Widget for App {
 			Event::Motion { position, .. } if self.dragging || self.rotating => {
 				if let Some(prev) = self.last_pointer {
 					if self.dragging {
-						let delta = [
-							-(position.x - prev.x) as f32 / (viewport_scale * self.zoom),
-							-(position.y - prev.y) as f32 / (viewport_scale * self.zoom),
-						];
+						let delta = [-(position.x - prev.x) as f32 / (viewport_scale * self.zoom), -(position.y - prev.y) as f32 / (viewport_scale * self.zoom)];
 						let base_delta = rotate_iso(delta, -view_angle, sin_pitch);
 						self.camera_offset[0] += base_delta[0];
 						self.camera_offset[1] += base_delta[1];
@@ -665,12 +574,7 @@ mod tests {
 	#[test]
 	fn yaw_transition_interpolates_and_clamps() {
 		let start = Instant::now();
-		let tr = YawTransition {
-			from_angle: 0.,
-			to_angle: FRAC_PI_3,
-			start_time: start,
-			duration: Duration::from_millis(200),
-		};
+		let tr = YawTransition { from_angle: 0., to_angle: FRAC_PI_3, start_time: start, duration: Duration::from_millis(200) };
 		assert!((tr.current_angle(start) - 0.).abs() < 1e-6);
 		assert!((tr.current_angle(start + Duration::from_millis(100)) - FRAC_PI_3 * 0.5).abs() < 1e-5);
 		assert!((tr.current_angle(start + Duration::from_millis(200)) - FRAC_PI_3).abs() < 1e-6);

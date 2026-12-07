@@ -1,6 +1,6 @@
+use std::{f64::consts::FRAC_PI_3, path::{Path, PathBuf}};
+
 use clap::Args;
-use std::f64::consts::FRAC_PI_3;
-use std::path::{Path, PathBuf};
 
 use crate::glb::GlbDoc;
 
@@ -105,35 +105,16 @@ fn discover_tiles(directory: &Path) -> Vec<TileSpec> {
 		let mask = CANONICAL_MASKS[i];
 		let tile_path = directory.join(format!("tile_{vname}.glb"));
 		if tile_path.is_file() {
-			specs.push(TileSpec {
-				path: tile_path,
-				family: Family::Tile,
-				mask,
-				water_mask: 0,
-			});
+			specs.push(TileSpec { path: tile_path, family: Family::Tile, mask, water_mask: 0 });
 		}
-		let dense_path = if i == 0 {
-			directory.join("dense_00_none.glb")
-		} else {
-			directory.join(format!("dense_trans_{vname}.glb"))
-		};
+		let dense_path = if i == 0 { directory.join("dense_00_none.glb") } else { directory.join(format!("dense_trans_{vname}.glb")) };
 		if dense_path.is_file() {
-			specs.push(TileSpec {
-				path: dense_path,
-				family: Family::Dense,
-				mask: 0,
-				water_mask: 0,
-			});
+			specs.push(TileSpec { path: dense_path, family: Family::Dense, mask: 0, water_mask: 0 });
 		}
 		if i > 0 {
 			let coast_path = directory.join(format!("coast_{vname}.glb"));
 			if coast_path.is_file() {
-				specs.push(TileSpec {
-					path: coast_path,
-					family: Family::Coast,
-					mask,
-					water_mask: mask,
-				});
+				specs.push(TileSpec { path: coast_path, family: Family::Coast, mask, water_mask: mask });
 			}
 		}
 	}
@@ -149,39 +130,18 @@ fn discover_tiles(directory: &Path) -> Vec<TileSpec> {
 	] {
 		let mouth_path = directory.join(format!("{mname}.glb"));
 		if mouth_path.is_file() {
-			specs.push(TileSpec {
-				path: mouth_path,
-				family: Family::Mouth,
-				mask: 0b00_1000,
-				water_mask,
-			});
+			specs.push(TileSpec { path: mouth_path, family: Family::Mouth, mask: 0b00_1000, water_mask });
 		}
 	}
-	for (rname, rmask) in [
-		("river_01_straight", 9u8),
-		("river_02_bend120", 5u8),
-		("river_03_bend60", 3u8),
-		("river_04_confluence", 42u8),
-		("river_05_headwater", 1u8),
-	] {
+	for (rname, rmask) in [("river_01_straight", 9u8), ("river_02_bend120", 5u8), ("river_03_bend60", 3u8), ("river_04_confluence", 42u8), ("river_05_headwater", 1u8)] {
 		let r_path = directory.join(format!("{rname}.glb"));
 		if r_path.is_file() {
-			specs.push(TileSpec {
-				path: r_path,
-				family: Family::Tile,
-				mask: rmask,
-				water_mask: 0,
-			});
+			specs.push(TileSpec { path: r_path, family: Family::Tile, mask: rmask, water_mask: 0 });
 		}
 	}
 	let water_path = directory.join("water_00_open.glb");
 	if water_path.is_file() {
-		specs.push(TileSpec {
-			path: water_path,
-			family: Family::Water,
-			mask: 0b111111,
-			water_mask: 0b111111,
-		});
+		specs.push(TileSpec { path: water_path, family: Family::Water, mask: 0b111111, water_mask: 0b111111 });
 	}
 	for (dname, edge_mask, vert_mask) in [
 		("db_01_full_water", 63u8, 63u8),
@@ -260,16 +220,7 @@ fn discover_tiles(directory: &Path) -> Vec<TileSpec> {
 	] {
 		let db_path = directory.join(format!("{dname}.glb"));
 		if db_path.is_file() {
-			specs.push(TileSpec {
-				path: db_path,
-				family: if edge_mask == 63 && vert_mask == 63 {
-					Family::Water
-				} else {
-					Family::DualBlob
-				},
-				mask: edge_mask,
-				water_mask: vert_mask,
-			});
+			specs.push(TileSpec { path: db_path, family: if edge_mask == 63 && vert_mask == 63 { Family::Water } else { Family::DualBlob }, mask: edge_mask, water_mask: vert_mask });
 		}
 	}
 	specs
@@ -285,11 +236,7 @@ struct ReceiverMesh {
 
 fn linear_to_srgb(c: f32) -> f32 {
 	let c = c.clamp(0., 1.);
-	if c <= 0.0031308 {
-		c * 12.92
-	} else {
-		1.055 * c.powf(1. / 2.4) - 0.055
-	}
+	if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1. / 2.4) - 0.055 }
 }
 
 fn read_prim_srgb_colors(doc: &GlbDoc, prim: &serde_json::Value, verts_len: usize) -> Result<Option<Vec<[f32; 3]>>, String> {
@@ -312,11 +259,7 @@ fn read_prim_srgb_colors(doc: &GlbDoc, prim: &serde_json::Value, verts_len: usiz
 	}
 	if let Some(col_acc) = attrs.and_then(|a| a.get("COLOR_0")).and_then(|v| v.as_u64()) {
 		let cols = doc.read_color0_rgb(col_acc as usize)?;
-		return Ok(Some(
-			cols.into_iter()
-				.map(|c| [linear_to_srgb(c[0]), linear_to_srgb(c[1]), linear_to_srgb(c[2])])
-				.collect(),
-		));
+		return Ok(Some(cols.into_iter().map(|c| [linear_to_srgb(c[0]), linear_to_srgb(c[1]), linear_to_srgb(c[2])]).collect()));
 	}
 	Ok(None)
 }
@@ -338,12 +281,7 @@ fn load_receiver_mesh(path: &Path) -> Result<ReceiverMesh, String> {
 			continue;
 		};
 		for prim in prims {
-			let mat_name = prim
-				.get("material")
-				.and_then(|v| v.as_u64())
-				.and_then(|i| mats.get(i as usize))
-				.and_then(|m| m.get("name"))
-				.and_then(|n| n.as_str());
+			let mat_name = prim.get("material").and_then(|v| v.as_u64()).and_then(|i| mats.get(i as usize)).and_then(|m| m.get("name")).and_then(|n| n.as_str());
 			let kind = match mat_name {
 				Some("receiver_ground") => 0,
 				Some("receiver_water") => 1,
@@ -351,10 +289,7 @@ fn load_receiver_mesh(path: &Path) -> Result<ReceiverMesh, String> {
 				_ => continue,
 			};
 			let attrs = prim.get("attributes");
-			let pos_acc = attrs
-				.and_then(|a| a.get("POSITION"))
-				.and_then(|v| v.as_u64())
-				.ok_or_else(|| format!("{}: primitive missing POSITION", path.display()))? as usize;
+			let pos_acc = attrs.and_then(|a| a.get("POSITION")).and_then(|v| v.as_u64()).ok_or_else(|| format!("{}: primitive missing POSITION", path.display()))? as usize;
 			let verts = doc.read_vec3_f32(pos_acc)?;
 			if kind == 2 {
 				for v in &verts {
@@ -371,30 +306,16 @@ fn load_receiver_mesh(path: &Path) -> Result<ReceiverMesh, String> {
 				}
 			}
 			let target = if kind == 0 { &mut ground } else { &mut water };
-			let idxs = if let Some(idx_acc) = prim.get("indices").and_then(|v| v.as_u64()) {
-				doc.read_indices(idx_acc as usize)?
-			} else {
-				(0..verts.len() as u32).collect()
-			};
+			let idxs = if let Some(idx_acc) = prim.get("indices").and_then(|v| v.as_u64()) { doc.read_indices(idx_acc as usize)? } else { (0..verts.len() as u32).collect() };
 			for tri in idxs.chunks_exact(3) {
 				let a = verts[tri[0] as usize];
 				let b = verts[tri[1] as usize];
 				let c = verts[tri[2] as usize];
-				target.push([[a[0] as f64, a[1] as f64, a[2] as f64], [b[0] as f64, b[1] as f64, b[2] as f64], [
-					c[0] as f64,
-					c[1] as f64,
-					c[2] as f64,
-				]]);
+				target.push([[a[0] as f64, a[1] as f64, a[2] as f64], [b[0] as f64, b[1] as f64, b[2] as f64], [c[0] as f64, c[1] as f64, c[2] as f64]]);
 			}
 		}
 	}
-	Ok(ReceiverMesh {
-		ground,
-		water,
-		ground_verts,
-		water_verts,
-		skirt_verts,
-	})
+	Ok(ReceiverMesh { ground, water, ground_verts, water_verts, skirt_verts })
 }
 
 fn extract_edge_segments(tris: &[Tri], edge_idx: usize, boundary_eps: f64) -> Vec<(f64, f64, f64, f64)> {
@@ -474,14 +395,9 @@ fn check_edge_colors(colors: &[(String, usize, [f32; 3])], label: &str, tol: f32
 		return;
 	};
 	for (name, e, col) in colors {
-		let diff = (col[0] - ref_col[0])
-			.abs()
-			.max((col[1] - ref_col[1]).abs())
-			.max((col[2] - ref_col[2]).abs());
+		let diff = (col[0] - ref_col[0]).abs().max((col[1] - ref_col[1]).abs()).max((col[2] - ref_col[2]).abs());
 		if diff > tol {
-			errors.push(format!(
-				"{name} edge {e}: {label} color mismatch vs {ref_name} edge {ref_e} (max_diff={diff:.4} > {tol})"
-			));
+			errors.push(format!("{name} edge {e}: {label} color mismatch vs {ref_name} edge {ref_e} (max_diff={diff:.4} > {tol})"));
 		}
 	}
 }
@@ -535,13 +451,7 @@ fn check_interior_coverage(tris: &[Tri], mat_name: &str, tile_name: &str, margin
 			if hex_d > max_a {
 				continue;
 			}
-			let covered = boxes.iter().any(|&(min_x, max_x, min_z, max_z, tri)| {
-				px >= min_x - 1e-4
-					&& px <= max_x + 1e-4
-					&& pz >= min_z - 1e-4
-					&& pz <= max_z + 1e-4
-					&& point_in_tri_xz(px, pz, tri, 1e-4)
-			});
+			let covered = boxes.iter().any(|&(min_x, max_x, min_z, max_z, tri)| px >= min_x - 1e-4 && px <= max_x + 1e-4 && pz >= min_z - 1e-4 && pz <= max_z + 1e-4 && point_in_tri_xz(px, pz, tri, 1e-4));
 			if !covered {
 				uncovered += 1;
 				if first_hole.is_none() {
@@ -552,9 +462,7 @@ fn check_interior_coverage(tris: &[Tri], mat_name: &str, tile_name: &str, margin
 	}
 
 	if let Some((hx, hz)) = first_hole {
-		errors.push(format!(
-			"{tile_name} ({mat_name}): {uncovered} interior hole sample(s) (first at x={hx:.3}, z={hz:.3})"
-		));
+		errors.push(format!("{tile_name} ({mat_name}): {uncovered} interior hole sample(s) (first at x={hx:.3}, z={hz:.3})"));
 	}
 }
 
@@ -566,9 +474,7 @@ fn check_overhang(tris: &[Tri], mat_name: &str, tile_name: &str, boundary_eps: f
 				let (nx, nz, _, _) = edge_vector(e);
 				let u = v[0] * nx + v[2] * nz;
 				if u > max_u {
-					errors.push(format!(
-						"{tile_name} ({mat_name}): vertex protrudes past edge {e} (u={u:.5} > {max_u:.5})"
-					));
+					errors.push(format!("{tile_name} ({mat_name}): vertex protrudes past edge {e} (u={u:.5} > {max_u:.5})"));
 					return;
 				}
 			}
@@ -581,17 +487,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 	let span_tol = 0.20;
 	let specs = discover_tiles(directory);
 	if specs.is_empty() {
-		return Ok(SeamReport {
-			directory: directory.to_path_buf(),
-			tiles_checked: 0,
-			land_edges: 0,
-			river_edges: 0,
-			coast_edges: 0,
-			water_edges: 0,
-			max_land_diff: 0.,
-			max_river_diff: 0.,
-			water_y_spread: 0.,
-		});
+		return Ok(SeamReport { directory: directory.to_path_buf(), tiles_checked: 0, land_edges: 0, river_edges: 0, coast_edges: 0, water_edges: 0, max_land_diff: 0., max_river_diff: 0., water_y_spread: 0. });
 	}
 
 	let hl = half_len();
@@ -658,15 +554,9 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 			let w_segs = extract_edge_segments(&w_tris, e, boundary_eps);
 			let is_river = ((spec.mask >> e) & 1) != 0 && matches!(spec.family, Family::Tile | Family::Mouth);
 			let is_dual_water = matches!(spec.family, Family::DualBlob) && ((spec.mask >> e) & 1) != 0;
-			let is_coast_water =
-				is_dual_water || (((spec.water_mask >> e) & 1) != 0 && matches!(spec.family, Family::Coast | Family::Mouth));
-			let is_dual_nick_land = (matches!(spec.family, Family::DualBlob)
-				&& !is_dual_water
-				&& ((((spec.water_mask >> ((e + 5) % 6)) & 1) != 0) || (((spec.water_mask >> e) & 1) != 0)))
-				|| (matches!(spec.family, Family::Mouth)
-					&& !is_river
-					&& !is_coast_water
-					&& ((((spec.water_mask >> ((e + 5) % 6)) & 1) != 0) || (((spec.water_mask >> ((e + 1) % 6)) & 1) != 0)));
+			let is_coast_water = is_dual_water || (((spec.water_mask >> e) & 1) != 0 && matches!(spec.family, Family::Coast | Family::Mouth));
+			let is_dual_nick_land = (matches!(spec.family, Family::DualBlob) && !is_dual_water && ((((spec.water_mask >> ((e + 5) % 6)) & 1) != 0) || (((spec.water_mask >> e) & 1) != 0)))
+				|| (matches!(spec.family, Family::Mouth) && !is_river && !is_coast_water && ((((spec.water_mask >> ((e + 5) % 6)) & 1) != 0) || (((spec.water_mask >> ((e + 1) % 6)) & 1) != 0)));
 
 			if is_dual_nick_land {
 				// Land edge with a water corner nick: midpoint stays at land height
@@ -675,9 +565,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 					let ref_mid = ref_land[ref_land.len() / 2];
 					let diff = (mid - ref_mid).abs();
 					if diff > land_tol {
-						errors.push(format!(
-							"{name} edge {e}: nicked land edge midpoint mismatch vs {ref_name} (diff={diff:.5} > {land_tol})"
-						));
+						errors.push(format!("{name} edge {e}: nicked land edge midpoint mismatch vs {ref_name} (diff={diff:.5} > {land_tol})"));
 					}
 				}
 			} else if !is_river && !is_coast_water {
@@ -747,16 +635,10 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 			if flat_span > land_tol {
 				errors.push(format!("{name} edge {e}: land edge not flat (span={flat_span:.5} > {land_tol})"));
 			}
-			let diff = vals
-				.iter()
-				.zip(ref_land.iter().rev())
-				.map(|(a, b)| (a - b).abs())
-				.fold(0f64, f64::max);
+			let diff = vals.iter().zip(ref_land.iter().rev()).map(|(a, b)| (a - b).abs()).fold(0f64, f64::max);
 			max_land_diff = max_land_diff.max(diff);
 			if diff > land_tol {
-				errors.push(format!(
-					"{name} edge {e}: land height mismatch vs {ref_name} edge {ref_e} (max_diff={diff:.5} > {land_tol})"
-				));
+				errors.push(format!("{name} edge {e}: land height mismatch vs {ref_name} edge {ref_e} (max_diff={diff:.5} > {land_tol})"));
 			}
 		}
 	}
@@ -769,9 +651,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 		water_y_spread = max_w - min_w;
 		mean_water_y = Some(0.5 * (max_w + min_w));
 		if water_y_spread > water_tol {
-			errors.push(format!(
-				"receiver_water height inconsistent across tiles (spread={water_y_spread:.5} > {water_tol})"
-			));
+			errors.push(format!("receiver_water height inconsistent across tiles (spread={water_y_spread:.5} > {water_tol})"));
 		}
 	}
 
@@ -782,9 +662,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 		let rw_spread = max_rw - min_rw;
 		mean_river_water_y = Some(0.5 * (max_rw + min_rw));
 		if rw_spread > water_tol {
-			errors.push(format!(
-				"river receiver_water height inconsistent across tiles (spread={rw_spread:.5} > {water_tol})"
-			));
+			errors.push(format!("river receiver_water height inconsistent across tiles (spread={rw_spread:.5} > {water_tol})"));
 		}
 	}
 
@@ -806,9 +684,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 				.map(|v| v[1])
 				.fold(f64::NEG_INFINITY, f64::max);
 			if max_rim_y > ly - 0.001 {
-				errors.push(format!(
-					"{name}: receiver_skirt rim vertex (y={max_rim_y:.4}) z-fights receiver_ground (land_y={ly:.4})"
-				));
+				errors.push(format!("{name}: receiver_skirt rim vertex (y={max_rim_y:.4}) z-fights receiver_ground (land_y={ly:.4})"));
 			}
 		}
 	}
@@ -820,31 +696,21 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 	let mut max_river_diff = 0f64;
 	if let Some((ref_name, ref_e, ref_river)) = river_profiles.first() {
 		for (name, e, vals) in &river_profiles {
-			let diff = vals
-				.iter()
-				.zip(ref_river.iter().rev())
-				.map(|(a, b)| (a - b).abs())
-				.fold(0f64, f64::max);
+			let diff = vals.iter().zip(ref_river.iter().rev()).map(|(a, b)| (a - b).abs()).fold(0f64, f64::max);
 			max_river_diff = max_river_diff.max(diff);
 			if diff > river_tol {
-				errors.push(format!(
-					"{name} edge {e}: river profile mismatch vs {ref_name} edge {ref_e} (max_diff={diff:.5} > {river_tol})"
-				));
+				errors.push(format!("{name} edge {e}: river profile mismatch vs {ref_name} edge {ref_e} (max_diff={diff:.5} > {river_tol})"));
 			}
 			let mid_y = vals[vals.len() / 2];
 			if let Some(wy) = mean_river_water_y {
 				if mid_y >= wy - 0.05 {
-					errors.push(format!(
-						"{name} edge {e}: river midpoint not submerged (y={mid_y:.4}, water_y={wy:.4})"
-					));
+					errors.push(format!("{name} edge {e}: river midpoint not submerged (y={mid_y:.4}, water_y={wy:.4})"));
 				}
 			}
 			if let Some(ly) = land_y {
 				for (label, end_y) in [("start", vals[0]), ("end", *vals.last().unwrap())] {
 					if (end_y - ly).abs() > river_tol {
-						errors.push(format!(
-							"{name} edge {e}: river {label} does not meet land_y ({end_y:.4} vs {ly:.4})"
-						));
+						errors.push(format!("{name} edge {e}: river {label} does not meet land_y ({end_y:.4} vs {ly:.4})"));
 					}
 				}
 			}
@@ -856,10 +722,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 			let d_min = (tmin - (-ref_tmax)).abs();
 			let d_max = (tmax - (-ref_tmin)).abs();
 			if d_min > span_tol || d_max > span_tol {
-				errors.push(format!(
-					"{name} edge {e}: river water span [{tmin:.3}, {tmax:.3}] mismatches {ref_name} edge {ref_e} [{:.3}, {:.3}]",
-					-ref_tmax, -ref_tmin
-				));
+				errors.push(format!("{name} edge {e}: river water span [{tmin:.3}, {tmax:.3}] mismatches {ref_name} edge {ref_e} [{:.3}, {:.3}]", -ref_tmax, -ref_tmin));
 			}
 		}
 	}
@@ -868,9 +731,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 		let mid_y = vals[vals.len() / 2];
 		if let Some(wy) = mean_water_y {
 			if mid_y >= wy - 0.05 {
-				errors.push(format!(
-					"{name} edge {e}: coast_water midpoint not submerged (y={mid_y:.4}, water_y={wy:.4})"
-				));
+				errors.push(format!("{name} edge {e}: coast_water midpoint not submerged (y={mid_y:.4}, water_y={wy:.4})"));
 			}
 			let prev_water = ((mask >> ((e + 5) % 6)) & 1) != 0;
 			let next_water = ((mask >> ((e + 1) % 6)) & 1) != 0;
@@ -892,16 +753,8 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 
 	if !errors.is_empty() {
 		let shown: Vec<&str> = errors.iter().take(25).map(String::as_str).collect();
-		let extra = if errors.len() > 25 {
-			format!("\n  ... and {} more", errors.len() - 25)
-		} else {
-			String::new()
-		};
-		return Err(format!(
-			"Seam check failed for {}:\n  - {}{extra}",
-			directory.display(),
-			shown.join("\n  - ")
-		));
+		let extra = if errors.len() > 25 { format!("\n  ... and {} more", errors.len() - 25) } else { String::new() };
+		return Err(format!("Seam check failed for {}:\n  - {}{extra}", directory.display(), shown.join("\n  - ")));
 	}
 
 	Ok(SeamReport {
@@ -918,15 +771,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 }
 
 pub fn run(args: AssertSeamlessArgs, repo_root: &Path) -> Result<(), String> {
-	let dirs = if args.dirs.is_empty() {
-		vec![
-			repo_root.join("assets/source"),
-			repo_root.join("assets/3d"),
-			repo_root.join("assets/impostors"),
-		]
-	} else {
-		args.dirs
-	};
+	let dirs = if args.dirs.is_empty() { vec![repo_root.join("assets/source"), repo_root.join("assets/3d"), repo_root.join("assets/impostors")] } else { args.dirs };
 
 	let mut failed = false;
 	for d in dirs {

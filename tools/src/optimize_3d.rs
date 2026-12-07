@@ -1,8 +1,8 @@
-use clap::Args;
 use std::path::{Path, PathBuf};
 
-use crate::assert_seamless::assert_directory_seamless;
-use crate::glb::{collect_glb_files, count_glb_triangles, format_bytes, prune_empty_primitives, resolve_glb_opt, run_glb_opt};
+use clap::Args;
+
+use crate::{assert_seamless::assert_directory_seamless, glb::{collect_glb_files, count_glb_triangles, format_bytes, prune_empty_primitives, resolve_glb_opt, run_glb_opt}};
 
 #[derive(Args, Debug, Clone)]
 pub struct Optimize3dArgs {
@@ -38,44 +38,22 @@ pub struct Optimize3dArgs {
 	pub dry_run: bool,
 }
 
-fn optimize_one(
-	src: &Path,
-	dst: &Path,
-	glb_opt: &str,
-	ratio: f64,
-	error: f64,
-	preserve_colors: bool,
-	force: bool,
-	dry_run: bool,
-) -> Result<(usize, usize, u64, u64, bool), String> {
-	let src_bytes = std::fs::metadata(src)
-		.map_err(|e| format!("Failed to stat {}: {e}", src.display()))?
-		.len();
+fn optimize_one(src: &Path, dst: &Path, glb_opt: &str, ratio: f64, error: f64, preserve_colors: bool, force: bool, dry_run: bool) -> Result<(usize, usize, u64, u64, bool), String> {
+	let src_bytes = std::fs::metadata(src).map_err(|e| format!("Failed to stat {}: {e}", src.display()))?.len();
 
 	if !force && dst.exists() {
 		let src_mtime = std::fs::metadata(src).and_then(|m| m.modified()).ok();
 		let dst_mtime = std::fs::metadata(dst).and_then(|m| m.modified()).ok();
 		if let (Some(sm), Some(dm)) = (src_mtime, dst_mtime) {
 			if dm >= sm {
-				return Ok((
-					count_glb_triangles(src)?,
-					count_glb_triangles(dst)?,
-					src_bytes,
-					std::fs::metadata(dst).map(|m| m.len()).unwrap_or(0),
-					true,
-				));
+				return Ok((count_glb_triangles(src)?, count_glb_triangles(dst)?, src_bytes, std::fs::metadata(dst).map(|m| m.len()).unwrap_or(0), true));
 			}
 		}
 	}
 
 	let src_tris = count_glb_triangles(src)?;
 	if dry_run {
-		println!(
-			"DRY-RUN: {glb_opt} --ratio {ratio:.4} --error {error}{} {} {}",
-			if preserve_colors { " --preserve-colors" } else { "" },
-			src.display(),
-			dst.display()
-		);
+		println!("DRY-RUN: {glb_opt} --ratio {ratio:.4} --error {error}{} {} {}", if preserve_colors { " --preserve-colors" } else { "" }, src.display(), dst.display());
 		return Ok((src_tris, src_tris, src_bytes, 0, false));
 	}
 
@@ -106,20 +84,12 @@ pub fn run(args: Optimize3dArgs, repo_root: &Path) -> Result<(), String> {
 	}
 
 	let output_dir = args.output_dir.unwrap_or_else(|| repo_root.join("assets/3d"));
-	let inputs = if args.inputs.is_empty() {
-		collect_glb_files(&repo_root.join("assets/source"))?
-	} else {
-		args.inputs
-	};
+	let inputs = if args.inputs.is_empty() { collect_glb_files(&repo_root.join("assets/source"))? } else { args.inputs };
 	if inputs.is_empty() {
 		return Err("No input .glb files found.".to_string());
 	}
 
-	let glb_opt = if args.dry_run && args.glb_opt.is_none() {
-		"glb-opt".to_string()
-	} else {
-		resolve_glb_opt(args.glb_opt.as_deref(), repo_root)?
-	};
+	let glb_opt = if args.dry_run && args.glb_opt.is_none() { "glb-opt".to_string() } else { resolve_glb_opt(args.glb_opt.as_deref(), repo_root)? };
 	let preserve_colors = !args.no_preserve_colors;
 
 	let mut total_src_tris = 0usize;
@@ -132,21 +102,9 @@ pub fn run(args: Optimize3dArgs, repo_root: &Path) -> Result<(), String> {
 			eprintln!("Skipping missing file: {}", src.display());
 			continue;
 		}
-		let name = src
-			.file_name()
-			.and_then(|s| s.to_str())
-			.ok_or_else(|| format!("Invalid file name: {}", src.display()))?;
+		let name = src.file_name().and_then(|s| s.to_str()).ok_or_else(|| format!("Invalid file name: {}", src.display()))?;
 		let dst = output_dir.join(name);
-		let (src_tris, dst_tris, src_bytes, dst_bytes, skipped) = optimize_one(
-			src,
-			&dst,
-			&glb_opt,
-			args.ratio,
-			args.error,
-			preserve_colors,
-			args.force,
-			args.dry_run,
-		)?;
+		let (src_tris, dst_tris, src_bytes, dst_bytes, skipped) = optimize_one(src, &dst, &glb_opt, args.ratio, args.error, preserve_colors, args.force, args.dry_run)?;
 		total_src_tris += src_tris;
 		total_dst_tris += dst_tris;
 		total_src_bytes += src_bytes;
@@ -159,38 +117,19 @@ pub fn run(args: Optimize3dArgs, repo_root: &Path) -> Result<(), String> {
 		} else {
 			"optimized"
 		};
-		let pct = if src_tris > 0 {
-			100. * (dst_tris as f64) / (src_tris as f64)
-		} else {
-			0.
-		};
-		println!(
-			"{name:<28} {src_tris:>7} -> {dst_tris:>7} tris ({pct:5.1}%)  {:>8} -> {:>8}  [{tag}]",
-			format_bytes(src_bytes),
-			format_bytes(dst_bytes)
-		);
+		let pct = if src_tris > 0 { 100. * (dst_tris as f64) / (src_tris as f64) } else { 0. };
+		println!("{name:<28} {src_tris:>7} -> {dst_tris:>7} tris ({pct:5.1}%)  {:>8} -> {:>8}  [{tag}]", format_bytes(src_bytes), format_bytes(dst_bytes));
 	}
 
 	if total_src_tris > 0 {
 		let pct = 100. * (total_dst_tris as f64) / (total_src_tris as f64);
-		println!(
-			"{:<28} {total_src_tris:>7} -> {total_dst_tris:>7} tris ({pct:5.1}%)  {:>8} -> {:>8}",
-			"TOTAL",
-			format_bytes(total_src_bytes),
-			format_bytes(total_dst_bytes)
-		);
+		println!("{:<28} {total_src_tris:>7} -> {total_dst_tris:>7} tris ({pct:5.1}%)  {:>8} -> {:>8}", "TOTAL", format_bytes(total_src_bytes), format_bytes(total_dst_bytes));
 	}
 
 	if !args.dry_run {
 		let rep = assert_directory_seamless(&output_dir, 0.005, 0.03, 0.005)?;
 		if rep.tiles_checked > 0 {
-			println!(
-				"Seamless check OK ({}): {} tiles (max_land_diff={:.5}, max_river_diff={:.5})",
-				rep.directory.display(),
-				rep.tiles_checked,
-				rep.max_land_diff,
-				rep.max_river_diff
-			);
+			println!("Seamless check OK ({}): {} tiles (max_land_diff={:.5}, max_river_diff={:.5})", rep.directory.display(), rep.tiles_checked, rep.max_land_diff, rep.max_river_diff);
 		}
 	}
 	Ok(())

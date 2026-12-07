@@ -1,7 +1,6 @@
+use std::{collections::{BTreeSet, HashMap, HashSet}, path::{Path, PathBuf}, process::Command};
+
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub const GLB_MAGIC: u32 = 0x4654_6C67; // "glTF"
 pub const CHUNK_JSON: u32 = 0x4E4F_534A; // "JSON"
@@ -56,8 +55,7 @@ impl GlbDoc {
 		if bytes.len() < json_end + 8 {
 			return Err(format!("{}: truncated JSON/BIN header", path.display()));
 		}
-		let json: Value =
-			serde_json::from_slice(&bytes[20..json_end]).map_err(|e| format!("{}: invalid glTF JSON: {e}", path.display()))?;
+		let json: Value = serde_json::from_slice(&bytes[20..json_end]).map_err(|e| format!("{}: invalid glTF JSON: {e}", path.display()))?;
 
 		let bin_len = u32::from_le_bytes(bytes[json_end..json_end + 4].try_into().unwrap()) as usize;
 		let bin_type = u32::from_le_bytes(bytes[json_end + 4..json_end + 8].try_into().unwrap());
@@ -69,15 +67,11 @@ impl GlbDoc {
 		if bytes.len() < bin_end || total_len != bin_end {
 			return Err(format!("{}: unexpected GLB length", path.display()));
 		}
-		Ok(Self {
-			json,
-			bin: bytes[bin_start..bin_end].to_vec(),
-		})
+		Ok(Self { json, bin: bytes[bin_start..bin_end].to_vec() })
 	}
 
 	pub fn write(&mut self, path: &Path) -> Result<(), String> {
-		let mut json_bytes =
-			serde_json::to_vec(&self.json).map_err(|e| format!("{}: failed to serialize glTF JSON: {e}", path.display()))?;
+		let mut json_bytes = serde_json::to_vec(&self.json).map_err(|e| format!("{}: failed to serialize glTF JSON: {e}", path.display()))?;
 		while json_bytes.len() % 4 != 0 {
 			json_bytes.push(b' ');
 		}
@@ -118,16 +112,8 @@ impl GlbDoc {
 			}
 		}
 
-		let accessors = self
-			.json
-			.get("accessors")
-			.and_then(|v| v.as_array())
-			.ok_or_else(|| format!("{}: missing accessors", path.display()))?;
-		let bvs = self
-			.json
-			.get("bufferViews")
-			.and_then(|v| v.as_array())
-			.ok_or_else(|| format!("{}: missing bufferViews", path.display()))?;
+		let accessors = self.json.get("accessors").and_then(|v| v.as_array()).ok_or_else(|| format!("{}: missing accessors", path.display()))?;
+		let bvs = self.json.get("bufferViews").and_then(|v| v.as_array()).ok_or_else(|| format!("{}: missing bufferViews", path.display()))?;
 
 		let mut seen = BTreeSet::new();
 		let mut out = Vec::new();
@@ -135,36 +121,20 @@ impl GlbDoc {
 			for mesh in meshes {
 				if let Some(prims) = mesh.get("primitives").and_then(|v| v.as_array()) {
 					for prim in prims {
-						let Some(acc_idx) = prim
-							.get("attributes")
-							.and_then(|a| a.get("POSITION"))
-							.and_then(|v| v.as_u64())
-							.map(|v| v as usize)
-						else {
+						let Some(acc_idx) = prim.get("attributes").and_then(|a| a.get("POSITION")).and_then(|v| v.as_u64()).map(|v| v as usize) else {
 							continue;
 						};
 						if !seen.insert(acc_idx) {
 							continue;
 						}
-						let acc = accessors
-							.get(acc_idx)
-							.ok_or_else(|| format!("{}: invalid POSITION accessor {acc_idx}", path.display()))?;
+						let acc = accessors.get(acc_idx).ok_or_else(|| format!("{}: invalid POSITION accessor {acc_idx}", path.display()))?;
 						let ct = acc.get("componentType").and_then(|v| v.as_u64()).unwrap_or(0);
 						let ty = acc.get("type").and_then(|v| v.as_str()).unwrap_or("");
 						if ct != FLOAT32_COMPONENT_TYPE || ty != "VEC3" {
-							return Err(format!(
-								"{}: unsupported POSITION accessor format (ct={ct}, type={ty})",
-								path.display()
-							));
+							return Err(format!("{}: unsupported POSITION accessor format (ct={ct}, type={ty})", path.display()));
 						}
-						let bv_idx = acc
-							.get("bufferView")
-							.and_then(|v| v.as_u64())
-							.ok_or_else(|| format!("{}: POSITION missing bufferView", path.display()))?
-							as usize;
-						let bv = bvs
-							.get(bv_idx)
-							.ok_or_else(|| format!("{}: invalid bufferView {bv_idx}", path.display()))?;
+						let bv_idx = acc.get("bufferView").and_then(|v| v.as_u64()).ok_or_else(|| format!("{}: POSITION missing bufferView", path.display()))? as usize;
+						let bv = bvs.get(bv_idx).ok_or_else(|| format!("{}: invalid bufferView {bv_idx}", path.display()))?;
 						let stride = bv.get("byteStride").and_then(|v| v.as_u64()).unwrap_or(12);
 						if stride != 12 {
 							return Err(format!("{}: unsupported POSITION byteStride={stride}", path.display()));
@@ -186,8 +156,7 @@ impl GlbDoc {
 		let acc = &accessors[acc_idx];
 		let bv = &bvs[acc["bufferView"].as_u64().ok_or("missing bufferView")? as usize];
 		let stride = bv.get("byteStride").and_then(|v| v.as_u64()).unwrap_or(8) as usize;
-		let off = bv.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize
-			+ acc.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+		let off = bv.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize + acc.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
 		let count = acc["count"].as_u64().ok_or("missing count")? as usize;
 
 		let mut out = Vec::with_capacity(count);
@@ -204,41 +173,19 @@ impl GlbDoc {
 		let Some(mat) = self.json.get("materials").and_then(|v| v.as_array()).and_then(|m| m.get(mat_idx)) else {
 			return Ok(None);
 		};
-		let Some(tex_idx) = mat
-			.get("pbrMetallicRoughness")
-			.and_then(|p| p.get("baseColorTexture"))
-			.and_then(|t| t.get("index"))
-			.and_then(|i| i.as_u64())
-		else {
+		let Some(tex_idx) = mat.get("pbrMetallicRoughness").and_then(|p| p.get("baseColorTexture")).and_then(|t| t.get("index")).and_then(|i| i.as_u64()) else {
 			return Ok(None);
 		};
-		let Some(img_idx) = self
-			.json
-			.get("textures")
-			.and_then(|v| v.as_array())
-			.and_then(|t| t.get(tex_idx as usize))
-			.and_then(|t| t.get("source"))
-			.and_then(|s| s.as_u64())
-		else {
+		let Some(img_idx) = self.json.get("textures").and_then(|v| v.as_array()).and_then(|t| t.get(tex_idx as usize)).and_then(|t| t.get("source")).and_then(|s| s.as_u64()) else {
 			return Ok(None);
 		};
-		let Some(bv_idx) = self
-			.json
-			.get("images")
-			.and_then(|v| v.as_array())
-			.and_then(|imgs| imgs.get(img_idx as usize))
-			.and_then(|img| img.get("bufferView"))
-			.and_then(|b| b.as_u64())
-		else {
+		let Some(bv_idx) = self.json.get("images").and_then(|v| v.as_array()).and_then(|imgs| imgs.get(img_idx as usize)).and_then(|img| img.get("bufferView")).and_then(|b| b.as_u64()) else {
 			return Ok(None);
 		};
 		let bvs = self.json["bufferViews"].as_array().ok_or("missing bufferViews")?;
 		let bv = &bvs[bv_idx as usize];
 		let off = bv.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-		let len = bv
-			.get("byteLength")
-			.and_then(|v| v.as_u64())
-			.ok_or("missing bufferView byteLength")? as usize;
+		let len = bv.get("byteLength").and_then(|v| v.as_u64()).ok_or("missing bufferView byteLength")? as usize;
 		let img = image::load_from_memory(&self.bin[off..off + len]).map_err(|e| format!("failed to decode baseColorTexture: {e}"))?;
 		Ok(Some(img.to_rgb8()))
 	}
@@ -249,8 +196,7 @@ impl GlbDoc {
 		let acc = &accessors[acc_idx];
 		let bv = &bvs[acc["bufferView"].as_u64().ok_or("missing bufferView")? as usize];
 		let stride = bv.get("byteStride").and_then(|v| v.as_u64()).unwrap_or(12) as usize;
-		let off = bv.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize
-			+ acc.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+		let off = bv.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize + acc.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
 		let count = acc["count"].as_u64().ok_or("missing count")? as usize;
 
 		let mut out = Vec::with_capacity(count);
@@ -284,8 +230,7 @@ impl GlbDoc {
 			_ => return Err(format!("unsupported COLOR_0 componentType {ct}")),
 		};
 		let stride = bv.get("byteStride").and_then(|v| v.as_u64()).unwrap_or((comps * comp_size) as u64) as usize;
-		let off = bv.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize
-			+ acc.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+		let off = bv.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize + acc.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
 
 		let mut out = Vec::with_capacity(count);
 		for i in 0..count {
@@ -309,8 +254,7 @@ impl GlbDoc {
 		let bvs = self.json["bufferViews"].as_array().ok_or("missing bufferViews")?;
 		let acc = &accessors[acc_idx];
 		let bv = &bvs[acc["bufferView"].as_u64().ok_or("missing bufferView")? as usize];
-		let off = bv.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize
-			+ acc.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+		let off = bv.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize + acc.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
 		let count = acc["count"].as_u64().ok_or("missing count")? as usize;
 		let ct = acc["componentType"].as_u64().ok_or("missing componentType")?;
 
@@ -373,18 +317,10 @@ pub fn count_glb_triangles(path: &Path) -> Result<usize, String> {
 				continue;
 			}
 			if let Some(idx_acc) = prim.get("indices").and_then(|v| v.as_u64()) {
-				let count = accessors
-					.get(idx_acc as usize)
-					.and_then(|a| a.get("count"))
-					.and_then(|v| v.as_u64())
-					.unwrap_or(0) as usize;
+				let count = accessors.get(idx_acc as usize).and_then(|a| a.get("count")).and_then(|v| v.as_u64()).unwrap_or(0) as usize;
 				tris += count / 3;
 			} else if let Some(pos_acc) = prim.get("attributes").and_then(|a| a.get("POSITION")).and_then(|v| v.as_u64()) {
-				let count = accessors
-					.get(pos_acc as usize)
-					.and_then(|a| a.get("count"))
-					.and_then(|v| v.as_u64())
-					.unwrap_or(0) as usize;
+				let count = accessors.get(pos_acc as usize).and_then(|a| a.get("count")).and_then(|v| v.as_u64()).unwrap_or(0) as usize;
 				tris += count / 3;
 			}
 		}
@@ -539,10 +475,7 @@ pub fn remap_accessors_and_repack_bin(json: &mut Value, bin: &mut Vec<u8>) -> Re
 			new_bin.push(0);
 		}
 		let old_off = bv.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-		let len = bv
-			.get("byteLength")
-			.and_then(|v| v.as_u64())
-			.ok_or("bufferView missing byteLength")? as usize;
+		let len = bv.get("byteLength").and_then(|v| v.as_u64()).ok_or("bufferView missing byteLength")? as usize;
 		let new_off = new_bin.len();
 		new_bin.extend_from_slice(&bin[old_off..old_off + len]);
 		bv["byteOffset"] = json!(new_off);
@@ -572,35 +505,19 @@ pub fn remap_accessors_and_repack_bin(json: &mut Value, bin: &mut Vec<u8>) -> Re
 
 pub fn prune_empty_primitives(path: &Path) -> Result<(), String> {
 	let mut doc = GlbDoc::read(path)?;
-	let has_empty = doc
-		.json
-		.get("accessors")
-		.and_then(|v| v.as_array())
-		.is_some_and(|accs| accs.iter().any(|a| a.get("count").and_then(|v| v.as_u64()).unwrap_or(0) == 0));
+	let has_empty = doc.json.get("accessors").and_then(|v| v.as_array()).is_some_and(|accs| accs.iter().any(|a| a.get("count").and_then(|v| v.as_u64()).unwrap_or(0) == 0));
 	if !has_empty {
 		return Ok(());
 	}
 
-	let acc_counts: Vec<u64> = doc
-		.json
-		.get("accessors")
-		.and_then(|v| v.as_array())
-		.map(|accs| accs.iter().map(|a| a.get("count").and_then(|v| v.as_u64()).unwrap_or(0)).collect())
-		.unwrap_or_default();
+	let acc_counts: Vec<u64> = doc.json.get("accessors").and_then(|v| v.as_array()).map(|accs| accs.iter().map(|a| a.get("count").and_then(|v| v.as_u64()).unwrap_or(0)).collect()).unwrap_or_default();
 
 	if let Some(meshes) = doc.json.get_mut("meshes").and_then(|v| v.as_array_mut()) {
 		for mesh in meshes {
 			if let Some(prims) = mesh.get_mut("primitives").and_then(|v| v.as_array_mut()) {
 				prims.retain(|prim| {
-					let idx_ok = prim
-						.get("indices")
-						.and_then(|v| v.as_u64())
-						.is_none_or(|i| acc_counts.get(i as usize).copied().unwrap_or(0) > 0);
-					let pos_ok = prim
-						.get("attributes")
-						.and_then(|a| a.get("POSITION"))
-						.and_then(|v| v.as_u64())
-						.is_none_or(|i| acc_counts.get(i as usize).copied().unwrap_or(0) > 0);
+					let idx_ok = prim.get("indices").and_then(|v| v.as_u64()).is_none_or(|i| acc_counts.get(i as usize).copied().unwrap_or(0) > 0);
+					let pos_ok = prim.get("attributes").and_then(|a| a.get("POSITION")).and_then(|v| v.as_u64()).is_none_or(|i| acc_counts.get(i as usize).copied().unwrap_or(0) > 0);
 					idx_ok && pos_ok
 				});
 			}

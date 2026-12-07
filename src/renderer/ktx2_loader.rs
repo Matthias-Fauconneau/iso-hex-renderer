@@ -1,9 +1,7 @@
 use std::{borrow::Cow, fs, path::Path, sync::Arc};
 
 use ktx2::{Format as KtxFormat, Reader, SupercompressionScheme};
-use vulkano::{
-	buffer::BufferUsage, command_buffer::{BufferImageCopy, CopyBufferToImageInfo}, format::Format, image::{Image, ImageCreateInfo, ImageSubresourceLayers, ImageType, ImageUsage, view::ImageView},
-};
+use vulkano::{buffer::BufferUsage, command_buffer::{BufferImageCopy, CopyBufferToImageInfo}, format::Format, image::{Image, ImageCreateInfo, ImageSubresourceLayers, ImageType, ImageUsage, view::ImageView}};
 use ui::vulkan::{Commands, Context, Result, default, from_iter};
 
 /// Loads a BC4/BC5/BC7 .ktx2 file (with optional Zstd supercompression) into a Vulkano ImageView.
@@ -41,12 +39,7 @@ pub fn load_ktx2(context: &Context, commands: &mut Commands, path: impl AsRef<Pa
 
 		regions.push(BufferImageCopy {
 			buffer_offset,
-			image_subresource: ImageSubresourceLayers {
-				aspects: format.aspects(),
-				mip_level,
-				base_array_layer: 0,
-				layer_count: Some(1),
-			},
+			image_subresource: ImageSubresourceLayers { aspects: format.aspects(), mip_level, base_array_layer: 0, layer_count: Some(1) },
 			image_extent: [(header.pixel_width >> mip_level).max(1), (header.pixel_height >> mip_level).max(1), 1],
 			..default()
 		});
@@ -54,22 +47,12 @@ pub fn load_ktx2(context: &Context, commands: &mut Commands, path: impl AsRef<Pa
 
 	let image = Image::new(
 		&context.memory_allocator,
-		&ImageCreateInfo {
-			image_type: ImageType::Dim2d,
-			format,
-			extent: [header.pixel_width, header.pixel_height, 1],
-			mip_levels,
-			usage: ImageUsage::TRANSFER_DST | ImageUsage::SAMPLED,
-			..default()
-		},
+		&ImageCreateInfo { image_type: ImageType::Dim2d, format, extent: [header.pixel_width, header.pixel_height, 1], mip_levels, usage: ImageUsage::TRANSFER_DST | ImageUsage::SAMPLED, ..default() },
 		&default(),
 	)?;
 
 	let staging = from_iter(context, BufferUsage::TRANSFER_SRC, staging_bytes)?;
-	commands.copy_buffer_to_image(CopyBufferToImageInfo {
-		regions: regions.into(),
-		..CopyBufferToImageInfo::new(staging, image.clone())
-	})?;
+	commands.copy_buffer_to_image(CopyBufferToImageInfo { regions: regions.into(), ..CopyBufferToImageInfo::new(staging, image.clone()) })?;
 
 	Ok(ImageView::new_default(&image)?)
 }

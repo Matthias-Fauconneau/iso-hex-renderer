@@ -4,8 +4,8 @@ use gltf::material::AlphaMode as GltfAlphaMode;
 use ui::{
 	shader,
 	vulkan::{
-		BufferContents, BufferUsage, Commands, Context, DescriptorBufferInfo, DescriptorImageInfo, Format, Image, ImageCreateInfo, ImageType, ImageUsage, ImageView, Result, Shader as _, Subbuffer,
-		Vertex, WriteDescriptorSet, default, from_iter, from_slice,
+		BufferContents, BufferUsage, Commands, Context, DescriptorBufferInfo, DescriptorImageInfo, Format, Image, ImageCreateInfo, ImageType, ImageUsage, ImageView, Result, Shader as _, Subbuffer, Vertex, WriteDescriptorSet, default,
+		from_iter, from_slice,
 	},
 };
 use vulkano::{
@@ -15,9 +15,8 @@ use vulkano::{
 	pipeline::{
 		DynamicState, GraphicsPipeline, PipelineBindPoint, PipelineLayout, PipelineShaderStageCreateInfo,
 		graphics::{
-			GraphicsPipelineCreateInfo, color_blend::{ColorBlendAttachmentState, ColorBlendState}, depth_stencil::{CompareOp, DepthState, DepthStencilState},
-			input_assembly::{InputAssemblyState, PrimitiveTopology}, multisample::MultisampleState, rasterization::{CullMode, FrontFace, RasterizationState}, subpass::PipelineRenderingCreateInfo,
-			vertex_input::{VertexDefinition, VertexInputState}, viewport::Viewport,
+			GraphicsPipelineCreateInfo, color_blend::{ColorBlendAttachmentState, ColorBlendState}, depth_stencil::{CompareOp, DepthState, DepthStencilState}, input_assembly::{InputAssemblyState, PrimitiveTopology},
+			multisample::MultisampleState, rasterization::{CullMode, FrontFace, RasterizationState}, subpass::PipelineRenderingCreateInfo, vertex_input::{VertexDefinition, VertexInputState}, viewport::Viewport,
 		},
 		layout::PipelineLayoutCreateInfo,
 	},
@@ -189,12 +188,7 @@ impl Quat {
 	fn mul(self, rhs: Self) -> Self {
 		let [ax, ay, az, aw] = self.0;
 		let [bx, by, bz, bw] = rhs.0;
-		Self([
-			aw * bx + ax * bw + ay * bz - az * by,
-			aw * by - ax * bz + ay * bw + az * bx,
-			aw * bz + ax * by - ay * bx + az * bw,
-			aw * bw - ax * bx - ay * by - az * bz,
-		])
+		Self([aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz])
 	}
 
 	fn rotate_vec3(self, v: [f32; 3]) -> [f32; 3] {
@@ -222,12 +216,7 @@ pub fn build_iso_ortho_view_proj(width: f32, height: f32, tile_px: f32, pitch: f
 	let sz = -1. / (far - near);
 	let tz = -near / (far - near);
 
-	let view = [[cx[0], cy[0], cz[0], 0.], [cx[1], cy[1], cz[1], 0.], [cx[2], cy[2], cz[2], 0.], [
-		-camera_offset_px[0] / px_per_world,
-		camera_offset_px[1] / px_per_world,
-		0.,
-		1.,
-	]];
+	let view = [[cx[0], cy[0], cz[0], 0.], [cx[1], cy[1], cz[1], 0.], [cx[2], cy[2], cz[2], 0.], [-camera_offset_px[0] / px_per_world, camera_offset_px[1] / px_per_world, 0., 1.]];
 	let proj = [[sx, 0., 0., 0.], [0., sy, 0., 0.], [0., 0., sz, 0.], [0., 0., tz, 1.]];
 	mat4_mul(proj, view)
 }
@@ -247,11 +236,7 @@ pub fn build_sun_shadow_view_proj(sun_dir: [f32; 3], view_proj: [[f32; 4]; 4], v
 	let rlen = (rx * rx + ry * ry + rz * rz).sqrt().max(1e-6);
 	let right = [rx / rlen, ry / rlen, rz / rlen];
 
-	let up = [
-		forward[1] * right[2] - forward[2] * right[1],
-		forward[2] * right[0] - forward[0] * right[2],
-		forward[0] * right[1] - forward[1] * right[0],
-	];
+	let up = [forward[1] * right[2] - forward[2] * right[1], forward[2] * right[0] - forward[0] * right[2], forward[0] * right[1] - forward[1] * right[0]];
 
 	// Solve 2x2: ndc.x = a*x + b*z + tx, ndc.y = c*x + d*z + ty (for y = 0.0 and y = 1.5)
 	let a = view_proj[0][0];
@@ -320,12 +305,12 @@ pub fn build_sun_shadow_view_proj(sun_dir: [f32; 3], view_proj: [[f32; 4]; 4], v
 	let inv_y = 2. / span_y;
 	let inv_z = 1. / (max_sz - min_sz).max(1e-3);
 
-	let mat = [
-		[right[0] * inv_x, up[0] * inv_y, forward[0] * inv_z, 0.],
-		[right[1] * inv_x, up[1] * inv_y, forward[1] * inv_z, 0.],
-		[right[2] * inv_x, up[2] * inv_y, forward[2] * inv_z, 0.],
-		[-cx * inv_x, -cy * inv_y, -min_sz * inv_z, 1.],
-	];
+	let mat = [[right[0] * inv_x, up[0] * inv_y, forward[0] * inv_z, 0.], [right[1] * inv_x, up[1] * inv_y, forward[1] * inv_z, 0.], [right[2] * inv_x, up[2] * inv_y, forward[2] * inv_z, 0.], [
+		-cx * inv_x,
+		-cy * inv_y,
+		-min_sz * inv_z,
+		1.,
+	]];
 	(mat, [shadow_w, shadow_h])
 }
 
@@ -341,21 +326,13 @@ fn mat4_mul(a: [[f32; 4]; 4], b: [[f32; 4]; 4]) -> [[f32; 4]; 4] {
 
 fn mat4_identity() -> [[f32; 4]; 4] { [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]] }
 
-fn upload_rgba_image(context: &Context, commands: &mut Commands, width: u32, height: u32, rgba: &[u8]) -> Result<Arc<ImageView>> {
-	upload_rgba_image_fmt(context, commands, width, height, rgba, Format::R8G8B8A8_SRGB)
-}
+fn upload_rgba_image(context: &Context, commands: &mut Commands, width: u32, height: u32, rgba: &[u8]) -> Result<Arc<ImageView>> { upload_rgba_image_fmt(context, commands, width, height, rgba, Format::R8G8B8A8_SRGB) }
 
 fn upload_rgba_image_fmt(context: &Context, commands: &mut Commands, width: u32, height: u32, rgba: &[u8], format: Format) -> Result<Arc<ImageView>> {
 	let staging = from_slice(context, BufferUsage::TRANSFER_SRC, rgba)?;
 	let image = Image::new(
 		&context.memory_allocator,
-		&ImageCreateInfo {
-			image_type: ImageType::Dim2d,
-			format,
-			extent: [width.max(1), height.max(1), 1],
-			usage: ImageUsage::TRANSFER_DST | ImageUsage::SAMPLED,
-			..default()
-		},
+		&ImageCreateInfo { image_type: ImageType::Dim2d, format, extent: [width.max(1), height.max(1), 1], usage: ImageUsage::TRANSFER_DST | ImageUsage::SAMPLED, ..default() },
 		&default(),
 	)?;
 	commands.copy_buffer_to_image(CopyBufferToImageInfo::new(staging, image.clone()))?;
@@ -414,89 +391,31 @@ fn gltf_image_to_rgba8(img: &gltf::image::Data) -> Vec<u8> {
 
 fn create_set_layouts(device: &Arc<Device>) -> Result<[Arc<DescriptorSetLayout>; 3]> {
 	let set0 = DescriptorSetLayout::new(device, &DescriptorSetLayoutCreateInfo {
-		bindings: &[DescriptorSetLayoutBinding {
-			binding: 0,
-			stages: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
-			..DescriptorSetLayoutBinding::new(DescriptorType::UniformBuffer)
-		}],
+		bindings: &[DescriptorSetLayoutBinding { binding: 0, stages: ShaderStages::VERTEX | ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::UniformBuffer) }],
 		..default()
 	})?;
 
 	let set1_shadow = DescriptorSetLayout::new(device, &DescriptorSetLayoutCreateInfo {
 		bindings: &[
-			DescriptorSetLayoutBinding {
-				binding: 0,
-				stages: ShaderStages::FRAGMENT,
-				..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
-			},
-			DescriptorSetLayoutBinding {
-				binding: 1,
-				stages: ShaderStages::FRAGMENT,
-				..DescriptorSetLayoutBinding::new(DescriptorType::Sampler)
-			},
-			DescriptorSetLayoutBinding {
-				binding: 2,
-				stages: ShaderStages::FRAGMENT,
-				..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
-			},
-			DescriptorSetLayoutBinding {
-				binding: 3,
-				stages: ShaderStages::FRAGMENT,
-				..DescriptorSetLayoutBinding::new(DescriptorType::Sampler)
-			},
-			DescriptorSetLayoutBinding {
-				binding: 4,
-				descriptor_count: 2048,
-				stages: ShaderStages::FRAGMENT,
-				..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
-			},
-			DescriptorSetLayoutBinding {
-				binding: 5,
-				stages: ShaderStages::FRAGMENT,
-				..DescriptorSetLayoutBinding::new(DescriptorType::Sampler)
-			},
-			DescriptorSetLayoutBinding {
-				binding: 6,
-				stages: ShaderStages::FRAGMENT,
-				..DescriptorSetLayoutBinding::new(DescriptorType::Sampler)
-			},
-			DescriptorSetLayoutBinding {
-				binding: 7,
-				stages: ShaderStages::FRAGMENT,
-				..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
-			},
-			DescriptorSetLayoutBinding {
-				binding: 8,
-				stages: ShaderStages::FRAGMENT,
-				..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
-			},
-			DescriptorSetLayoutBinding {
-				binding: 9,
-				stages: ShaderStages::FRAGMENT,
-				..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
-			},
+			DescriptorSetLayoutBinding { binding: 0, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
+			DescriptorSetLayoutBinding { binding: 1, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler) },
+			DescriptorSetLayoutBinding { binding: 2, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
+			DescriptorSetLayoutBinding { binding: 3, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler) },
+			DescriptorSetLayoutBinding { binding: 4, descriptor_count: 2048, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
+			DescriptorSetLayoutBinding { binding: 5, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler) },
+			DescriptorSetLayoutBinding { binding: 6, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler) },
+			DescriptorSetLayoutBinding { binding: 7, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
+			DescriptorSetLayoutBinding { binding: 8, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer) },
+			DescriptorSetLayoutBinding { binding: 9, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer) },
 		],
 		..default()
 	})?;
 
 	let set2_mat = DescriptorSetLayout::new(device, &DescriptorSetLayoutCreateInfo {
 		bindings: &[
-			DescriptorSetLayoutBinding {
-				binding: 0,
-				descriptor_count: 256,
-				stages: ShaderStages::FRAGMENT,
-				..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage)
-			},
-			DescriptorSetLayoutBinding {
-				binding: 1,
-				stages: ShaderStages::FRAGMENT,
-				..DescriptorSetLayoutBinding::new(DescriptorType::Sampler)
-			},
-			DescriptorSetLayoutBinding {
-				binding: 2,
-				stages: ShaderStages::FRAGMENT,
-				..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer)
-			},
+			DescriptorSetLayoutBinding { binding: 0, descriptor_count: 256, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
+			DescriptorSetLayoutBinding { binding: 1, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler) },
+			DescriptorSetLayoutBinding { binding: 2, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::StorageBuffer) },
 		],
 		..default()
 	})?;
@@ -504,47 +423,20 @@ fn create_set_layouts(device: &Arc<Device>) -> Result<[Arc<DescriptorSetLayout>;
 	Ok([set0, set1_shadow, set2_mat])
 }
 
-fn build_pipeline(
-	device: &Arc<Device>,
-	layout: &Arc<PipelineLayout>,
-	stages: &[PipelineShaderStageCreateInfo<'_>],
-	vertex_input: &VertexInputState,
-	cull_mode: CullMode,
-	color_format: Option<Format>,
-) -> Result<Arc<GraphicsPipeline>> {
+fn build_pipeline(device: &Arc<Device>, layout: &Arc<PipelineLayout>, stages: &[PipelineShaderStageCreateInfo<'_>], vertex_input: &VertexInputState, cull_mode: CullMode, color_format: Option<Format>) -> Result<Arc<GraphicsPipeline>> {
 	let color_formats = [color_format];
 	let color_attachments = [ColorBlendAttachmentState::default()];
-	let color_blend_state = color_format.map(|_| ColorBlendState {
-		attachments: &color_attachments,
-		..default()
-	});
-	let subpass = PipelineRenderingCreateInfo {
-		color_attachment_formats: if color_format.is_some() { &color_formats } else { &[] },
-		depth_attachment_format: Some(Format::D32_SFLOAT),
-		..default()
-	};
+	let color_blend_state = color_format.map(|_| ColorBlendState { attachments: &color_attachments, ..default() });
+	let subpass = PipelineRenderingCreateInfo { color_attachment_formats: if color_format.is_some() { &color_formats } else { &[] }, depth_attachment_format: Some(Format::D32_SFLOAT), ..default() };
 
 	Ok(GraphicsPipeline::new(device, None, &GraphicsPipelineCreateInfo {
 		stages,
 		vertex_input_state: Some(vertex_input),
-		input_assembly_state: Some(&InputAssemblyState {
-			topology: PrimitiveTopology::TriangleList,
-			..default()
-		}),
+		input_assembly_state: Some(&InputAssemblyState { topology: PrimitiveTopology::TriangleList, ..default() }),
 		viewport_state: Some(&default()),
-		rasterization_state: Some(&RasterizationState {
-			cull_mode,
-			front_face: FrontFace::CounterClockwise,
-			..default()
-		}),
+		rasterization_state: Some(&RasterizationState { cull_mode, front_face: FrontFace::CounterClockwise, ..default() }),
 		multisample_state: Some(&MultisampleState::default()),
-		depth_stencil_state: Some(&DepthStencilState {
-			depth: Some(DepthState {
-				write_enable: true,
-				compare_op: CompareOp::Less,
-			}),
-			..default()
-		}),
+		depth_stencil_state: Some(&DepthStencilState { depth: Some(DepthState { write_enable: true, compare_op: CompareOp::Less }), ..default() }),
 		color_blend_state: color_blend_state.as_ref(),
 		dynamic_state: &[DynamicState::Viewport],
 		subpass: Some((&subpass).into()),
@@ -636,79 +528,34 @@ fn load_glb_variant(
 				let is_masked = mat.alpha_mode() == GltfAlphaMode::Mask;
 				let alpha_cutoff = mat.alpha_cutoff().unwrap_or(0.5);
 				let mat_id = materials.len() as u32;
-				materials.push(Mesh3dMaterial {
-					base_color: pbr.base_color_factor(),
-					alpha_cutoff,
-					is_masked: u32::from(is_masked),
-					tex_id,
-					biome_mask_tex_id,
-				});
+				materials.push(Mesh3dMaterial { base_color: pbr.base_color_factor(), alpha_cutoff, is_masked: u32::from(is_masked), tex_id, biome_mask_tex_id });
 
 				let vertex_offset = u32::try_from(merged_vertices.len())?;
 				let first_index = u32::try_from(merged_indices.len())?;
-				merged_vertices.extend(
-					positions
-						.into_iter()
-						.zip(normals)
-						.zip(uvs)
-						.zip(colors)
-						.zip(biome_weights)
-						.map(|((((position, normal), uv), color), biome_weight)| Mesh3dVertex {
-							position: mat4_mul_point(world, position),
-							normal: mat4_mul_dir(world, normal),
-							uv,
-							color,
-							mat_id,
-							biome_weight,
-						}),
-				);
+				merged_vertices.extend(positions.into_iter().zip(normals).zip(uvs).zip(colors).zip(biome_weights).map(|((((position, normal), uv), color), biome_weight)| Mesh3dVertex {
+					position: mat4_mul_point(world, position),
+					normal: mat4_mul_dir(world, normal),
+					uv,
+					color,
+					mat_id,
+					biome_weight,
+				}));
 				let index_count = indices.len() as u32;
 				merged_indices.extend(indices);
 
-				primitives.push(MeshPrimitive {
-					first_index,
-					index_count,
-					vertex_offset,
-					double_sided: mat.double_sided(),
-				});
+				primitives.push(MeshPrimitive { first_index, index_count, vertex_offset, double_sided: mat.double_sided() });
 			}
 		}
 
 		for child in node.children() {
-			visit_node(
-				child,
-				world,
-				buffers,
-				tex_views,
-				white_view,
-				primitives,
-				bounds_min,
-				bounds_max,
-				merged_vertices,
-				merged_indices,
-				materials,
-				base_textures,
-			)?;
+			visit_node(child, world, buffers, tex_views, white_view, primitives, bounds_min, bounds_max, merged_vertices, merged_indices, materials, base_textures)?;
 		}
 		Ok(())
 	}
 
 	for scene in doc.scenes() {
 		for node in scene.nodes() {
-			visit_node(
-				node,
-				mat4_identity(),
-				&buffers,
-				&tex_views,
-				white_view,
-				&mut primitives,
-				&mut bounds_min,
-				&mut bounds_max,
-				merged_vertices,
-				merged_indices,
-				materials,
-				base_textures,
-			)?;
+			visit_node(node, mat4_identity(), &buffers, &tex_views, white_view, &mut primitives, &mut bounds_min, &mut bounds_max, merged_vertices, merged_indices, materials, base_textures)?;
 		}
 	}
 
@@ -732,10 +579,7 @@ impl Mesh3dRenderer {
 		let fs_shadow = module.entry_point("fs_shadow_depth").unwrap();
 
 		let [set0_layout, set1_shadow_layout, set2_mat_layout] = create_set_layouts(device)?;
-		let pipeline_layout = PipelineLayout::new(device, &PipelineLayoutCreateInfo {
-			set_layouts: &[&set0_layout, &set1_shadow_layout, &set2_mat_layout],
-			..default()
-		})?;
+		let pipeline_layout = PipelineLayout::new(device, &PipelineLayoutCreateInfo { set_layouts: &[&set0_layout, &set1_shadow_layout, &set2_mat_layout], ..default() })?;
 
 		let shadow_vi = [Mesh3dVertex::per_vertex(), Mesh3dInstance::per_instance()].definition(&vs_shadow)?;
 		let main_vi = [Mesh3dVertex::per_vertex(), Mesh3dInstance::per_instance()].definition(&vs_main)?;
@@ -778,18 +622,8 @@ impl Mesh3dRenderer {
 
 		let white_view = upload_rgba_image(context, commands, 1, 1, &[255, 255, 255, 255])?;
 		let dummy_caster_shadow = upload_rgba_image(context, commands, 1, 1, &[0, 0, 0, 0])?;
-		let caster_shadow_sampler = Sampler::new(device, &SamplerCreateInfo {
-			mag_filter: Filter::Linear,
-			min_filter: Filter::Linear,
-			address_mode: [SamplerAddressMode::ClampToEdge; 3],
-			..default()
-		})?;
-		let proj_sampler = Sampler::new(device, &SamplerCreateInfo {
-			mag_filter: Filter::Nearest,
-			min_filter: Filter::Nearest,
-			address_mode: [SamplerAddressMode::ClampToEdge; 3],
-			..default()
-		})?;
+		let caster_shadow_sampler = Sampler::new(device, &SamplerCreateInfo { mag_filter: Filter::Linear, min_filter: Filter::Linear, address_mode: [SamplerAddressMode::ClampToEdge; 3], ..default() })?;
+		let proj_sampler = Sampler::new(device, &SamplerCreateInfo { mag_filter: Filter::Nearest, min_filter: Filter::Nearest, address_mode: [SamplerAddressMode::ClampToEdge; 3], ..default() })?;
 		let proj_linear_sampler = Sampler::new(device, &SamplerCreateInfo {
 			mag_filter: Filter::Linear,
 			min_filter: Filter::Linear,
@@ -839,73 +673,35 @@ impl Mesh3dRenderer {
 		}
 		self.merged_vb = Some(Buffer::from_iter(
 			&context.memory_allocator,
-			&BufferCreateInfo {
-				usage: BufferUsage::VERTEX_BUFFER,
-				..default()
-			},
-			&AllocationCreateInfo {
-				memory_type_filter: MemoryTypeFilter::PREFER_DEVICE | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
-				..default()
-			},
+			&BufferCreateInfo { usage: BufferUsage::VERTEX_BUFFER, ..default() },
+			&AllocationCreateInfo { memory_type_filter: MemoryTypeFilter::PREFER_DEVICE | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE, ..default() },
 			self.merged_vertices.iter().copied(),
 		)?);
 		self.merged_ib = Some(Buffer::from_iter(
 			&context.memory_allocator,
-			&BufferCreateInfo {
-				usage: BufferUsage::INDEX_BUFFER,
-				..default()
-			},
-			&AllocationCreateInfo {
-				memory_type_filter: MemoryTypeFilter::PREFER_DEVICE | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
-				..default()
-			},
+			&BufferCreateInfo { usage: BufferUsage::INDEX_BUFFER, ..default() },
+			&AllocationCreateInfo { memory_type_filter: MemoryTypeFilter::PREFER_DEVICE | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE, ..default() },
 			self.merged_indices.iter().copied(),
 		)?);
 		if self.materials.is_empty() {
-			self.materials.push(Mesh3dMaterial {
-				base_color: [1.; 4],
-				alpha_cutoff: 0.5,
-				is_masked: 0,
-				tex_id: 0,
-				biome_mask_tex_id: u32::MAX,
-			});
+			self.materials.push(Mesh3dMaterial { base_color: [1.; 4], alpha_cutoff: 0.5, is_masked: 0, tex_id: 0, biome_mask_tex_id: u32::MAX });
 		}
 		let mat_buf = from_iter(context, BufferUsage::STORAGE_BUFFER, self.materials.iter().copied())?;
-		let base_tex_infos: Vec<DescriptorImageInfo<'_>> = (0..256usize)
-			.map(|i| DescriptorImageInfo {
-				image_view: Some(self.base_textures.get(i).unwrap_or(&self.white_view)),
-				..default()
-			})
-			.collect();
+		let base_tex_infos: Vec<DescriptorImageInfo<'_>> = (0..256usize).map(|i| DescriptorImageInfo { image_view: Some(self.base_textures.get(i).unwrap_or(&self.white_view)), ..default() }).collect();
 		self.mat_ds = Some(DescriptorSet::new(
 			&context.descriptor_set_allocator,
 			&self.set2_mat_layout,
 			&[
 				WriteDescriptorSet::image_array(0, 0, &base_tex_infos),
-				WriteDescriptorSet::image(1, &DescriptorImageInfo {
-					sampler: Some(&self.tex_sampler),
-					..default()
-				}),
-				WriteDescriptorSet::buffer(2, &DescriptorBufferInfo {
-					buffer: Some(mat_buf.buffer()),
-					offset: mat_buf.offset(),
-					range: None,
-				}),
+				WriteDescriptorSet::image(1, &DescriptorImageInfo { sampler: Some(&self.tex_sampler), ..default() }),
+				WriteDescriptorSet::buffer(2, &DescriptorBufferInfo { buffer: Some(mat_buf.buffer()), offset: mat_buf.offset(), range: None }),
 			],
 			&[],
 		)?);
 		Ok(())
 	}
 
-	fn ensure_visible_variants(
-		&mut self,
-		context: &Context,
-		commands: &mut Commands,
-		cells: &[Mesh3dCell],
-		glb_to_world: f32,
-		view_proj: [[f32; 4]; 4],
-		shadow_view_proj: Option<[[f32; 4]; 4]>,
-	) -> Result {
+	fn ensure_visible_variants(&mut self, context: &Context, commands: &mut Commands, cells: &[Mesh3dCell], glb_to_world: f32, view_proj: [[f32; 4]; 4], shadow_view_proj: Option<[[f32; 4]; 4]>) -> Result {
 		let loaded: Vec<bool> = self.variants.iter().map(Option::is_some).collect();
 		let needed = collect_unloaded_visible_variants(&loaded, cells, glb_to_world, view_proj, shadow_view_proj);
 		if needed.is_empty() {
@@ -914,16 +710,7 @@ impl Mesh3dRenderer {
 		for variant_idx in needed {
 			let name = TILE_VARIANT_DIRS[variant_idx];
 			let glb_path = self.glb_root.join(format!("{name}.glb"));
-			let variant = load_glb_variant(
-				context,
-				commands,
-				&glb_path,
-				&self.white_view,
-				&mut self.merged_vertices,
-				&mut self.merged_indices,
-				&mut self.materials,
-				&mut self.base_textures,
-			)?;
+			let variant = load_glb_variant(context, commands, &glb_path, &self.white_view, &mut self.merged_vertices, &mut self.merged_indices, &mut self.materials, &mut self.base_textures)?;
 			self.variants[variant_idx] = Some(variant);
 		}
 		self.rebuild_gpu_mesh_state(context)
@@ -979,11 +766,7 @@ impl Mesh3dRenderer {
 			ranges.push((variant_idx, first, count));
 		}
 
-		let instance_vb = if !flat_instances.is_empty() {
-			Some(from_iter(context, BufferUsage::VERTEX_BUFFER, flat_instances)?)
-		} else {
-			None
-		};
+		let instance_vb = if !flat_instances.is_empty() { Some(from_iter(context, BufferUsage::VERTEX_BUFFER, flat_instances)?) } else { None };
 		Ok((instance_vb, ranges))
 	}
 
@@ -1002,10 +785,7 @@ impl Mesh3dRenderer {
 		decal_buf: &Subbuffer<[GroundDecal]>,
 		decal_index_buf: &Subbuffer<[u32]>,
 	) -> Result {
-		let shadow_extent = [
-			shadow_size[0].clamp(MIN_SHADOW_MAP_SIZE, MAX_SHADOW_MAP_SIZE),
-			shadow_size[1].clamp(MIN_SHADOW_MAP_SIZE, MAX_SHADOW_MAP_SIZE),
-		];
+		let shadow_extent = [shadow_size[0].clamp(MIN_SHADOW_MAP_SIZE, MAX_SHADOW_MAP_SIZE), shadow_size[1].clamp(MIN_SHADOW_MAP_SIZE, MAX_SHADOW_MAP_SIZE)];
 		let shadow_view = {
 			let mut slot = self.shadow_map_view.borrow_mut();
 			if slot.image().extent() != [shadow_extent[0], shadow_extent[1], 1] {
@@ -1030,25 +810,13 @@ impl Mesh3dRenderer {
 		let shadow_stale = *self.cached_shadow_key.borrow() != Some(shadow_key);
 		let run_shadow_pass = uniforms.lighting_mode >= 2 && uniforms.use_caster_shadow == 0 && shadow_stale;
 
-		self.ensure_visible_variants(
-			context,
-			commands,
-			cells,
-			uniforms.glb_to_world,
-			uniforms.view_proj,
-			run_shadow_pass.then_some(uniforms.shadow_view_proj),
-		)?;
+		self.ensure_visible_variants(context, commands, cells, uniforms.glb_to_world, uniforms.view_proj, run_shadow_pass.then_some(uniforms.shadow_view_proj))?;
 
 		let (main_instance_vb, main_ranges) = self.build_culled_instances(context, cells, uniforms.glb_to_world, uniforms.view_proj)?;
 
 		let u_buf = from_iter(context, BufferUsage::UNIFORM_BUFFER, [*uniforms])?;
-		let u_info = DescriptorBufferInfo {
-			buffer: Some(u_buf.buffer()),
-			offset: u_buf.offset(),
-			range: None,
-		};
-		let set0 = DescriptorSet::new(&context.descriptor_set_allocator, &self.pipeline_layout.set_layouts()[0], &[WriteDescriptorSet::buffer(0, &u_info)], &[
-		])?;
+		let u_info = DescriptorBufferInfo { buffer: Some(u_buf.buffer()), offset: u_buf.offset(), range: None };
+		let set0 = DescriptorSet::new(&context.descriptor_set_allocator, &self.pipeline_layout.set_layouts()[0], &[WriteDescriptorSet::buffer(0, &u_info)], &[])?;
 
 		// Pass 1: Directional Shadow Map Pass (only when shadowed lighting is active, caster shadows are off, and cache is stale)
 		if run_shadow_pass {
@@ -1056,24 +824,10 @@ impl Mesh3dRenderer {
 			commands
 				.begin_rendering(RenderingInfo {
 					render_area_extent: shadow_extent,
-					depth_attachment: Some(RenderingAttachmentInfo {
-						load_op: AttachmentLoadOp::Clear,
-						store_op: AttachmentStoreOp::Store,
-						clear_value: Some(1f32.into()),
-						..RenderingAttachmentInfo::new(shadow_view.clone())
-					}),
+					depth_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Clear, store_op: AttachmentStoreOp::Store, clear_value: Some(1f32.into()), ..RenderingAttachmentInfo::new(shadow_view.clone()) }),
 					..default()
 				})?
-				.set_viewport(
-					0,
-					[Viewport {
-						offset: [0., shadow_extent[1] as f32],
-						extent: [shadow_extent[0] as f32, -(shadow_extent[1] as f32)],
-						..default()
-					}]
-					.into_iter()
-					.collect(),
-				)?;
+				.set_viewport(0, [Viewport { offset: [0., shadow_extent[1] as f32], extent: [shadow_extent[0] as f32, -(shadow_extent[1] as f32)], ..default() }].into_iter().collect())?;
 
 			let (shadow_instance_vb, shadow_ranges) = self.build_culled_instances(context, cells, uniforms.glb_to_world, uniforms.shadow_view_proj)?;
 			if let (Some(inst_vb), Some(merged_vb), Some(merged_ib), Some(mat_ds)) = (&shadow_instance_vb, &self.merged_vb, &self.merged_ib, &self.mat_ds) {
@@ -1083,13 +837,7 @@ impl Mesh3dRenderer {
 						continue;
 					};
 					for prim in &variant.primitives {
-						indirect_cmds.push(DrawIndexedIndirectCommand {
-							index_count: prim.index_count,
-							instance_count: inst_count,
-							first_index: prim.first_index,
-							vertex_offset: prim.vertex_offset,
-							first_instance: first_inst,
-						});
+						indirect_cmds.push(DrawIndexedIndirectCommand { index_count: prim.index_count, instance_count: inst_count, first_index: prim.first_index, vertex_offset: prim.vertex_offset, first_instance: first_inst });
 					}
 				}
 				if !indirect_cmds.is_empty() {
@@ -1116,13 +864,7 @@ impl Mesh3dRenderer {
 			if slot.as_ref().is_none_or(|v| v.image().extent() != extent) {
 				let depth_img = Image::new(
 					&context.memory_allocator,
-					&ImageCreateInfo {
-						image_type: ImageType::Dim2d,
-						format: Format::D32_SFLOAT,
-						extent,
-						usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT | ImageUsage::SAMPLED,
-						..default()
-					},
+					&ImageCreateInfo { image_type: ImageType::Dim2d, format: Format::D32_SFLOAT, extent, usage: ImageUsage::DEPTH_STENCIL_ATTACHMENT | ImageUsage::SAMPLED, ..default() },
 					&default(),
 				)?;
 				*slot = Some(ImageView::new_default(&depth_img)?);
@@ -1142,12 +884,7 @@ impl Mesh3dRenderer {
 		let shadow_set1 = {
 			let mut slot = self.cached_set1.borrow_mut();
 			let cache_hit = slot.as_ref().is_some_and(|c| {
-				c.shadow_view_ptr == shadow_view_ptr
-					&& c.caster_view_ptr == caster_view_ptr
-					&& c.biome_view_ptr == biome_view_ptr
-					&& c.proj_tex_gen == proj_tex_gen
-					&& c.decal_buf_ptr == decal_buf_ptr
-					&& c.decal_idx_ptr == decal_idx_ptr
+				c.shadow_view_ptr == shadow_view_ptr && c.caster_view_ptr == caster_view_ptr && c.biome_view_ptr == biome_view_ptr && c.proj_tex_gen == proj_tex_gen && c.decal_buf_ptr == decal_buf_ptr && c.decal_idx_ptr == decal_idx_ptr
 			});
 			if cache_hit {
 				slot.as_ref().unwrap().ds.clone()
@@ -1155,76 +892,28 @@ impl Mesh3dRenderer {
 				let proj_infos: Vec<DescriptorImageInfo<'_>> = match proj_textures {
 					Some((textures, _)) => {
 						let fallback = &textures[0];
-						(0..2048usize)
-							.map(|i| DescriptorImageInfo {
-								image_view: Some(textures.get(i).unwrap_or(fallback)),
-								..default()
-							})
-							.collect()
+						(0..2048usize).map(|i| DescriptorImageInfo { image_view: Some(textures.get(i).unwrap_or(fallback)), ..default() }).collect()
 					},
-					None => vec![
-						DescriptorImageInfo {
-							image_view: Some(&self.white_view),
-							..default()
-						};
-						2048
-					],
+					None => vec![DescriptorImageInfo { image_view: Some(&self.white_view), ..default() }; 2048],
 				};
 				let ds = DescriptorSet::new(
 					&context.descriptor_set_allocator,
 					&self.pipeline_layout.set_layouts()[1],
 					&[
-						WriteDescriptorSet::image(0, &DescriptorImageInfo {
-							image_view: Some(&shadow_view),
-							..default()
-						}),
-						WriteDescriptorSet::image(1, &DescriptorImageInfo {
-							sampler: Some(&self.shadow_sampler),
-							..default()
-						}),
-						WriteDescriptorSet::image(2, &DescriptorImageInfo {
-							image_view: Some(caster_buf_view),
-							..default()
-						}),
-						WriteDescriptorSet::image(3, &DescriptorImageInfo {
-							sampler: Some(&self.caster_shadow_sampler),
-							..default()
-						}),
+						WriteDescriptorSet::image(0, &DescriptorImageInfo { image_view: Some(&shadow_view), ..default() }),
+						WriteDescriptorSet::image(1, &DescriptorImageInfo { sampler: Some(&self.shadow_sampler), ..default() }),
+						WriteDescriptorSet::image(2, &DescriptorImageInfo { image_view: Some(caster_buf_view), ..default() }),
+						WriteDescriptorSet::image(3, &DescriptorImageInfo { sampler: Some(&self.caster_shadow_sampler), ..default() }),
 						WriteDescriptorSet::image_array(4, 0, &proj_infos),
-						WriteDescriptorSet::image(5, &DescriptorImageInfo {
-							sampler: Some(&self.proj_sampler),
-							..default()
-						}),
-						WriteDescriptorSet::image(6, &DescriptorImageInfo {
-							sampler: Some(&self.proj_linear_sampler),
-							..default()
-						}),
-						WriteDescriptorSet::image(7, &DescriptorImageInfo {
-							image_view: Some(biome_buf_view),
-							..default()
-						}),
-						WriteDescriptorSet::buffer(8, &DescriptorBufferInfo {
-							buffer: Some(decal_buf.buffer()),
-							offset: decal_buf.offset(),
-							range: None,
-						}),
-						WriteDescriptorSet::buffer(9, &DescriptorBufferInfo {
-							buffer: Some(decal_index_buf.buffer()),
-							offset: decal_index_buf.offset(),
-							range: None,
-						}),
+						WriteDescriptorSet::image(5, &DescriptorImageInfo { sampler: Some(&self.proj_sampler), ..default() }),
+						WriteDescriptorSet::image(6, &DescriptorImageInfo { sampler: Some(&self.proj_linear_sampler), ..default() }),
+						WriteDescriptorSet::image(7, &DescriptorImageInfo { image_view: Some(biome_buf_view), ..default() }),
+						WriteDescriptorSet::buffer(8, &DescriptorBufferInfo { buffer: Some(decal_buf.buffer()), offset: decal_buf.offset(), range: None }),
+						WriteDescriptorSet::buffer(9, &DescriptorBufferInfo { buffer: Some(decal_index_buf.buffer()), offset: decal_index_buf.offset(), range: None }),
 					],
 					&[],
 				)?;
-				*slot = Some(CachedSet1 {
-					shadow_view_ptr,
-					caster_view_ptr,
-					biome_view_ptr,
-					proj_tex_gen,
-					decal_buf_ptr,
-					decal_idx_ptr,
-					ds: ds.clone(),
-				});
+				*slot = Some(CachedSet1 { shadow_view_ptr, caster_view_ptr, biome_view_ptr, proj_tex_gen, decal_buf_ptr, decal_idx_ptr, ds: ds.clone() });
 				ds
 			}
 		};
@@ -1237,24 +926,10 @@ impl Mesh3dRenderer {
 					clear_value: Some([0.04f32, 0.06, 0.08, 1.].into()),
 					..RenderingAttachmentInfo::new(target)
 				})],
-				depth_attachment: Some(RenderingAttachmentInfo {
-					load_op: AttachmentLoadOp::Clear,
-					store_op: AttachmentStoreOp::Store,
-					clear_value: Some(1f32.into()),
-					..RenderingAttachmentInfo::new(depth_view)
-				}),
+				depth_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Clear, store_op: AttachmentStoreOp::Store, clear_value: Some(1f32.into()), ..RenderingAttachmentInfo::new(depth_view) }),
 				..default()
 			})?
-			.set_viewport(
-				0,
-				[Viewport {
-					offset: [0., h],
-					extent: [w, -h],
-					..default()
-				}]
-				.into_iter()
-				.collect(),
-			)?;
+			.set_viewport(0, [Viewport { offset: [0., h], extent: [w, -h], ..default() }].into_iter().collect())?;
 
 		if let (Some(inst_vb), Some(merged_vb), Some(merged_ib), Some(mat_ds)) = (&main_instance_vb, &self.merged_vb, &self.merged_ib, &self.mat_ds) {
 			let mut cmds_back = Vec::new();
@@ -1264,13 +939,7 @@ impl Mesh3dRenderer {
 					continue;
 				};
 				for prim in &variant.primitives {
-					let cmd = DrawIndexedIndirectCommand {
-						index_count: prim.index_count,
-						instance_count: inst_count,
-						first_index: prim.first_index,
-						vertex_offset: prim.vertex_offset,
-						first_instance: first_inst,
-					};
+					let cmd = DrawIndexedIndirectCommand { index_count: prim.index_count, instance_count: inst_count, first_index: prim.first_index, vertex_offset: prim.vertex_offset, first_instance: first_inst };
 					if prim.double_sided {
 						cmds_none.push(cmd);
 					} else {
@@ -1304,20 +973,10 @@ impl Mesh3dRenderer {
 }
 
 fn mat4_mul_point(m: [[f32; 4]; 4], p: [f32; 3]) -> [f32; 3] {
-	[
-		m[0][0] * p[0] + m[1][0] * p[1] + m[2][0] * p[2] + m[3][0],
-		m[0][1] * p[0] + m[1][1] * p[1] + m[2][1] * p[2] + m[3][1],
-		m[0][2] * p[0] + m[1][2] * p[1] + m[2][2] * p[2] + m[3][2],
-	]
+	[m[0][0] * p[0] + m[1][0] * p[1] + m[2][0] * p[2] + m[3][0], m[0][1] * p[0] + m[1][1] * p[1] + m[2][1] * p[2] + m[3][1], m[0][2] * p[0] + m[1][2] * p[1] + m[2][2] * p[2] + m[3][2]]
 }
 
-fn mat4_mul_dir(m: [[f32; 4]; 4], d: [f32; 3]) -> [f32; 3] {
-	[
-		m[0][0] * d[0] + m[1][0] * d[1] + m[2][0] * d[2],
-		m[0][1] * d[0] + m[1][1] * d[1] + m[2][1] * d[2],
-		m[0][2] * d[0] + m[1][2] * d[1] + m[2][2] * d[2],
-	]
-}
+fn mat4_mul_dir(m: [[f32; 4]; 4], d: [f32; 3]) -> [f32; 3] { [m[0][0] * d[0] + m[1][0] * d[1] + m[2][0] * d[2], m[0][1] * d[0] + m[1][1] * d[1] + m[2][1] * d[2], m[0][2] * d[0] + m[1][2] * d[1] + m[2][2] * d[2]] }
 
 fn aabb_intersects_clip_xy(bounds_min: [f32; 3], bounds_max: [f32; 3], world_pos: [f32; 3], yaw_radians: f32, glb_to_world: f32, view_proj: [[f32; 4]; 4]) -> bool {
 	if bounds_min[0] > bounds_max[0] {

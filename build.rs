@@ -15,9 +15,7 @@ fn main() {
 
 		// 1. Parse & validate WGSL with naga
 		let module = naga::front::wgsl::parse_str(&wgsl_src).unwrap_or_else(|e| panic!("WGSL parse error in {stem}.wgsl:\n{}", e.emit_to_string(&wgsl_src)));
-		let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
-			.validate(&module)
-			.unwrap();
+		let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap();
 
 		// 2. Emit SPIR-V binary (keep DEBUG names so vulkano vertex reflection & vulkano-spirv work in release)
 		let mut spv_options = naga::back::spv::Options::default();
@@ -33,11 +31,7 @@ fn main() {
 		// 3. Wrap .spv in an object file exposing _binary_<stem>_spv_start / _end
 		let spv_file = format!("{stem}.spv");
 		let obj_file = format!("{stem}_spv.o");
-		let status = Command::new("ld")
-			.current_dir(&out_dir)
-			.args(["-r", "-b", "binary", "-o", &obj_file, &spv_file])
-			.status()
-			.expect("Failed to run ld to embed SPIR-V");
+		let status = Command::new("ld").current_dir(&out_dir).args(["-r", "-b", "binary", "-o", &obj_file, &spv_file]).status().expect("Failed to run ld to embed SPIR-V");
 		assert!(status.success());
 
 		println!("cargo:rustc-link-arg={out_dir}/{obj_file}");

@@ -11,10 +11,7 @@ use crate::{app::App, cli::CliConfig};
 pub fn run_headless(cfg: &CliConfig) -> Result {
 	let [width, height] = cfg.resolution;
 	let vulkan = unsafe { VulkanLibrary::new() }?;
-	let instance = Instance::new(&vulkan, &InstanceCreateInfo {
-		enabled_layers: &["VK_LAYER_KHRONOS_validation"],
-		..default()
-	})?;
+	let instance = Instance::new(&vulkan, &InstanceCreateInfo { enabled_layers: &["VK_LAYER_KHRONOS_validation"], ..default() })?;
 
 	let preferred_gpu = cfg.app.renderer_mode.preferred_gpu();
 	let mut candidates: Vec<_> = instance
@@ -31,14 +28,7 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
 
 	let (device, queues) = Device::new(&physical_device, &DeviceCreateInfo {
 		queue_create_infos: &[QueueCreateInfo { queue_family_index, ..default() }],
-		enabled_features: &DeviceFeatures {
-			dynamic_rendering: true,
-			multi_draw_indirect: true,
-			draw_indirect_first_instance: true,
-			shader_int64: true,
-			shader_buffer_int64_atomics: true,
-			..default()
-		},
+		enabled_features: &DeviceFeatures { dynamic_rendering: true, multi_draw_indirect: true, draw_indirect_first_instance: true, shader_int64: true, shader_buffer_int64_atomics: true, ..default() },
 		..default()
 	})?;
 	let [queue] = queues.try_into().unwrap();
@@ -61,13 +51,7 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
 		let make_target_view = || -> Result<Arc<ImageView>> {
 			let target_image = Image::new(
 				&context.memory_allocator,
-				&ImageCreateInfo {
-					image_type: ImageType::Dim2d,
-					format,
-					extent: [width, height, 1],
-					usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::TRANSFER_SRC,
-					..default()
-				},
+				&ImageCreateInfo { image_type: ImageType::Dim2d, format, extent: [width, height, 1], usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::TRANSFER_SRC, ..default() },
 				&default(),
 			)?;
 			Ok(ImageView::new_default(&target_image)?)
@@ -134,14 +118,7 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
 		let (cm, cp50, cp95, cmin) = stats(cpu_ms);
 		let (gm, gp50, gp95, gmin) = stats(gpu_wait_ms);
 		let (tm, tp50, tp95, tmin) = stats(total_ms);
-		println!(
-			"PROFILE renderer={} {}x{} zoom={:.2} frames={}:",
-			cfg.app.renderer_mode.as_str(),
-			width,
-			height,
-			cfg.app.zoom,
-			profile_frames
-		);
+		println!("PROFILE renderer={} {}x{} zoom={:.2} frames={}:", cfg.app.renderer_mode.as_str(), width, height, cfg.app.zoom, profile_frames);
 		println!("  CPU:   mean={cm:.2}ms  p50={cp50:.2}ms  p95={cp95:.2}ms  min={cmin:.2}ms");
 		println!("  Wait:  mean={gm:.2}ms  p50={gp50:.2}ms  p95={gp95:.2}ms  min={gmin:.2}ms");
 		println!("  Frame: mean={tm:.2}ms ({:.1} fps)  p50={tp50:.2}ms  p95={tp95:.2}ms  min={tmin:.2}ms", 1000. / tm);

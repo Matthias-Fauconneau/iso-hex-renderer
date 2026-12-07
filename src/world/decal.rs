@@ -150,13 +150,7 @@ pub fn build_terrain_decals(cells: &[HexCell], world: &ProceduralWorld, limeston
 			let half_z = 0.55 + u2 * 0.30;
 			let tex_id = limestone_tex_ids[(h as usize) % limestone_tex_ids.len()];
 
-			decals.push(GroundDecal {
-				center_xz: [cell.world_pos[0], cell.world_pos[2]],
-				inv_half_extents: [1. / half_x, 1. / half_z],
-				rot_sin_cos: [angle.sin(), angle.cos()],
-				tex_id,
-				opacity: 0.78,
-			});
+			decals.push(GroundDecal { center_xz: [cell.world_pos[0], cell.world_pos[2]], inv_half_extents: [1. / half_x, 1. / half_z], rot_sin_cos: [angle.sin(), angle.cos()], tex_id, opacity: 0.78 });
 			radii.push((half_x * half_x + half_z * half_z).sqrt());
 		} else if !swale_tex_ids.is_empty() && FULL_LAND_VARIANTS.contains(&cell.variant_index) {
 			let swale = world.sample_swale_factor(cell.world_pos[0] as f64, cell.world_pos[2] as f64);

@@ -4,9 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use super::{CANONICAL_DUAL_BLOB_SPECS, HEX_DIRS, HexCell, has_exact_dual_blob_variant, resolve_dual_blob_variant, resolve_mouth_variant, resolve_river_variant};
 use crate::renderer::{
-	ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, CORAL_OUTCROP_FEATURE_COUNT, CORAL_OUTCROP_FEATURE_START, DEADWOOD_FEATURE_COUNT, DEADWOOD_FEATURE_START, FULL_LAND_VARIANTS,
-	MANGROVE_BUSH_FEATURE_COUNT, MANGROVE_BUSH_FEATURE_START, MANGROVE_FEATURE_COUNT, MANGROVE_FEATURE_START, MANGROVE_ISLET_FEATURE_COUNT, MANGROVE_ISLET_FEATURE_START, SALICORNIA_MAT_FEATURE_COUNT,
-	SALICORNIA_MAT_FEATURE_START, SCRUB_TREE_FEATURE_COUNT, SCRUB_TREE_FEATURE_START, TUSSOCK_FEATURE_COUNT, TUSSOCK_FEATURE_START, mesh3d::GLB_TO_WORLD_SCALE,
+	ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, CORAL_OUTCROP_FEATURE_COUNT, CORAL_OUTCROP_FEATURE_START, DEADWOOD_FEATURE_COUNT, DEADWOOD_FEATURE_START, FULL_LAND_VARIANTS, MANGROVE_BUSH_FEATURE_COUNT, MANGROVE_BUSH_FEATURE_START,
+	MANGROVE_FEATURE_COUNT, MANGROVE_FEATURE_START, MANGROVE_ISLET_FEATURE_COUNT, MANGROVE_ISLET_FEATURE_START, SALICORNIA_MAT_FEATURE_COUNT, SALICORNIA_MAT_FEATURE_START, SCRUB_TREE_FEATURE_COUNT, SCRUB_TREE_FEATURE_START,
+	TUSSOCK_FEATURE_COUNT, TUSSOCK_FEATURE_START, mesh3d::GLB_TO_WORLD_SCALE,
 };
 
 pub const DEFAULT_WORLD_PARAMS_PATH: &str = "world.json";
@@ -408,15 +408,7 @@ impl Default for ProceduralWorld {
 }
 
 impl ProceduralWorld {
-	pub fn with_params(params: ProceduralParams) -> Self {
-		Self {
-			params,
-			generated: HashSet::new(),
-			resolved_tiles: HashMap::new(),
-			river_masks: HashMap::new(),
-			cells: Vec::new(),
-		}
-	}
+	pub fn with_params(params: ProceduralParams) -> Self { Self { params, generated: HashSet::new(), resolved_tiles: HashMap::new(), river_masks: HashMap::new(), cells: Vec::new() } }
 
 	pub fn params(&self) -> &ProceduralParams { &self.params }
 
@@ -851,15 +843,7 @@ impl ProceduralWorld {
 		let z = -1.5 * r as f32;
 		let (variant_index, yaw_index) = self.resolve_tile(q, r);
 
-		HexCell {
-			q,
-			r,
-			world_pos: [x, 0., z],
-			variant_index,
-			yaw_index,
-			caster_height: 1.,
-			decal_slice: 0,
-		}
+		HexCell { q, r, world_pos: [x, 0., z], variant_index, yaw_index, caster_height: 1., decal_slice: 0 }
 	}
 
 	fn tree_candidate(&self, gx: i32, gz: i32) -> Option<(f64, f64, u64)> {
@@ -1132,15 +1116,7 @@ impl ProceduralWorld {
 				};
 				let yaw = ((hv >> 40) as usize) % 6;
 				let wy = self.full_land_surface_world_y(q, r, tile_yaw, wx, wz);
-				self.cells.push(HexCell {
-					q,
-					r,
-					world_pos: [wx as f32, wy, wz as f32],
-					variant_index: variant,
-					yaw_index: yaw,
-					caster_height: 1.,
-					decal_slice: 0,
-				});
+				self.cells.push(HexCell { q, r, world_pos: [wx as f32, wy, wz as f32], variant_index: variant, yaw_index: yaw, caster_height: 1., decal_slice: 0 });
 			}
 
 			// World-space ground-cover overlays (salicornia mats in swales,
@@ -1150,14 +1126,8 @@ impl ProceduralWorld {
 				let gc_min_dist = 1.15;
 				let (guc, gvc) = world_to_grid(cx, cz, gc_cell_size, GROUND_COVER_GRID_ANGLE);
 				let gc_span = (2. / 3f64.sqrt()) / gc_cell_size;
-				let gc_accepted = self.select_poisson_patch(
-					(guc - gc_span).floor() as i32,
-					(guc + gc_span).floor() as i32,
-					(gvc - gc_span).floor() as i32,
-					(gvc + gc_span).floor() as i32,
-					gc_min_dist,
-					Self::valid_ground_cover_candidate,
-				);
+				let gc_accepted =
+					self.select_poisson_patch((guc - gc_span).floor() as i32, (guc + gc_span).floor() as i32, (gvc - gc_span).floor() as i32, (gvc + gc_span).floor() as i32, gc_min_dist, Self::valid_ground_cover_candidate);
 				for (wx, wz, prio, ()) in gc_accepted {
 					if world_to_nearest_hex(wx, wz) != (q, r) {
 						continue;
@@ -1180,15 +1150,7 @@ impl ProceduralWorld {
 					if let Some(variant_index) = variant {
 						let yaw = ((hv >> 40) as usize) % 6;
 						let wy = self.full_land_surface_world_y(q, r, tile_yaw, wx, wz);
-						self.cells.push(HexCell {
-							q,
-							r,
-							world_pos: [wx as f32, wy, wz as f32],
-							variant_index,
-							yaw_index: yaw,
-							caster_height: 1.,
-							decal_slice: 0,
-						});
+						self.cells.push(HexCell { q, r, world_pos: [wx as f32, wy, wz as f32], variant_index, yaw_index: yaw, caster_height: 1., decal_slice: 0 });
 					}
 				}
 			}
@@ -1219,15 +1181,7 @@ impl ProceduralWorld {
 					MANGROVE_BUSH_FEATURE_START + (idx % MANGROVE_BUSH_FEATURE_COUNT)
 				};
 				let yaw = ((hv >> 40) as usize) % 6;
-				self.cells.push(HexCell {
-					q,
-					r,
-					world_pos: [wx as f32, wy, wz as f32],
-					variant_index: variant,
-					yaw_index: yaw,
-					caster_height: 1.,
-					decal_slice: 0,
-				});
+				self.cells.push(HexCell { q, r, world_pos: [wx as f32, wy, wz as f32], variant_index: variant, yaw_index: yaw, caster_height: 1., decal_slice: 0 });
 			}
 		}
 	}
@@ -1326,31 +1280,16 @@ mod tests {
 		let mut world = ProceduralWorld::default();
 		world.extend_radius(15);
 
-		let terrain: HashMap<(i32, i32), usize> = world
-			.cells()
-			.iter()
-			.filter(|c| c.variant_index < FEATURE_VARIANT_START)
-			.map(|c| ((c.q, c.r), c.variant_index))
-			.collect();
+		let terrain: HashMap<(i32, i32), usize> = world.cells().iter().filter(|c| c.variant_index < FEATURE_VARIANT_START).map(|c| ((c.q, c.r), c.variant_index)).collect();
 
-		let acacias: Vec<&HexCell> = world
-			.cells()
-			.iter()
-			.filter(|c| (ACACIA_FEATURE_START..ACACIA_FEATURE_START + ACACIA_FEATURE_COUNT).contains(&c.variant_index))
-			.collect();
+		let acacias: Vec<&HexCell> = world.cells().iter().filter(|c| (ACACIA_FEATURE_START..ACACIA_FEATURE_START + ACACIA_FEATURE_COUNT).contains(&c.variant_index)).collect();
 		assert!(!acacias.is_empty(), "expected acacia trees in procedural world");
 
 		let min_acacia_d2 = (world.params().acacia_min_dist as f32 - 1e-4).powi(2);
 		for (i, a) in acacias.iter().enumerate() {
 			let v = terrain[&(a.q, a.r)];
 			assert!(FULL_LAND_VARIANTS.contains(&v), "acacia on non-full-land hex ({}, {}) variant {}", a.q, a.r, v);
-			assert_eq!(
-				world_to_nearest_hex(a.world_pos[0] as f64, a.world_pos[2] as f64),
-				(a.q, a.r),
-				"acacia world_pos does not map to owning hex ({}, {})",
-				a.q,
-				a.r
-			);
+			assert_eq!(world_to_nearest_hex(a.world_pos[0] as f64, a.world_pos[2] as f64), (a.q, a.r), "acacia world_pos does not map to owning hex ({}, {})", a.q, a.r);
 			for b in &acacias[i + 1..] {
 				let dx = a.world_pos[0] - b.world_pos[0];
 				let dz = a.world_pos[2] - b.world_pos[2];
@@ -1358,24 +1297,14 @@ mod tests {
 			}
 		}
 
-		let mangroves: Vec<&HexCell> = world
-			.cells()
-			.iter()
-			.filter(|c| (MANGROVE_FEATURE_START..MANGROVE_FEATURE_START + MANGROVE_FEATURE_COUNT).contains(&c.variant_index))
-			.collect();
+		let mangroves: Vec<&HexCell> = world.cells().iter().filter(|c| (MANGROVE_FEATURE_START..MANGROVE_FEATURE_START + MANGROVE_FEATURE_COUNT).contains(&c.variant_index)).collect();
 		assert!(!mangroves.is_empty(), "expected mangrove trees in procedural world");
 
 		let min_mangrove_d2 = (world.params().mangrove_min_dist as f32 - 1e-4).powi(2);
 		for (i, a) in mangroves.iter().enumerate() {
 			let v = terrain[&(a.q, a.r)];
 			assert!((2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&v), "mangrove on non-shoreline hex ({}, {}) variant {}", a.q, a.r, v);
-			assert_eq!(
-				world_to_nearest_hex(a.world_pos[0] as f64, a.world_pos[2] as f64),
-				(a.q, a.r),
-				"mangrove world_pos does not map to owning hex ({}, {})",
-				a.q,
-				a.r
-			);
+			assert_eq!(world_to_nearest_hex(a.world_pos[0] as f64, a.world_pos[2] as f64), (a.q, a.r), "mangrove world_pos does not map to owning hex ({}, {})", a.q, a.r);
 			for b in &mangroves[i + 1..] {
 				let dx = a.world_pos[0] - b.world_pos[0];
 				let dz = a.world_pos[2] - b.world_pos[2];
@@ -1395,18 +1324,8 @@ mod tests {
 		b.extend_for_view(800., 600., 64., sin_p, 0.35, [0., 0.]);
 		b.extend_radius(12);
 
-		let trees_a: Vec<([i32; 2], usize, usize, [u32; 3])> = a
-			.cells()
-			.iter()
-			.filter(|c| c.variant_index >= FEATURE_VARIANT_START)
-			.map(|c| ([c.q, c.r], c.variant_index, c.yaw_index, c.world_pos.map(f32::to_bits)))
-			.collect();
-		let trees_b: Vec<([i32; 2], usize, usize, [u32; 3])> = b
-			.cells()
-			.iter()
-			.filter(|c| c.variant_index >= FEATURE_VARIANT_START)
-			.map(|c| ([c.q, c.r], c.variant_index, c.yaw_index, c.world_pos.map(f32::to_bits)))
-			.collect();
+		let trees_a: Vec<([i32; 2], usize, usize, [u32; 3])> = a.cells().iter().filter(|c| c.variant_index >= FEATURE_VARIANT_START).map(|c| ([c.q, c.r], c.variant_index, c.yaw_index, c.world_pos.map(f32::to_bits))).collect();
+		let trees_b: Vec<([i32; 2], usize, usize, [u32; 3])> = b.cells().iter().filter(|c| c.variant_index >= FEATURE_VARIANT_START).map(|c| ([c.q, c.r], c.variant_index, c.yaw_index, c.world_pos.map(f32::to_bits))).collect();
 		assert_eq!(trees_a.len(), trees_b.len());
 		for t in &trees_a {
 			assert!(trees_b.contains(t), "missing tree {t:?} after streamed generation");
@@ -1426,27 +1345,16 @@ mod tests {
 	fn high_mangrove_density_increases_shoreline_trees() {
 		let mut default_world = ProceduralWorld::default();
 		default_world.extend_radius(10);
-		let default_mangroves = default_world
-			.cells()
-			.iter()
-			.filter(|c| (MANGROVE_FEATURE_START..MANGROVE_FEATURE_START + MANGROVE_FEATURE_COUNT).contains(&c.variant_index))
-			.count();
+		let default_mangroves = default_world.cells().iter().filter(|c| (MANGROVE_FEATURE_START..MANGROVE_FEATURE_START + MANGROVE_FEATURE_COUNT).contains(&c.variant_index)).count();
 
 		let mut dense_params = ProceduralParams::default();
 		dense_params.mangrove_density_min = 1.;
 		dense_params.mangrove_density_max = 1.;
 		let mut dense_world = ProceduralWorld::with_params(dense_params);
 		dense_world.extend_radius(10);
-		let dense_mangroves = dense_world
-			.cells()
-			.iter()
-			.filter(|c| (MANGROVE_FEATURE_START..MANGROVE_FEATURE_START + MANGROVE_FEATURE_COUNT).contains(&c.variant_index))
-			.count();
+		let dense_mangroves = dense_world.cells().iter().filter(|c| (MANGROVE_FEATURE_START..MANGROVE_FEATURE_START + MANGROVE_FEATURE_COUNT).contains(&c.variant_index)).count();
 
-		assert!(
-			dense_mangroves > default_mangroves * 3 / 2,
-			"expected dense mangroves ({dense_mangroves}) to be >1.5x default ({default_mangroves})"
-		);
+		assert!(dense_mangroves > default_mangroves * 3 / 2, "expected dense mangroves ({dense_mangroves}) to be >1.5x default ({default_mangroves})");
 	}
 
 	#[test]
@@ -1461,10 +1369,7 @@ mod tests {
 		for cell in world.cells() {
 			if cell.variant_index >= TUSSOCK_FEATURE_START {
 				let wy = cell.world_pos[1];
-				assert!(
-					wy >= min_expected && wy <= max_expected,
-					"ground-cover feature Y {wy} outside full-land undulation bounds [{min_expected}, {max_expected}]"
-				);
+				assert!(wy >= min_expected && wy <= max_expected, "ground-cover feature Y {wy} outside full-land undulation bounds [{min_expected}, {max_expected}]");
 				ground_cover_ys.push(wy);
 			}
 		}
@@ -1514,11 +1419,7 @@ mod tests {
 
 		let terrain: HashMap<(i32, i32), HexCell> = world.cells().iter().filter(|c| c.variant_index < FEATURE_VARIANT_START).map(|c| ((c.q, c.r), c.clone())).collect();
 
-		let river_coords: Vec<(i32, i32)> = terrain
-			.iter()
-			.filter(|(_, c)| is_inland_river(c.variant_index) || is_mouth(c.variant_index))
-			.map(|(&coord, _)| coord)
-			.collect();
+		let river_coords: Vec<(i32, i32)> = terrain.iter().filter(|(_, c)| is_inland_river(c.variant_index) || is_mouth(c.variant_index)).map(|(&coord, _)| coord).collect();
 
 		assert!(!river_coords.is_empty(), "expected river tiles in world");
 		assert!(river_coords.iter().any(|coord| is_mouth(terrain[coord].variant_index)), "expected at least one river mouth tile");
@@ -1554,11 +1455,7 @@ mod tests {
 			}
 
 			assert_eq!(mouth_count, 1, "river network starting at {start:?} has {mouth_count} mouths (expected 1)");
-			assert_eq!(
-				directed_edge_count,
-				2 * (node_count - 1),
-				"river network starting at {start:?} is not a tree (nodes={node_count}, directed_edges={directed_edge_count})"
-			);
+			assert_eq!(directed_edge_count, 2 * (node_count - 1), "river network starting at {start:?} is not a tree (nodes={node_count}, directed_edges={directed_edge_count})");
 		}
 	}
 
