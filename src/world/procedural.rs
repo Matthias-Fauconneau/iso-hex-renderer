@@ -337,8 +337,8 @@ fn dual_edge_land_dist(x: f64, z: f64, edge_mask: u8, vert_mask: u8, e: usize, a
 		let half_len = apothem * 0.57735026919;
 		let v_prev = (e + 5) % 6;
 		let v_next = e;
-		let inset_a = if (vert_mask >> v_prev) & 1 != 0 { 1.15 } else { 0. };
-		let inset_b = if (vert_mask >> v_next) & 1 != 0 { 1.15 } else { 0. };
+		let inset_a = if (vert_mask >> v_prev) & 1 != 0 { 2.55 } else { 0. };
+		let inset_b = if (vert_mask >> v_next) & 1 != 0 { 2.55 } else { 0. };
 		let ax = nc * apothem - tx * (half_len - inset_a);
 		let az = ns * apothem - tz * (half_len - inset_a);
 		let bx = nc * apothem + tx * (half_len - inset_b);
@@ -372,7 +372,7 @@ fn dual_blob_height(seed: u64, x: f64, z: f64, edge_mask: u8, vert_mask: u8, apo
 			dv_min = dv_min.min(dual_vert_water_dist(x, z, vert_mask, v, apothem));
 		}
 
-		let d_water = 0f64.max(de_min.min(dv_min + 0.15));
+		let d_water = 0f64.max(de_min.min(dv_min));
 
 		let mut d_land = 999f64;
 		for e in 0..6 {

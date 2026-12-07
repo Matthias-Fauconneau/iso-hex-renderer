@@ -4,9 +4,11 @@ Guidelines and invariants for writing procedural `.ulam` hex tile families (`ula
 
 ## 1. Geometry & Edge Profile Continuity
 
-- **Pin boundary height profiles**:
-  - **Land edges**: Pin inactive edges and corners to `GROUND_Y` via `dual_land_lock(...)`.
+- **Pin boundary height profiles & avoid `L-W` corner pinches**:
+  - **Land edges**: Pin inactive edges and corners to `GROUND_Y` via `dual_land_lock(...)`. On edges ending at a `W` corner, use a sufficiently wide inset (`inset_a/b = 2.55` in `dual_edge_land_dist`) so `L-W` corners taper smoothly into the coastal bank instead of pinching out into sharp corner teeth (keep the mirrored `dual_blob_height` in `src/world/procedural.rs` in sync for mangrove placement).
   - **River/coast edges**: Ensure any interior meander or undulation vanishes before the hex rim (`rim_t = smoothstep(0.62, 0.90, hn)`, `edge_blend = smoothstep(0.68, 0.92, hn)`) so adjacent tiles share an identical cross-section.
+- **Smooth raw hex-grid water masks**:
+  - `ProceduralWorld::is_water` applies 2 passes of `smooth_water_step` to prune 1-hex islands/peninsulas, 1-hex pockets, and 1-hex bridges/channels before resolving tile variants.
 - **Zero-slope transitions & no double-locking at feeding/coast edges**:
   - Transition tiles (e.g. `river_mouth_*`) must keep their upstream entry (`x = -apothem`) identical to the feeding tile family well into the interior (`flare_t = smoothstep(-apothem * 0.55, apothem * 0.55, x)` stays `0.0` for `x <= -3.3`) so both height and smooth vertex normals match across the boundary.
   - Because `dual_blob_height_variant` already applies `dual_land_lock`, transition tiles must lock only `y_river` (`lerp(GROUND_Y, y_river, dual_land_lock(x, z, 8, 0, apothem))`) before `min_f(y_river_locked, y_coast)`—never apply `dual_land_lock` a second time over `y_coast`, or `L-W` corner bevel slopes will diverge from `db_*` tiles.
