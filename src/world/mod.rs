@@ -242,11 +242,58 @@ pub fn resolve_dual_blob_variant(
     (FULL_LAND_VARIANTS[0], 0)
 }
 
+/// Canonical `(variant_index, river_edge_mask)` pairs at yaw = 0 for inland river tiles.
+pub const CANONICAL_RIVER_SPECS: [(usize, u8); 5] = [
+    (71, 9),  // river_01_straight (E, W)
+    (72, 5),  // river_02_bend120 (E, SW)
+    (73, 3),  // river_03_bend60 (E, SE)
+    (74, 42), // river_04_confluence (SE, W, NE)
+    (75, 1),  // river_05_headwater (E)
+];
+
+/// Canonical `(variant_index, river_edge_mask, water_edge_mask, vert_mask)` at yaw = 0 for river-mouth tiles.
+pub const CANONICAL_MOUTH_SPECS: [(usize, u8, u8, u8); 4] = [
+    (76, 8, 1, 33),  // river_mouth_01_straight
+    (77, 8, 35, 51), // river_mouth_02_half_plane
+    (78, 8, 3, 35),  // river_mouth_03_corner_cw
+    (79, 8, 33, 49), // river_mouth_04_corner_ccw
+];
+
+/// Resolve an inland river `river_edge_mask` (with `water_mask == 0`) to `(variant_index, yaw_index)`.
+pub fn resolve_river_variant(river_edge_mask: u8) -> Option<(usize, usize)> {
+    let r_target = river_edge_mask & 0b11_1111;
+    for &(variant_index, r_canon) in &CANONICAL_RIVER_SPECS {
+        for yaw_index in 0..6 {
+            if rot6_left(r_canon, yaw_index) == r_target {
+                return Some((variant_index, yaw_index));
+            }
+        }
+    }
+    None
+}
+
+/// Resolve a river-mouth `(river_edge_mask, water_edge_mask)` pair to `(variant_index, yaw_index)`.
+pub fn resolve_mouth_variant(river_edge_mask: u8, water_edge_mask: u8) -> Option<(usize, usize)> {
+    let r_target = river_edge_mask & 0b11_1111;
+    let w_target = water_edge_mask & 0b11_1111;
+    for &(variant_index, r_canon, w_canon, _) in &CANONICAL_MOUTH_SPECS {
+        for yaw_index in 0..6 {
+            if rot6_left(r_canon, yaw_index) == r_target
+                && rot6_left(w_canon, yaw_index) == w_target
+            {
+                return Some((variant_index, yaw_index));
+            }
+        }
+    }
+    None
+}
+
 /// Edge connectivity class for a single hex edge (`0..6`: E, SE, SW, W, NW, NE).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EdgeKind {
     Land,
     Water,
+    River,
 }
 
 /// Per-tile edge connectivity contract at a resolved `(variant_index, yaw_index)`.
@@ -265,6 +312,23 @@ pub fn tile_connectivity(variant_index: usize, yaw_index: usize) -> TileConnecti
                 *edge = EdgeKind::Water;
             }
         }
+    } else if let Some(&(_, r_canon)) = CANONICAL_RIVER_SPECS.iter().find(|&&(v, _)| v == variant_index) {
+        let mask = rot6_left(r_canon, yaw_index);
+        for (bit, edge) in edges.iter_mut().enumerate() {
+            if (mask >> bit) & 1 != 0 {
+                *edge = EdgeKind::River;
+            }
+        }
+    } else if let Some(&(_, r_canon, w_canon, _)) = CANONICAL_MOUTH_SPECS.iter().find(|&&(v, _, _, _)| v == variant_index) {
+        let r_mask = rot6_left(r_canon, yaw_index);
+        let w_mask = rot6_left(w_canon, yaw_index);
+        for (bit, edge) in edges.iter_mut().enumerate() {
+            if (w_mask >> bit) & 1 != 0 {
+                *edge = EdgeKind::Water;
+            } else if (r_mask >> bit) & 1 != 0 {
+                *edge = EdgeKind::River;
+            }
+        }
     }
     TileConnectivity { edges }
 }
@@ -273,6 +337,8 @@ pub fn tile_connectivity(variant_index: usize, yaw_index: usize) -> TileConnecti
 pub fn tile_vert_mask(variant_index: usize, yaw_index: usize) -> u8 {
     if variant_index < CANONICAL_DUAL_BLOB_SPECS.len() {
         rot6_left(CANONICAL_DUAL_BLOB_SPECS[variant_index].1, yaw_index)
+    } else if let Some(&(_, _, _, v_canon)) = CANONICAL_MOUTH_SPECS.iter().find(|&&(v, _, _, _)| v == variant_index) {
+        rot6_left(v_canon, yaw_index)
     } else {
         0
     }

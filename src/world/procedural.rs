@@ -4,8 +4,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    has_exact_dual_blob_variant, resolve_dual_blob_variant, HexCell, CANONICAL_DUAL_BLOB_SPECS,
-    HEX_DIRS,
+    has_exact_dual_blob_variant, resolve_dual_blob_variant, resolve_mouth_variant,
+    resolve_river_variant, HexCell, CANONICAL_DUAL_BLOB_SPECS, HEX_DIRS,
 };
 use crate::renderer::{
     mesh3d::GLB_TO_WORLD_SCALE,
@@ -651,6 +651,107 @@ impl ProceduralWorld {
         3
     }
 
+    fn upland_elev(&self, q: i32, r: i32) -> f64 {
+        if self.is_water(q, r) {
+            return -100.0;
+        }
+        let (x, z) = hex_center_f64(q, r);
+        fbm2(x * 0.045 + 13.7, z * 0.045 - 8.3, self.params.seed ^ 0x91, 3)
+    }
+
+    fn has_river_flow(&self, q: i32, r: i32) -> bool {
+        if self.is_water(q, r) || self.water_mask(q, r) != 0 {
+            return false;
+        }
+        let (x, z) = hex_center_f64(q, r);
+        fbm2(x * 0.055 - 4.1, z * 0.055 + 9.2, self.params.seed ^ 0x92, 2).abs() < 0.085
+    }
+
+    fn downstream_dir(&self, q: i32, r: i32) -> Option<usize> {
+        if !self.has_river_flow(q, r) {
+            return None;
+        }
+        let here_elev = self.upland_elev(q, r);
+        let mut best: Option<(usize, f64)> = None;
+        for (dir, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
+            let nq = q + dq;
+            let nr = r + dr;
+            if self.is_water(nq, nr) {
+                continue;
+            }
+            let ne = self.upland_elev(nq, nr);
+            if ne >= here_elev {
+                continue;
+            }
+            let nwm = self.water_mask(nq, nr);
+            if nwm != 0 && resolve_mouth_variant(1u8 << ((dir + 3) % 6), nwm).is_none() {
+                continue;
+            }
+            if best.is_none_or(|(_, be)| ne < be) {
+                best = Some((dir, ne));
+            }
+        }
+        best.map(|(d, _)| d)
+    }
+
+    fn accepted_in_river_mask(&self, q: i32, r: i32) -> u8 {
+        if self.is_water(q, r) {
+            return 0;
+        }
+        let mut raw_in = 0u8;
+        for (dir, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
+            let opp = (dir + 3) % 6;
+            if self.downstream_dir(q + dq, r + dr) == Some(opp) {
+                raw_in |= 1u8 << dir;
+            }
+        }
+        if raw_in == 0 {
+            return 0;
+        }
+        let wm = self.water_mask(q, r);
+        if wm != 0 {
+            for dir in 0..6 {
+                let bit = 1u8 << dir;
+                if (raw_in & bit) != 0 && resolve_mouth_variant(bit, wm).is_some() {
+                    return bit;
+                }
+            }
+            return 0;
+        }
+        let out_mask = self.downstream_dir(q, r).map_or(0, |d| 1u8 << d);
+        if resolve_river_variant(raw_in | out_mask).is_some() {
+            return raw_in;
+        }
+        let bits: Vec<u8> = (0..6).filter(|&d| (raw_in >> d) & 1 != 0).map(|d| 1u8 << d).collect();
+        // Try 2-input subsets, then 1-input subsets
+        for i in 0..bits.len() {
+            for j in (i + 1)..bits.len() {
+                let m = bits[i] | bits[j];
+                if resolve_river_variant(m | out_mask).is_some() {
+                    return m;
+                }
+            }
+        }
+        for &b in &bits {
+            if resolve_river_variant(b | out_mask).is_some() {
+                return b;
+            }
+        }
+        0
+    }
+
+    fn resolved_river_mask(&self, q: i32, r: i32) -> u8 {
+        let mut mask = self.accepted_in_river_mask(q, r);
+        if let Some(dir) = self.downstream_dir(q, r) {
+            let (dq, dr) = HEX_DIRS[dir];
+            let opp = (dir + 3) % 6;
+            if (self.accepted_in_river_mask(q + dq, r + dr) >> opp) & 1 != 0 {
+                mask |= 1u8 << dir;
+            }
+        }
+        mask
+    }
+
     fn resolve_tile(&mut self, q: i32, r: i32) -> (usize, usize) {
         if let Some(&resolved) = self.resolved_tiles.get(&(q, r)) {
             return resolved;
@@ -661,6 +762,18 @@ impl ProceduralWorld {
             resolve_dual_blob_variant(63, 63, pick)
         } else {
             let edge_mask = self.water_mask(q, r);
+            let river_mask = self.resolved_river_mask(q, r);
+            if river_mask != 0 {
+                if edge_mask == 0 {
+                    if let Some(res) = resolve_river_variant(river_mask) {
+                        self.resolved_tiles.insert((q, r), res);
+                        return res;
+                    }
+                } else if let Some(res) = resolve_mouth_variant(river_mask, edge_mask) {
+                    self.resolved_tiles.insert((q, r), res);
+                    return res;
+                }
+            }
             let vert_mask = super::adjacent_water_vertex_mask(edge_mask) | self.corner_nick_mask(q, r, edge_mask);
             if edge_mask == 0 && vert_mask == 0 {
                 // Distance-to-coast zonation across FULL_LAND_VARIANTS:

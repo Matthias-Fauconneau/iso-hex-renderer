@@ -417,29 +417,29 @@ pub struct ResolvedTileTextures {
 }
 
 pub const WATER_VARIANT_INDEX: usize = 0;
-pub const FULL_LAND_VARIANTS: [usize; 3] = [1, 71, 72];
-pub const DEBUG_VARIANT_INDEX: usize = 73;
-pub const FEATURE_VARIANT_START: usize = 74;
-pub const ACACIA_FEATURE_START: usize = 74;
+pub const FULL_LAND_VARIANTS: [usize; 3] = [1, 80, 81];
+pub const DEBUG_VARIANT_INDEX: usize = 82;
+pub const FEATURE_VARIANT_START: usize = 83;
+pub const ACACIA_FEATURE_START: usize = 83;
 pub const ACACIA_FEATURE_COUNT: usize = 6;
-pub const MANGROVE_FEATURE_START: usize = 80;
+pub const MANGROVE_FEATURE_START: usize = 89;
 pub const MANGROVE_FEATURE_COUNT: usize = 6;
-pub const MANGROVE_BUSH_FEATURE_START: usize = 86;
+pub const MANGROVE_BUSH_FEATURE_START: usize = 95;
 pub const MANGROVE_BUSH_FEATURE_COUNT: usize = 4;
-pub const MANGROVE_ISLET_FEATURE_START: usize = 90;
+pub const MANGROVE_ISLET_FEATURE_START: usize = 99;
 pub const MANGROVE_ISLET_FEATURE_COUNT: usize = 3;
-pub const SCRUB_TREE_FEATURE_START: usize = 93;
+pub const SCRUB_TREE_FEATURE_START: usize = 102;
 pub const SCRUB_TREE_FEATURE_COUNT: usize = 4;
-pub const DEADWOOD_FEATURE_START: usize = 97;
+pub const DEADWOOD_FEATURE_START: usize = 106;
 pub const DEADWOOD_FEATURE_COUNT: usize = 4;
-pub const TUSSOCK_FEATURE_START: usize = 101;
+pub const TUSSOCK_FEATURE_START: usize = 110;
 pub const TUSSOCK_FEATURE_COUNT: usize = 4;
-pub const CORAL_OUTCROP_FEATURE_START: usize = 105;
+pub const CORAL_OUTCROP_FEATURE_START: usize = 114;
 pub const CORAL_OUTCROP_FEATURE_COUNT: usize = 4;
-pub const SALICORNIA_MAT_FEATURE_START: usize = 109;
+pub const SALICORNIA_MAT_FEATURE_START: usize = 118;
 pub const SALICORNIA_MAT_FEATURE_COUNT: usize = 4;
 
-pub const TILE_VARIANT_DIRS: [&str; 113] = [
+pub const TILE_VARIANT_DIRS: [&str; 122] = [
     "db_01_full_water",
     "db_02_full_land",
     "db_03_half_plane",
@@ -511,6 +511,15 @@ pub const TILE_VARIANT_DIRS: [&str; 113] = [
     "db_69_double_bends_bevel_all",
     "db_70_birdsfoot_delta_bevel_all",
     "db_71_bend120_bevel_all",
+    "river_01_straight",
+    "river_02_bend120",
+    "river_03_bend60",
+    "river_04_confluence",
+    "river_05_headwater",
+    "river_mouth_01_straight",
+    "river_mouth_02_half_plane",
+    "river_mouth_03_corner_cw",
+    "river_mouth_04_corner_ccw",
     "db_02b_full_land_grove",
     "db_02d_full_land_meadow",
     "debug_tile",
