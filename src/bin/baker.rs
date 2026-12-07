@@ -393,13 +393,15 @@ fn compute_ortho_fit(points: &[[f32; 3]], rotation: Quat, base_resolution: u32, 
 		(min_x, max_x, min_y, max_y, (base_resolution as f32) / fit_w.min(fit_h))
 	};
 
-	let min_px_x = (fit_min_x * ppu).floor();
-	let mut max_px_x = (fit_max_x * ppu).ceil().max(min_px_x + 1.);
+	// Absorb sub-thousandth-pixel float rounding from view rotation so non-overhanging tiles stay 512x512 across all yaws.
+	let px_eps = if tight_fit { 0. } else { 1e-3 };
+	let min_px_x = (fit_min_x * ppu + px_eps).floor();
+	let mut max_px_x = (fit_max_x * ppu - px_eps).ceil().max(min_px_x + 1.);
 	if ((max_px_x - min_px_x) as i32) & 1 != 0 {
 		max_px_x += 1.;
 	}
-	let min_px_y = (fit_min_y * ppu).floor();
-	let mut max_px_y = (fit_max_y * ppu).ceil().max(min_px_y + 1.);
+	let min_px_y = (fit_min_y * ppu + px_eps).floor();
+	let mut max_px_y = (fit_max_y * ppu - px_eps).ceil().max(min_px_y + 1.);
 	if ((max_px_y - min_px_y) as i32) & 1 != 0 {
 		max_px_y += 1.;
 	}
@@ -2165,7 +2167,8 @@ mod tests {
 		fs::create_dir_all(&tmp_dir).unwrap();
 
 		let model = model_path.to_str().unwrap();
-		let out = tmp_dir.join("tile.png").to_str().unwrap();
+		let tmp_out = tmp_dir.join("tile.png");
+		let out = tmp_out.to_str().unwrap();
 		run_baker(CliArgs::parse_from([
 			"baker",
 			model,
@@ -2292,6 +2295,26 @@ mod tests {
 		assert!((tight.exact_world_height * ppu - tight.height as f32).abs() < 1e-3);
 		assert!(tight.exact_world_width >= max_x - min_x);
 		assert!(tight.exact_world_height >= max_y - min_y);
+	}
+
+	#[test]
+	fn compute_ortho_fit_keeps_512_for_non_overhanging_hex_across_all_yaws() {
+		let apothem = 6.0f32;
+		let radius = apothem / (std::f32::consts::FRAC_PI_6).cos();
+		let points: Vec<[f32; 3]> = (0..6)
+			.map(|i| {
+				let a = (i as f32) * std::f32::consts::FRAC_PI_3 + std::f32::consts::FRAC_PI_6;
+				[radius * a.cos(), 0., radius * a.sin()]
+			})
+			.collect();
+		let base_resolution = 512u32;
+		let ortho_scale = 1f32 / 12.;
+
+		for yaw_deg in [0f32, 60., 120., 180., 240., 300.] {
+			let rotation = Quat::from_rotation_y(yaw_deg.to_radians()).mul(Quat::from_rotation_x(-45f32.to_radians()));
+			let fit = compute_ortho_fit(&points, rotation, base_resolution, Some(ortho_scale), false);
+			assert_eq!((fit.width, fit.height), (512, 512), "yaw {yaw_deg} should fit cleanly into 512x512");
+		}
 	}
 
 	#[test]
