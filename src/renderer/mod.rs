@@ -534,8 +534,10 @@ pub struct WaterPlaneInstance {
 	pub world_pos: [f32; 3],
 	#[format(R32_SFLOAT)]
 	pub yaw_radians: f32,
+	#[format(R32G32B32A32_SFLOAT)]
+	pub fan_y_0: [f32; 4],
 	#[format(R32G32B32_SFLOAT)]
-	pub plane_abc: [f32; 3],
+	pub fan_y_1: [f32; 3],
 }
 
 pub struct HexRenderer {
@@ -570,7 +572,7 @@ pub struct HexRenderer {
 	decal_buf: Subbuffer<[GroundDecal]>,
 	decal_index_buf: Subbuffer<[u32]>,
 	variants: Vec<LazyTileVariant>,
-	water_planes: Vec<Option<[f32; 3]>>,
+	water_planes: Vec<Option<[f32; 7]>>,
 	pub pitch: f32,
 	pub sun_elev: f32,
 	pub debug_sun_elev: f32,
@@ -612,7 +614,7 @@ fn parse_foliage_bin(bytes: &[u8], dst: &mut Vec<u32>) -> Result<Vec<(u32, u32)>
 	Ok(mips)
 }
 
-fn read_glb_water_plane(path: &Path) -> Option<[f32; 3]> {
+fn read_glb_water_plane(path: &Path) -> Option<[f32; 7]> {
 	use std::io::Read;
 	let mut f = std::fs::File::open(path).ok()?;
 	let mut hdr = [0u8; 20];
@@ -627,8 +629,15 @@ fn read_glb_water_plane(path: &Path) -> Option<[f32; 3]> {
 	let mut json_buf = vec![0u8; json_len];
 	f.read_exact(&mut json_buf).ok()?;
 	let json: serde_json::Value = serde_json::from_slice(&json_buf).ok()?;
-	let wp = json.get("asset")?.get("extras")?.get("water_plane")?;
-	Some([wp.get("a")?.as_f64()? as f32, wp.get("b")?.as_f64()? as f32, wp.get("c")?.as_f64()? as f32])
+	let arr = json.get("asset")?.get("extras")?.get("water_plane")?.get("fan_y")?.as_array()?;
+	if arr.len() != 7 {
+		return None;
+	}
+	let mut out = [0f32; 7];
+	for (i, v) in arr.iter().enumerate() {
+		out[i] = v.as_f64()? as f32;
+	}
+	Some(out)
 }
 
 fn load_tile_meta_or_default(path: &Path) -> TileMeta {
@@ -846,7 +855,7 @@ impl HexRenderer {
 			viewport_state: Some(&default()),
 			rasterization_state: Some(&RasterizationState { cull_mode: CullMode::None, ..default() }),
 			multisample_state: Some(&MultisampleState::default()),
-			depth_stencil_state: Some(&DepthStencilState { depth: Some(DepthState { write_enable: false, compare_op: CompareOp::LessOrEqual }), ..default() }),
+			depth_stencil_state: Some(&DepthStencilState { depth: Some(DepthState { write_enable: true, compare_op: CompareOp::Less }), ..default() }),
 			color_blend_state: Some(&ColorBlendState { attachments: &[ColorBlendAttachmentState { blend: Some(AttachmentBlend::alpha()), ..default() }], ..default() }),
 			dynamic_state: &[DynamicState::Viewport],
 			subpass: Some((&PipelineRenderingCreateInfo { color_attachment_formats: &[Some(context.format)], depth_attachment_format: Some(Format::D32_SFLOAT), ..default() }).into()),
@@ -1440,7 +1449,7 @@ impl HexRenderer {
 		(world_to_shadow_uv, shadow_size)
 	}
 
-	pub fn water_plane(&self, variant_index: usize) -> Option<[f32; 3]> { self.water_planes.get(variant_index).copied().flatten() }
+	pub fn water_plane(&self, variant_index: usize) -> Option<[f32; 7]> { self.water_planes.get(variant_index).copied().flatten() }
 
 	pub fn depth_view(&self) -> Option<Arc<ImageView>> { self.depth_buffer.borrow().clone() }
 

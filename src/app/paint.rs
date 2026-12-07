@@ -539,8 +539,8 @@ fn build_water_instances(renderer: &HexRenderer, cells: &[HexCell]) -> Vec<Water
 	cells
 		.iter()
 		.filter_map(|c| {
-			let plane_abc = renderer.water_plane(c.variant_index)?;
-			Some(WaterPlaneInstance { world_pos: c.world_pos, yaw_radians: -(c.yaw_index as f32) * FRAC_PI_3, plane_abc })
+			let fy = renderer.water_plane(c.variant_index)?;
+			Some(WaterPlaneInstance { world_pos: c.world_pos, yaw_radians: -(c.yaw_index as f32) * FRAC_PI_3, fan_y_0: [fy[0], fy[1], fy[2], fy[3]], fan_y_1: [fy[4], fy[5], fy[6]] })
 		})
 		.collect()
 }

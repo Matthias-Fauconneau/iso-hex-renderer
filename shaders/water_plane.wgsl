@@ -11,7 +11,8 @@ struct WaterPlaneUniforms {
 struct InstanceInput {
     @location(0) world_pos: vec3<f32>,
     @location(1) yaw_radians: f32,
-    @location(2) plane_abc: vec3<f32>,
+    @location(2) fan_y_0: vec4<f32>, // center, c0, c1, c2
+    @location(3) fan_y_1: vec3<f32>, // c3, c4, c5
 };
 
 struct VertexOutput {
@@ -20,7 +21,7 @@ struct VertexOutput {
 };
 
 fn hex_corner_xz(idx: u32) -> vec2<f32> {
-    let a = 6.0;
+    let a = 6.001;
     let r = (2.0 * a) / sqrt(3.0);
     let h = r * 0.5;
     switch idx {
@@ -41,18 +42,32 @@ fn rotate_y(v: vec3<f32>, cos_yaw: f32, sin_yaw: f32) -> vec3<f32> {
     );
 }
 
+fn fan_corner_y(inst: InstanceInput, idx: u32) -> f32 {
+    switch idx {
+        case 0u: { return inst.fan_y_0.y; }
+        case 1u: { return inst.fan_y_0.z; }
+        case 2u: { return inst.fan_y_0.w; }
+        case 3u: { return inst.fan_y_1.x; }
+        case 4u: { return inst.fan_y_1.y; }
+        default: { return inst.fan_y_1.z; }
+    }
+}
+
 @vertex
 fn vs_main(@builtin(vertex_index) vid: u32, inst: InstanceInput) -> VertexOutput {
     let tri = vid / 3u;
     let corner = vid % 3u;
     var xz = vec2<f32>(0.0, 0.0);
+    var ly = inst.fan_y_0.x;
     if (corner == 1u) {
         xz = hex_corner_xz(tri);
+        ly = fan_corner_y(inst, tri);
     } else if (corner == 2u) {
-        xz = hex_corner_xz((tri + 1u) % 6u);
+        let idx = (tri + 1u) % 6u;
+        xz = hex_corner_xz(idx);
+        ly = fan_corner_y(inst, idx);
     }
 
-    let ly = inst.plane_abc.x * xz.x + inst.plane_abc.y * xz.y + inst.plane_abc.z;
     let local_pos = vec3<f32>(xz.x, ly, xz.y);
     let c = cos(inst.yaw_radians);
     let s = sin(inst.yaw_radians);
