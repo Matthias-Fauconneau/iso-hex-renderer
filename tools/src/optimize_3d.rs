@@ -167,7 +167,7 @@ fn fit_water_plane(points: &[[f32; 3]]) -> WaterPlane {
 	let mut fan_y = [center_y; 7];
 	for i in 0..6 {
 		fan_y[1 + i] = match (edge_y[(i + 5) % 6], edge_y[i]) {
-			(Some(a), Some(b)) => 0.5 * (a + b),
+			(Some(a), Some(b)) => a.max(b),
 			(Some(y), None) | (None, Some(y)) => y,
 			(None, None) => center_y,
 		};

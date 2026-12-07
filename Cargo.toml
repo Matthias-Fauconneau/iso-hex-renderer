@@ -1,5 +1,6 @@
 [workspace]
 members = [".", "tools"]
+exclude = ["glb-opt"]
 
 [package]
 name = "iso-hex-renderer"
