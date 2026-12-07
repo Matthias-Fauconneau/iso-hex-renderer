@@ -144,6 +144,10 @@ fn discover_tiles(directory: &Path) -> Vec<TileSpec> {
         ("mouth_02_bay", 0b10_0011u8),
         ("mouth_03_corner_cw", 0b00_0011u8),
         ("mouth_04_corner_ccw", 0b10_0001u8),
+        ("river_mouth_01_straight", 0b00_0001u8),
+        ("river_mouth_02_half_plane", 0b10_0011u8),
+        ("river_mouth_03_corner_cw", 0b00_0011u8),
+        ("river_mouth_04_corner_ccw", 0b10_0001u8),
     ] {
         let mouth_path = directory.join(format!("{mname}.glb"));
         if mouth_path.is_file() {
@@ -152,6 +156,23 @@ fn discover_tiles(directory: &Path) -> Vec<TileSpec> {
                 family: Family::Mouth,
                 mask: 0b00_1000,
                 water_mask,
+            });
+        }
+    }
+    for (rname, rmask) in [
+        ("river_01_straight", 9u8),
+        ("river_02_bend120", 5u8),
+        ("river_03_bend60", 3u8),
+        ("river_04_confluence", 42u8),
+        ("river_05_headwater", 1u8),
+    ] {
+        let r_path = directory.join(format!("{rname}.glb"));
+        if r_path.is_file() {
+            specs.push(TileSpec {
+                path: r_path,
+                family: Family::Tile,
+                mask: rmask,
+                water_mask: 0,
             });
         }
     }
@@ -533,6 +554,7 @@ pub fn assert_directory_seamless(
     let mut coast_checks: Vec<(String, usize, u8, Vec<f64>)> = Vec::new();
     let mut river_water_spans: Vec<(String, usize, f64, f64)> = Vec::new();
     let mut water_ys: Vec<f64> = Vec::new();
+    let mut river_water_ys: Vec<f64> = Vec::new();
     let mut water_edges = 0usize;
     let mut skirt_checks: Vec<(String, Vec<[f64; 3]>)> = Vec::new();
     let mut land_edge_colors: Vec<(String, usize, [f32; 3])> = Vec::new();
@@ -595,10 +617,15 @@ pub fn assert_directory_seamless(
             let is_coast_water = is_dual_water
                 || (((spec.water_mask >> e) & 1) != 0
                     && matches!(spec.family, Family::Coast | Family::Mouth));
-            let is_dual_nick_land = matches!(spec.family, Family::DualBlob)
+            let is_dual_nick_land = (matches!(spec.family, Family::DualBlob)
                 && !is_dual_water
                 && ((((spec.water_mask >> ((e + 5) % 6)) & 1) != 0)
-                    || (((spec.water_mask >> e) & 1) != 0));
+                    || (((spec.water_mask >> e) & 1) != 0)))
+                || (matches!(spec.family, Family::Mouth)
+                    && !is_river
+                    && !is_coast_water
+                    && ((((spec.water_mask >> ((e + 5) % 6)) & 1) != 0)
+                        || (((spec.water_mask >> ((e + 1) % 6)) & 1) != 0)));
 
             if is_dual_nick_land {
                 // Land edge with a water corner nick: midpoint stays at land height
@@ -652,8 +679,8 @@ pub fn assert_directory_seamless(
                     let tmax = w_segs.iter().map(|s| s.2).fold(f64::NEG_INFINITY, f64::max);
                     river_water_spans.push((name.clone(), e, tmin, tmax));
                     for (_, ya, _, yb) in w_segs {
-                        water_ys.push(ya);
-                        water_ys.push(yb);
+                        river_water_ys.push(ya);
+                        river_water_ys.push(yb);
                     }
                 }
             } else if is_coast_water {
@@ -669,6 +696,8 @@ pub fn assert_directory_seamless(
                         m |= 1u8 << ((e + 1) % 6);
                     }
                     m
+                } else if name.starts_with("river_mouth_") {
+                    0b11_1111u8
                 } else {
                     spec.water_mask
                 };
@@ -722,6 +751,19 @@ pub fn assert_directory_seamless(
         if water_y_spread > water_tol {
             errors.push(format!(
                 "receiver_water height inconsistent across tiles (spread={water_y_spread:.5} > {water_tol})"
+            ));
+        }
+    }
+
+    let mut mean_river_water_y: Option<f64> = None;
+    if !river_water_ys.is_empty() {
+        let min_rw = river_water_ys.iter().copied().fold(f64::INFINITY, f64::min);
+        let max_rw = river_water_ys.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let rw_spread = max_rw - min_rw;
+        mean_river_water_y = Some(0.5 * (max_rw + min_rw));
+        if rw_spread > water_tol {
+            errors.push(format!(
+                "river receiver_water height inconsistent across tiles (spread={rw_spread:.5} > {water_tol})"
             ));
         }
     }
@@ -781,7 +823,7 @@ pub fn assert_directory_seamless(
                 ));
             }
             let mid_y = vals[vals.len() / 2];
-            if let Some(wy) = mean_water_y {
+            if let Some(wy) = mean_river_water_y {
                 if mid_y >= wy - 0.05 {
                     errors.push(format!(
                         "{name} edge {e}: river midpoint not submerged (y={mid_y:.4}, water_y={wy:.4})"
