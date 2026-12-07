@@ -61,6 +61,8 @@ All detailed formulas, axis orientations, and matrix layouts live in `specs/`. A
 - **`specs/coordinates.md`**: 2D/3D axes, yaw rotations, shadow transforms, and Vulkan viewport conventions.
 - **`specs/baking.md`**: Asset baking pipeline, multi-mip generation, foliage binning, and normal vector encoding.
 - **`specs/rendering.md`**: Hybrid renderer architecture, impostor compositing, single-pass scatter, projective sprites, and sun-caster shadow maps.
+- **`specs/water.md`**: Decoupled hex-fan water rendering, depth tinting, and stencil edge guard.
+- **`specs/ulam-tiles.md`**: Authoring seamless `.ulam` tile scripts (edge profiles, bank pinning, and pipeline checks).
 - **`specs/thinking-levels.md`**: Session effort heuristics, failure mode mitigations, and cross-boundary debugging strategies.
 - **`specs/audits/`**: Targeted audit records and historical verification logs.
 

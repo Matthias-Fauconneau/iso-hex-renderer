@@ -1,0 +1,32 @@
+# Authoring Seamless `.ulam` Tile Scripts
+
+Guidelines and invariants for writing procedural `.ulam` hex tile families (`ulam/dualblob/`, `ulam/river/`) that remain visually and geometrically seamless across `assets/source`, `assets/3d`, `assets/impostors`, and baked sprite/scatter passes.
+
+## 1. Geometry & Edge Profile Continuity
+
+- **Pin boundary height profiles**:
+  - **Land edges**: Pin inactive edges and corners to `GROUND_Y` via `dual_land_lock(...)`.
+  - **River/coast edges**: Ensure any interior meander or undulation vanishes before the hex rim (`rim_t = smoothstep(0.62, 0.90, hn)`, `edge_blend = smoothstep(0.68, 0.92, hn)`) so adjacent tiles share an identical cross-section.
+- **Zero-slope transitions at feeding edges**:
+  - Transition tiles (e.g. `river_mouth_*`) must keep their upstream entry (`x = -apothem`) identical to the feeding tile family well into the interior (`flare_t = smoothstep(-apothem * 0.55, apothem * 0.55, x)` stays `0.0` for `x <= -3.3`) so both height and smooth vertex normals match across the boundary.
+- **No `receiver_skirt` workarounds**:
+  - Connect `receiver_ground` edges directly without side/bottom skirts (`BOT_Y`), which can poke through curved banks on `gridmesh` boundaries and mask gaps from `assert-seamless`.
+  - `asset-tools align` stores `asset.extras.align_y_offset` per GLB, and `HexRenderer` forwards it to `ProceduralWorld` at load time, so skirtless tiles of arbitrary min/max Y remain aligned with procedural tree/groundcover placement.
+
+## 2. Albedo, Bank Fringe & Biome Continuity
+
+- **Pin per-tile noise across the entire active bank**:
+  - Per-tile `seed` Worley/FBM patterns (`silt_raw`, `fringe_cell`) must blend to a shared deterministic value at active edges (`rim_blend = smoothstep(0.78, 0.95, hn)`).
+  - Because `1.0 - inactive_lock` fades out along sloped banks before reaching `GROUND_Y`, use `bank_rim_pin = rim_blend * max_f(1.0 - inactive_lock, 1.0 - smoothstep(GROUND_Y - 0.03, GROUND_Y, y))` so both the submerged bed and the sloped bank pin cleanly across tile seams.
+- **Match transition-tile shading bands & riverbed albedo**:
+  - Transition tiles (`river_mouth_ground_top`) must match the upstream tile's `wet` ramp, `bank_band` thresholds (`wy - 0.03..wy + 0.02` and `wy + 0.08..wy + 0.13`), and submerged riverbed RGB (`lerp((0.08, 0.07, 0.05), (0.065, 0.055, 0.042), flare_t)`) so translucent depth-tinted water never reveals an albedo step.
+- **World-space biome continuity**:
+  - Set `biome_weight = 1.0 - feature_mask` (`1.0` on dry land, `0.0` on submerged beds/fringes) so `apply_biome_shading` varies smoothly in world XZ across tile boundaries.
+
+## 3. Pipeline & Verification
+
+- **Preserve border vertices during simplification**: `glb-opt` runs with `SimplifyOptions::LOCK_BORDER` so `optimize-3d` never decimates or shifts hex boundary vertices.
+- **Preserve non-planar `water_plane` edges**: `optimize-3d` resolves shared corners of non-planar `fan_y` transitions with `a.max(b)` so adjacent sea edges (`0.490`) do not pull down river-entry corners (`0.660`).
+- **Verify geometry, edge colors, and close-ups**:
+  - Run `asset-tools assert-seamless assets/source assets/3d assets/impostors` (checks edge heights, interior coverage, and `land rim` / `river ground` / `river water` / `coast water` edge colors).
+  - Inspect close-up renders (`--zoom 16`) in both `--lighting albedo` and `--lighting shadowed`, using `--pick X,Y` to identify the exact tile variants and yaws at any seam.
