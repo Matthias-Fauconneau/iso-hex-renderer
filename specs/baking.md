@@ -54,7 +54,8 @@ Non-tile feature overlays follow the same layout under a `features/` subdirector
 Always use `./scripts/bake.fish <assets/3d/tile.glb>` (which uses `target/release/baker` by default; pass `--baker` to override or `-n` for dry-run):
 
 - **Views**: 6 orthographic camera yaws `0, 60, 120, 180, 240, 300` at `pitch = 45°`, `--resolution 512`, `--scale "1/2/6"` (plus `--tight-fit` for `features/` inputs).
-- **Lights (intra-tile shadows)**: 6 world-relative sun directions `0..300` at `sun_elev = 77°` (`90 - 13`, or `45°` for `debug_tile`).
+- **Prefitted render targets (`compute_ortho_fit`)**: Targets are prefitted before rendering (not post-cropped) at `[fit.width * ss, fit.height * ss]` (`ss = 1` for view passes, `ss = 2` for `sun_caster`) with a matching ortho frustum and integer `center_offset_px`. Non-`--tight-fit` passes pad to at least `±nom_half` (`±6.0` world units), expand only for overhanging geometry, and apply a `1e-3` px rounding tolerance before `.floor()` / `.ceil()` so rotation float rounding at `60°/120°/240°/300°` keeps non-overhanging tiles cleanly `512×512`.
+- **Lights (intra-tile shadows)**: 6 world-relative sun directions `0..300` at `sun_elev = 77°` (`90 - 13`, or `45°` for `debug_tile`). Each direction renders a `2048×2048` (`SHADOW_MAP_SIZE`) `D32_SFLOAT` light depth map; `{yaw}_shadow_{sun_rel}.ktx2` (`RenderMode::Shadow`) then renders directly at `fit.width × fit.height` (`512×512` nominal, `ss = 1`) sampling that light depth map (not 2K→512 downscaled).
 - **Sun-caster pass (`--sun-out`)**: `--sun-view 0,<sun_elev>` at `--sun-resolution 1024` across all 6 `sun_rel` tile rotations (`0..5`).
 - **Foliage pass (`--mode foliage`)**: Enabled automatically when `assets/impostors/<tile>.glb` (or `assets/impostors/features/<name>.glb`) exists, passing `--impostor <IMPOSTOR.GLB>`.
 - **Compression & mipmaps**: `--zstd` (Zstandard supercompression), `--mipmap --mipmap-count 7` for view passes:
