@@ -1,5 +1,7 @@
 # Agent Guidelines
 
+- **`ARCHITECTURE.md`**: Repository directory map, entry points, and end-to-end asset-to-render data flow (read before exploring the codebase).
+
 ## 1. Operating Rules & Workflow Principles
 
 ### Verification & Anti-Speculation
