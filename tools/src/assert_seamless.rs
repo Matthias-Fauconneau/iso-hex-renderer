@@ -75,6 +75,7 @@ struct TileSpec {
 	family: Family,
 	mask: u8,
 	water_mask: u8,
+	vert_mask: u8,
 }
 
 pub struct SeamReport {
@@ -105,43 +106,43 @@ fn discover_tiles(directory: &Path) -> Vec<TileSpec> {
 		let mask = CANONICAL_MASKS[i];
 		let tile_path = directory.join(format!("tile_{vname}.glb"));
 		if tile_path.is_file() {
-			specs.push(TileSpec { path: tile_path, family: Family::Tile, mask, water_mask: 0 });
+			specs.push(TileSpec { path: tile_path, family: Family::Tile, mask, water_mask: 0, vert_mask: 0 });
 		}
 		let dense_path = if i == 0 { directory.join("dense_00_none.glb") } else { directory.join(format!("dense_trans_{vname}.glb")) };
 		if dense_path.is_file() {
-			specs.push(TileSpec { path: dense_path, family: Family::Dense, mask: 0, water_mask: 0 });
+			specs.push(TileSpec { path: dense_path, family: Family::Dense, mask: 0, water_mask: 0, vert_mask: 0 });
 		}
 		if i > 0 {
 			let coast_path = directory.join(format!("coast_{vname}.glb"));
 			if coast_path.is_file() {
-				specs.push(TileSpec { path: coast_path, family: Family::Coast, mask, water_mask: mask });
+				specs.push(TileSpec { path: coast_path, family: Family::Coast, mask, water_mask: mask, vert_mask: 0 });
 			}
 		}
 	}
-	for (mname, water_mask) in [
-		("mouth_01_straight", 0b00_0001u8),
-		("mouth_02_bay", 0b10_0011u8),
-		("mouth_03_corner_cw", 0b00_0011u8),
-		("mouth_04_corner_ccw", 0b10_0001u8),
-		("river_mouth_01_straight", 0b00_0001u8),
-		("river_mouth_02_half_plane", 0b10_0011u8),
-		("river_mouth_03_corner_cw", 0b00_0011u8),
-		("river_mouth_04_corner_ccw", 0b10_0001u8),
+	for (mname, water_mask, vert_mask) in [
+		("mouth_01_straight", 0b00_0001u8, 33u8),
+		("mouth_02_bay", 0b10_0011u8, 51u8),
+		("mouth_03_corner_cw", 0b00_0011u8, 35u8),
+		("mouth_04_corner_ccw", 0b10_0001u8, 49u8),
+		("river_mouth_01_straight", 0b00_0001u8, 33u8),
+		("river_mouth_02_half_plane", 0b10_0011u8, 51u8),
+		("river_mouth_03_corner_cw", 0b00_0011u8, 35u8),
+		("river_mouth_04_corner_ccw", 0b10_0001u8, 49u8),
 	] {
 		let mouth_path = directory.join(format!("{mname}.glb"));
 		if mouth_path.is_file() {
-			specs.push(TileSpec { path: mouth_path, family: Family::Mouth, mask: 0b00_1000, water_mask });
+			specs.push(TileSpec { path: mouth_path, family: Family::Mouth, mask: 0b00_1000, water_mask, vert_mask });
 		}
 	}
 	for (rname, rmask) in [("river_01_straight", 9u8), ("river_02_bend120", 5u8), ("river_03_bend60", 3u8), ("river_04_confluence", 42u8), ("river_05_headwater", 1u8)] {
 		let r_path = directory.join(format!("{rname}.glb"));
 		if r_path.is_file() {
-			specs.push(TileSpec { path: r_path, family: Family::Tile, mask: rmask, water_mask: 0 });
+			specs.push(TileSpec { path: r_path, family: Family::Tile, mask: rmask, water_mask: 0, vert_mask: 0 });
 		}
 	}
 	let water_path = directory.join("water_00_open.glb");
 	if water_path.is_file() {
-		specs.push(TileSpec { path: water_path, family: Family::Water, mask: 0b111111, water_mask: 0b111111 });
+		specs.push(TileSpec { path: water_path, family: Family::Water, mask: 0b111111, water_mask: 0b111111, vert_mask: 0b111111 });
 	}
 	for (dname, edge_mask, vert_mask) in [
 		("db_01_full_water", 63u8, 63u8),
@@ -220,7 +221,7 @@ fn discover_tiles(directory: &Path) -> Vec<TileSpec> {
 	] {
 		let db_path = directory.join(format!("{dname}.glb"));
 		if db_path.is_file() {
-			specs.push(TileSpec { path: db_path, family: if edge_mask == 63 && vert_mask == 63 { Family::Water } else { Family::DualBlob }, mask: edge_mask, water_mask: vert_mask });
+			specs.push(TileSpec { path: db_path, family: if edge_mask == 63 && vert_mask == 63 { Family::Water } else { Family::DualBlob }, mask: edge_mask, water_mask: vert_mask, vert_mask });
 		}
 	}
 	specs
@@ -495,6 +496,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 
 	let mut errors: Vec<String> = Vec::new();
 	let mut land_profiles: Vec<(String, usize, Vec<f64>)> = Vec::new();
+	let mut nick_land_profiles: Vec<(String, usize, (bool, bool), Vec<f64>)> = Vec::new();
 	let mut river_profiles: Vec<(String, usize, Vec<f64>)> = Vec::new();
 	let mut coast_checks: Vec<(String, usize, u8, Vec<f64>)> = Vec::new();
 	let mut river_water_spans: Vec<(String, usize, f64, f64)> = Vec::new();
@@ -564,7 +566,8 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 				|| (matches!(spec.family, Family::Mouth) && !is_river && !is_coast_water && ((((spec.water_mask >> ((e + 5) % 6)) & 1) != 0) || (((spec.water_mask >> ((e + 1) % 6)) & 1) != 0)));
 
 			if is_dual_nick_land {
-				// Land edge with a water corner nick: midpoint stays at land height
+				// Land edge with a water corner nick: midpoint stays at land height,
+				// and the full edge profile must match other edges with the same (start_W, end_W) signature.
 				let mid = g_vals[g_vals.len() / 2];
 				if let Some((ref_name, _, ref_land)) = land_profiles.first() {
 					let ref_mid = ref_land[ref_land.len() / 2];
@@ -573,6 +576,9 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 						errors.push(format!("{name} edge {e}: nicked land edge midpoint mismatch vs {ref_name} (diff={diff:.5} > {land_tol})"));
 					}
 				}
+				let start_w = ((spec.vert_mask >> ((e + 5) % 6)) & 1) != 0;
+				let end_w = ((spec.vert_mask >> e) & 1) != 0;
+				nick_land_profiles.push((name.clone(), e, (start_w, end_w), g_vals));
 			} else if !is_river && !is_coast_water {
 				land_profiles.push((name.clone(), e, g_vals));
 				if let Some(col) = sample_edge_color(&mesh.ground_verts, e, h_inner) {
@@ -705,6 +711,29 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 	check_edge_colors(&river_ground_colors, "river ground", 0.03, &mut errors);
 	check_edge_colors(&river_water_colors, "river water", 0.035, &mut errors);
 	check_edge_colors(&coast_water_colors, "coast water", 0.035, &mut errors);
+
+	// Check full profiles of nicked land edges against a canonical reference per (start_W, end_W) signature,
+	// plus cross-check (true, false) vs reversed (false, true) so opposite bevel hands match.
+	for sig in [(true, false), (false, true), (true, true)] {
+		let matching: Vec<_> = nick_land_profiles.iter().filter(|(_, _, s, _)| *s == sig).collect();
+		if let Some((ref_name, ref_e, _, ref_vals)) = matching.first() {
+			for (name, e, _, vals) in &matching {
+				let diff = vals.iter().zip(ref_vals.iter()).map(|(a, b)| (a - b).abs()).fold(0f64, f64::max);
+				if diff > river_tol {
+					errors.push(format!("{name} edge {e}: nicked land edge profile mismatch vs {ref_name} edge {ref_e} (max_diff={diff:.5} > {river_tol})"));
+				}
+			}
+		}
+	}
+	if let (Some((ref_name, ref_e, _, ref_vals)), Some((other_name, other_e, _, other_vals))) = (
+		nick_land_profiles.iter().find(|(_, _, s, _)| *s == (true, false)),
+		nick_land_profiles.iter().find(|(_, _, s, _)| *s == (false, true)),
+	) {
+		let diff = other_vals.iter().zip(ref_vals.iter().rev()).map(|(a, b)| (a - b).abs()).fold(0f64, f64::max);
+		if diff > river_tol {
+			errors.push(format!("{other_name} edge {other_e}: reversed nicked land edge mismatch vs {ref_name} edge {ref_e} (max_diff={diff:.5} > {river_tol})"));
+		}
+	}
 
 	let mut max_river_diff = 0f64;
 	if let Some((ref_name, ref_e, ref_river)) = river_profiles.first() {
