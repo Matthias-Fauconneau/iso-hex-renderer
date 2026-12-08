@@ -190,17 +190,18 @@ fn apply_ground_decals(
     albedo_rgb: vec3<f32>,
     world_xz: vec2<f32>,
     biome_weight: f32,
+    world_y: f32,
     decal_slice: u32,
     ddx: vec2<f32>,
     ddy: vec2<f32>,
 ) -> vec3<f32> {
-    let count = decal_slice >> 24u;
+    let count = (decal_slice >> 24u) & 0x7Fu;
     if (count == 0u) {
         return albedo_rgb;
     }
     let offset = decal_slice & 0x00FFFFFFu;
     let land_mask = clamp(biome_weight, 0.0, 1.0);
-    let bed_mask = 1.0 - land_mask;
+    let bed_mask = (1.0 - land_mask) * (1.0 - smoothstep(0.058, 0.068, world_y));
     var rgb = albedo_rgb;
     for (var i = 0u; i < count; i = i + 1u) {
         let d = decals[decal_indices[offset + i]];
@@ -427,7 +428,7 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location
     if ((in.decal_slice & 0x80000000u) == 0u) {
         shaded_rgb = apply_biome_shading(shaded_rgb, in.world_pos.xz, bw);
         shaded_rgb = apply_benthic_shading(shaded_rgb, in.world_pos.xz, in.world_pos.y, bw);
-        shaded_rgb = apply_ground_decals(shaded_rgb, in.world_pos.xz, bw, in.decal_slice, ddx_w, ddy_w);
+        shaded_rgb = apply_ground_decals(shaded_rgb, in.world_pos.xz, bw, in.world_pos.y, in.decal_slice, ddx_w, ddy_w);
     }
     albedo = vec4<f32>(shaded_rgb, albedo.a);
 

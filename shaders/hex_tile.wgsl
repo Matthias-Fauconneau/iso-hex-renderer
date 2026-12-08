@@ -148,6 +148,7 @@ fn apply_ground_decals(
     albedo_rgb: vec3<f32>,
     world_xz: vec2<f32>,
     biome_weight: f32,
+    world_y: f32,
     decal_slice: u32,
     ddx: vec2<f32>,
     ddy: vec2<f32>,
@@ -158,7 +159,7 @@ fn apply_ground_decals(
     }
     let offset = decal_slice & 0x00FFFFFFu;
     let land_mask = clamp(biome_weight, 0.0, 1.0);
-    let bed_mask = 1.0 - land_mask;
+    let bed_mask = (1.0 - land_mask) * (1.0 - smoothstep(0.058, 0.068, world_y));
     var rgb = albedo_rgb;
     for (var i = 0u; i < count; i = i + 1u) {
         let d = decals[decal_indices[offset + i]];
@@ -208,7 +209,7 @@ fn shade_subpixel(
     if ((in.decal_slice & 0x80000000u) == 0u) {
         shaded_rgb = apply_biome_shading(shaded_rgb, world_xz, biome_weight);
         shaded_rgb = apply_benthic_shading(shaded_rgb, world_xz, world_y, biome_weight);
-        shaded_rgb = apply_ground_decals(shaded_rgb, world_xz, biome_weight, in.decal_slice, ddx, ddy);
+        shaded_rgb = apply_ground_decals(shaded_rgb, world_xz, biome_weight, world_y, in.decal_slice, ddx, ddy);
     }
     let albedo = vec4<f32>(shaded_rgb, raw_albedo.a);
     if (u.lighting_mode == 0u) {
