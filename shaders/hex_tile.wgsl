@@ -96,6 +96,42 @@ fn vertex(in: VertexInput) -> VertexOutput {
     return out;
 }
 
+fn benthic_hash(p: vec2<f32>) -> f32 {
+    let h = dot(p, vec2<f32>(127.1, 311.7));
+    return fract(sin(h) * 43758.5453123);
+}
+
+fn benthic_noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = benthic_hash(i);
+    let b = benthic_hash(i + vec2<f32>(1.0, 0.0));
+    let c = benthic_hash(i + vec2<f32>(0.0, 1.0));
+    let d = benthic_hash(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+fn apply_benthic_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, world_y: f32, biome_weight: f32) -> vec3<f32> {
+    let biome_uv = clamp(world_xz * u.world_to_biome_uv.xy + u.world_to_biome_uv.zw, vec2<f32>(0.0), vec2<f32>(1.0));
+    let shelf_t = textureSampleLevel(textures[u.biome_map_tex_id], linear_sampler, biome_uv, 0.0).g;
+
+    var rgb = albedo_rgb;
+
+    // 1. Continuous dwarf seagrass carpets (Halodule / Halophila) in 1-4m muddy-sand shelf pockets
+    let sub_mask = (1.0 - smoothstep(0.058, 0.068, world_y)) * (1.0 - smoothstep(0.10, 0.40, biome_weight));
+    if (sub_mask > 0.001) {
+        let depth_band = smoothstep(0.20, 0.45, shelf_t) * (1.0 - smoothstep(0.74, 0.96, shelf_t));
+        let meadow_n = benthic_noise(world_xz * 0.85) * 0.70 + benthic_noise(world_xz * 2.6) * 0.30;
+        let meadow_w = sub_mask * depth_band * smoothstep(0.32, 0.72, meadow_n) * 0.62;
+        let emerald_rgb = vec3<f32>(0.032, 0.145, 0.064);
+        rgb = mix(rgb, emerald_rgb, meadow_w);
+    }
+
+
+    return rgb;
+}
+
 fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight: f32) -> vec3<f32> {
     if (biome_weight <= 0.001) {
         return albedo_rgb;
@@ -166,8 +202,14 @@ fn shade_subpixel(
     let ddx = dpdx(world_xz);
     let ddy = dpdy(world_xz);
     let biome_weight = textureSample(textures[in.biome_mask_tex_id], linear_sampler, uv).r;
-    var shaded_rgb = apply_biome_shading(raw_albedo.rgb, world_xz, biome_weight);
-    shaded_rgb = apply_ground_decals(shaded_rgb, world_xz, biome_weight, in.decal_slice, ddx, ddy);
+    let world_y = in.world_base.y + local_y;
+    var shaded_rgb = raw_albedo.rgb;
+    // Feature sprites (trees, palms) keep their baked albedo; terrain biome/benthic/decal shading applies only to ground tiles.
+    if ((in.decal_slice & 0x80000000u) == 0u) {
+        shaded_rgb = apply_biome_shading(shaded_rgb, world_xz, biome_weight);
+        shaded_rgb = apply_benthic_shading(shaded_rgb, world_xz, world_y, biome_weight);
+        shaded_rgb = apply_ground_decals(shaded_rgb, world_xz, biome_weight, in.decal_slice, ddx, ddy);
+    }
     let albedo = vec4<f32>(shaded_rgb, raw_albedo.a);
     if (u.lighting_mode == 0u) {
         return albedo;

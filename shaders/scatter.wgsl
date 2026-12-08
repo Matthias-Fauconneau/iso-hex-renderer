@@ -194,7 +194,11 @@ fn shade_projected_texel(p: ProjectedTexel) -> vec3<f32> {
         -p.world_xz.x * u.view_sin_cos.x + p.world_xz.y * u.view_sin_cos.y,
     );
     let biome_weight = textureSampleLevel(textures[tile.biome_mask_id], linear_sampler, p.uv, u.tex_lod).r;
-    let base_rgb = apply_biome_shading(p.albedo.rgb, unrot_xz, biome_weight);
+    // Feature variants (index >= FEATURE_VARIANT_START = 96) keep their baked albedo.
+    var base_rgb = p.albedo.rgb;
+    if ((tile.variant_yaw >> 8u) < 96u) {
+        base_rgb = apply_biome_shading(base_rgb, unrot_xz, biome_weight);
+    }
     var lit_rgb = base_rgb;
     if (u.lighting_mode != 0u) {
         let n_raw = textureSampleLevel(textures[tile.tex_ids.y], linear_sampler, p.uv, u.tex_lod).rgb * 2.0 - 1.0;

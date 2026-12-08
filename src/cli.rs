@@ -117,6 +117,10 @@ pub struct CliConfig {
 	#[arg(short = 'l', long)]
 	pub list_tiles: bool,
 
+	/// Export procedural terrain/seabed decal textures as PNGs into DIR and exit
+	#[arg(long, value_name = "DIR")]
+	pub export_decals: Option<PathBuf>,
+
 	#[command(flatten)]
 	pub app: AppConfig,
 

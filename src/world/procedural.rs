@@ -498,15 +498,6 @@ impl ProceduralWorld {
 		(zone * ridge).clamp(0., 1.) as f32
 	}
 
-	/// Low-frequency multi-hex cluster mask for fossil coral / limestone outcrops.
-	fn sample_coral_cluster(&self, x: f64, z: f64) -> f32 {
-		let p = &self.params;
-		let (_, coast_factor) = self.sample_coast_elev(x, z);
-		let zone = (1. - ((coast_factor - 0.20) / 0.75).clamp(0., 1.)).clamp(0., 1.);
-		let n = (fbm2(x * 0.12 - 9.4, z * 0.12 + 4.8, p.seed ^ 0xC04A, 3) * 0.5 + 0.5).clamp(0., 1.);
-		(zone * 0.35 + n * 0.65).clamp(0., 1.) as f32
-	}
-
 	pub fn sample_biome_savanna_factor(&self, x: f64, z: f64) -> f32 {
 		let p = &self.params;
 		let (_, coast_factor) = self.sample_coast_elev(x, z);
@@ -1423,15 +1414,12 @@ impl ProceduralWorld {
 						continue;
 					}
 					let swale = self.sample_swale_factor(wx, wz);
-					let coral = self.sample_coral_cluster(wx, wz);
 					let savanna = self.sample_biome_savanna_factor(wx, wz);
 					let hv = splitmix64(prio ^ 0x9E37_79B9_7F4A_7C15);
 					let roll = ((hv >> 16) % 100) as u8;
 					let idx = (hv >> 32) as usize;
 					let variant = if swale > 0.50 && roll < 68 {
 						Some(SALICORNIA_MAT_FEATURE_START + (idx % SALICORNIA_MAT_FEATURE_COUNT))
-					} else if swale <= 0.50 && coral > 0.58 && roll < 42 {
-						Some(CORAL_OUTCROP_FEATURE_START + (idx % CORAL_OUTCROP_FEATURE_COUNT))
 					} else if swale < 0.35 && savanna > 0.52 && roll < 50 {
 						Some(TUSSOCK_FEATURE_START + (idx % TUSSOCK_FEATURE_COUNT))
 					} else {
@@ -1504,11 +1492,19 @@ impl ProceduralWorld {
 					Some(SANDBANK_FEATURE_START + (idx % SANDBANK_FEATURE_COUNT))
 				} else if is_near_coast && shelf > 0.52 && roll >= 16 && roll < 22 {
 					Some(UNDERWATER_ROCK_FEATURE_START + (idx % UNDERWATER_ROCK_FEATURE_COUNT))
-				} else if roll >= 30 && roll < 58 {
-					Some(ALGAE_FEATURE_START + (idx % ALGAE_FEATURE_COUNT))
+				} else if shelf > 0.42 && roll >= 22 && roll < 32 {
+					Some(CORAL_OUTCROP_FEATURE_START + (idx % CORAL_OUTCROP_FEATURE_COUNT))
+				} else if shelf > 0.44 && roll >= 32 && roll < 46 {
+					// Sargassum & Turbinaria olive-brown macroalgae clumps in sheltered shallow shelves
+					Some(ALGAE_FEATURE_START + (idx % 4))
+				} else if shelf > 0.30 && shelf < 0.88 && roll >= 46 && roll < 58 {
+					// Dwarf seagrass (Halodule / Halophila) tufts in 1-4m muddy-sand pockets
+					let seagrass_count = (ALGAE_FEATURE_COUNT - 4).max(1);
+					Some(ALGAE_FEATURE_START + 4 + (idx % seagrass_count))
 				} else if roll >= 58 && roll < 68 {
 					Some(FISH_SCHOOL_FEATURE_START + (idx % FISH_SCHOOL_FEATURE_COUNT))
-				} else if roll >= 68 && roll < 76 {
+				} else if shelf > 0.30 && shelf < 0.88 && roll >= 68 && roll < 78 {
+					// Green sea turtles preferentially grazing over seagrass meadow shelves
 					Some(SEA_TURTLE_FEATURE_START + (idx % SEA_TURTLE_FEATURE_COUNT))
 				} else {
 					None

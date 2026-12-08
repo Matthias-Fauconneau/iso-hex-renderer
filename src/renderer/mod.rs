@@ -26,7 +26,7 @@ use vulkano::{
 	render_pass::{AttachmentLoadOp, AttachmentStoreOp}, shader::{ShaderModule, ShaderModuleCreateInfo, ShaderStages, spirv::bytes_to_words},
 };
 
-use crate::world::{GroundDecal, generate_limestone_decal_rgba, generate_mangrove_mud_decal_rgba, generate_sand_shelf_decal_rgba, generate_swale_decal_rgba};
+use crate::world::{GroundDecal, generate_limestone_decal_rgba, generate_mangrove_mud_decal_rgba, generate_sand_shelf_decal_rgba, generate_seagrass_decal_rgba, generate_swale_decal_rgba, generate_turf_algae_decal_rgba};
 
 pub const MIN_SHADOW_MAP_SIZE: u32 = 256;
 pub const MAX_SHADOW_MAP_SIZE: u32 = 4096;
@@ -381,17 +381,17 @@ pub const FEVER_TREE_FEATURE_COUNT: usize = 4;
 pub const BAOBAB_FEATURE_START: usize = 144;
 pub const BAOBAB_FEATURE_COUNT: usize = 4;
 pub const SANDBANK_FEATURE_START: usize = 148;
-pub const SANDBANK_FEATURE_COUNT: usize = 3;
-pub const ALGAE_FEATURE_START: usize = 151;
+pub const SANDBANK_FEATURE_COUNT: usize = 1;
+pub const ALGAE_FEATURE_START: usize = 149;
 pub const ALGAE_FEATURE_COUNT: usize = 6;
-pub const UNDERWATER_ROCK_FEATURE_START: usize = 157;
+pub const UNDERWATER_ROCK_FEATURE_START: usize = 155;
 pub const UNDERWATER_ROCK_FEATURE_COUNT: usize = 3;
-pub const FISH_SCHOOL_FEATURE_START: usize = 160;
+pub const FISH_SCHOOL_FEATURE_START: usize = 158;
 pub const FISH_SCHOOL_FEATURE_COUNT: usize = 2;
-pub const SEA_TURTLE_FEATURE_START: usize = 162;
+pub const SEA_TURTLE_FEATURE_START: usize = 160;
 pub const SEA_TURTLE_FEATURE_COUNT: usize = 3;
 
-pub const TILE_VARIANT_DIRS: [&str; 165] = [
+pub const TILE_VARIANT_DIRS: [&str; 163] = [
 	"db_01_full_water",
 	"db_02_full_land",
 	"db_03_half_plane",
@@ -541,8 +541,6 @@ pub const TILE_VARIANT_DIRS: [&str; 165] = [
 	"features/baobab_03",
 	"features/baobab_04",
 	"features/sandbank_01",
-	"features/sandbank_02",
-	"features/sandbank_03",
 	"features/algae_01",
 	"features/algae_02",
 	"features/algae_03",
@@ -633,6 +631,8 @@ pub struct HexRenderer {
 	swale_decal_tex_ids: Vec<u32>,
 	mud_decal_tex_ids: Vec<u32>,
 	sand_decal_tex_ids: Vec<u32>,
+	turf_decal_tex_ids: Vec<u32>,
+	seagrass_decal_tex_ids: Vec<u32>,
 	decal_buf: Subbuffer<[GroundDecal]>,
 	decal_index_buf: Subbuffer<[u32]>,
 	variants: Vec<LazyTileVariant>,
@@ -1004,6 +1004,22 @@ impl HexRenderer {
 			textures.push(view);
 			sand_decal_tex_ids.push(id);
 		}
+		let mut turf_decal_tex_ids = Vec::with_capacity(2);
+		for seed in [0x70AF_A001u64, 0x70AF_B002u64] {
+			let rgba = generate_turf_algae_decal_rgba(256, 256, seed);
+			let view = upload_2d_texture(context, commands, Format::R8G8B8A8_SRGB, 256, 256, &rgba)?;
+			let id = textures.len() as u32;
+			textures.push(view);
+			turf_decal_tex_ids.push(id);
+		}
+		let mut seagrass_decal_tex_ids = Vec::with_capacity(2);
+		for seed in [0x5EA6_A001u64, 0x5EA6_B002u64] {
+			let rgba = generate_seagrass_decal_rgba(256, 256, seed);
+			let view = upload_2d_texture(context, commands, Format::R8G8B8A8_SRGB, 256, 256, &rgba)?;
+			let id = textures.len() as u32;
+			textures.push(view);
+			seagrass_decal_tex_ids.push(id);
+		}
 		let dummy_decal = GroundDecal { center_xz: [0., 0.], inv_half_extents: [1., 1.], rot_sin_cos: [0., 1.], tex_id: 0, opacity: 0. };
 		let decal_buf = from_iter(context, BufferUsage::STORAGE_BUFFER, [dummy_decal])?;
 		let decal_index_buf = from_iter(context, BufferUsage::STORAGE_BUFFER, [0u32])?;
@@ -1110,6 +1126,8 @@ impl HexRenderer {
 			swale_decal_tex_ids,
 			mud_decal_tex_ids,
 			sand_decal_tex_ids,
+			turf_decal_tex_ids,
+			seagrass_decal_tex_ids,
 			decal_buf,
 			decal_index_buf,
 			variants,
@@ -1302,6 +1320,10 @@ impl HexRenderer {
 	pub fn mud_decal_tex_ids(&self) -> &[u32] { &self.mud_decal_tex_ids }
 
 	pub fn sand_decal_tex_ids(&self) -> &[u32] { &self.sand_decal_tex_ids }
+
+	pub fn turf_decal_tex_ids(&self) -> &[u32] { &self.turf_decal_tex_ids }
+
+	pub fn seagrass_decal_tex_ids(&self) -> &[u32] { &self.seagrass_decal_tex_ids }
 
 	pub fn decal_buffers(&self) -> (&Subbuffer<[GroundDecal]>, &Subbuffer<[u32]>) { (&self.decal_buf, &self.decal_index_buf) }
 

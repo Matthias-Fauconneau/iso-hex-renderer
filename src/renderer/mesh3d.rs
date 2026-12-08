@@ -767,7 +767,7 @@ impl Mesh3dRenderer {
 				proj_rect_b: cell.proj_rect_b,
 				proj_height_ids: cell.proj_height_ids,
 				proj_shadow_ids: cell.proj_shadow_ids,
-				decal_slice: cell.decal_slice,
+				decal_slice: cell.decal_slice | if cell.variant_index >= super::FEATURE_VARIANT_START { 0x8000_0000 } else { 0 },
 			}));
 			total += 1;
 		}

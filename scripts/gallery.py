@@ -26,24 +26,28 @@ def family_sort_key(path: Path) -> tuple[int, str]:
     return (len(FAMILY_ORDER), name)
 
 
-def ensure_baker(repo_root: Path, baker_arg: str | None) -> Path:
-    if baker_arg:
-        baker = Path(baker_arg)
-        if not baker.is_absolute():
-            baker = repo_root / baker
-        if not baker.is_file():
-            sys.exit(f"error: baker binary not found: {baker}")
-        return baker
+def ensure_binary(repo_root: Path, arg: str | None, name: str) -> Path:
+    if arg:
+        bin_path = Path(arg)
+        if not bin_path.is_absolute():
+            bin_path = repo_root / bin_path
+        if not bin_path.is_file():
+            sys.exit(f"error: {name} binary not found: {bin_path}")
+        return bin_path
 
-    baker = repo_root / "target" / "release" / "baker"
-    if not baker.is_file():
-        print("Building release baker...", flush=True)
+    bin_path = repo_root / "target" / "release" / name
+    if not bin_path.is_file():
+        print(f"Building release {name}...", flush=True)
         subprocess.run(
-            ["cargo", "build", "--release", "--bin", "baker"],
+            ["cargo", "build", "--release", "--bin", name],
             cwd=repo_root,
             check=True,
         )
-    return baker
+    return bin_path
+
+
+def ensure_baker(repo_root: Path, baker_arg: str | None) -> Path:
+    return ensure_binary(repo_root, baker_arg, "baker")
 
 
 def load_font(size: int) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
@@ -65,23 +69,28 @@ def render_tile(
     size: int,
     view: str,
     scale: str,
+    mode: str = "albedo",
+    tight_fit: bool = False,
 ) -> None:
+    cmd = [
+        str(baker),
+        "--ortho",
+        "--resolution",
+        str(size),
+        "--scale",
+        scale,
+        "--view",
+        view,
+        "--mode",
+        mode,
+        "--output",
+        str(out_png),
+    ]
+    if tight_fit:
+        cmd.append("--tight-fit")
+    cmd.append(str(glb_path))
     subprocess.run(
-        [
-            str(baker),
-            "--ortho",
-            "--resolution",
-            str(size),
-            "--scale",
-            scale,
-            "--view",
-            view,
-            "--mode",
-            "albedo",
-            "--output",
-            str(out_png),
-            str(glb_path),
-        ],
+        cmd,
         check=True,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
@@ -98,12 +107,13 @@ def discover_glbs(input_dir: Path, filter_pat: str | None) -> list[Path]:
 
 def compose_gallery(
     tiles: list[tuple[Path, Image.Image]],
-    input_dir: Path,
+    source_label: str,
     out_path: Path,
-    repo_root: Path,
     size: int,
     cols_arg: int,
     view: str,
+    kind_label: str = "Tile Variant Gallery",
+    unit_label: str = "tiles",
 ) -> tuple[int, int]:
     cols = max(1, min(cols_arg, len(tiles)))
     rows = math.ceil(len(tiles) / cols)
@@ -127,8 +137,7 @@ def compose_gallery(
     title_font = load_font(16)
     label_font = load_font(13)
 
-    rel_dir = input_dir.relative_to(repo_root) if input_dir.is_relative_to(repo_root) else input_dir
-    title = f"Tile Variant Gallery  |  {rel_dir}  |  view={view}  |  {len(tiles)} tiles"
+    title = f"{kind_label}  |  {source_label}  |  view={view}  |  {len(tiles)} {unit_label}"
     draw.text((pad, 11), title, fill=text_color, font=title_font)
 
     for idx, (glb, thumb) in enumerate(tiles):
@@ -165,7 +174,48 @@ def compose_gallery(
     return canvas_w, canvas_h
 
 
+def build_decal_gallery(args: argparse.Namespace, repo_root: Path) -> None:
+    renderer = ensure_binary(repo_root, None, "iso-hex-renderer")
+    out_path = Path(args.output)
+    if not out_path.is_absolute():
+        out_path = repo_root / out_path
+
+    with tempfile.TemporaryDirectory(prefix="decal_gallery_") as tmpdir:
+        tmp_root = Path(tmpdir)
+        subprocess.run([str(renderer), "--export-decals", str(tmp_root)], check=True)
+        pngs = sorted(tmp_root.glob("*.png"))
+        if args.filter:
+            pat = args.filter if any(c in args.filter for c in "*?[") else f"*{args.filter}*"
+            pngs = [p for p in pngs if fnmatch.fnmatch(p.stem, pat)]
+        if not pngs:
+            sys.exit("error: no matching decal PNGs")
+
+        items: list[tuple[Path, Image.Image]] = []
+        for p in pngs:
+            with Image.open(p).convert("RGBA") as raw:
+                thumb = raw.copy()
+            if thumb.size != (args.size, args.size):
+                thumb = thumb.resize((args.size, args.size), Image.Resampling.LANCZOS)
+            items.append((p, thumb))
+
+        cw, ch = compose_gallery(
+            items,
+            "src/world/decal.rs",
+            out_path,
+            args.size,
+            args.cols,
+            "top-down",
+            kind_label="Decal Gallery",
+            unit_label="decals",
+        )
+        print(f"Saved decal gallery ({cw}x{ch}, {len(items)} decals) -> {out_path}", flush=True)
+
+
 def build_gallery(args: argparse.Namespace, repo_root: Path) -> None:
+    if args.decals:
+        build_decal_gallery(args, repo_root)
+        return
+
     input_dir = Path(args.input_dir)
     if not input_dir.is_absolute():
         input_dir = repo_root / input_dir
@@ -178,6 +228,11 @@ def build_gallery(args: argparse.Namespace, repo_root: Path) -> None:
     out_path = Path(args.output)
     if not out_path.is_absolute():
         out_path = repo_root / out_path
+
+    tight_fit = args.tight_fit or args.features
+    kind_label = "Feature Variant Gallery" if args.features else "Tile Variant Gallery"
+    unit_label = "features" if args.features else "tiles"
+    rel_dir = input_dir.relative_to(repo_root) if input_dir.is_relative_to(repo_root) else input_dir
 
     cache: dict[Path, tuple[tuple[int, int], Image.Image]] = {}
 
@@ -208,7 +263,16 @@ def build_gallery(args: argparse.Namespace, repo_root: Path) -> None:
                 print(f"Rendering {glb.stem}...", flush=True)
                 tile_png = tmp_root / f"{glb.stem}.png"
                 try:
-                    render_tile(baker, glb, tile_png, args.size, args.view, args.scale)
+                    render_tile(
+                        baker,
+                        glb,
+                        tile_png,
+                        args.size,
+                        args.view,
+                        args.scale,
+                        mode=args.mode,
+                        tight_fit=tight_fit,
+                    )
                     with Image.open(tile_png).convert("RGBA") as raw:
                         thumb = raw.copy()
                     if thumb.size != (args.size, args.size):
@@ -225,9 +289,16 @@ def build_gallery(args: argparse.Namespace, repo_root: Path) -> None:
                 ordered = [(g, cache[g][1]) for g in glbs if g in cache]
                 if ordered:
                     cw, ch = compose_gallery(
-                        ordered, input_dir, out_path, repo_root, args.size, args.cols, args.view
+                        ordered,
+                        str(rel_dir),
+                        out_path,
+                        args.size,
+                        args.cols,
+                        args.view,
+                        kind_label=kind_label,
+                        unit_label=unit_label,
                     )
-                    print(f"Saved gallery ({cw}x{ch}, {len(ordered)} tiles) -> {out_path}", flush=True)
+                    print(f"Saved gallery ({cw}x{ch}, {len(ordered)} {unit_label}) -> {out_path}", flush=True)
 
             if not args.watch:
                 break
@@ -240,16 +311,36 @@ def main() -> None:
         description="Render a labeled contact-sheet gallery of hex tile variants."
     )
     parser.add_argument(
+        "--features",
+        action="store_true",
+        help="Render feature overlays (defaults -i to assets/3d/features, -o to features_gallery.png, enables --tight-fit)",
+    )
+    parser.add_argument(
+        "--decals",
+        action="store_true",
+        help="Render procedural ground/seabed decals from src/world/decal.rs (defaults -o to decals_gallery.png)",
+    )
+    parser.add_argument(
+        "--tight-fit",
+        action="store_true",
+        help="Pass --tight-fit to baker so non-tile features fill their thumbnail",
+    )
+    parser.add_argument(
+        "--mode",
+        default="albedo",
+        help="Baker --mode argument (default: albedo)",
+    )
+    parser.add_argument(
         "-i",
         "--input-dir",
-        default="assets/3d",
-        help="Directory containing tile .glb files (default: assets/3d)",
+        default=None,
+        help="Directory containing tile .glb files (default: assets/3d, or assets/3d/features with --features)",
     )
     parser.add_argument(
         "-o",
         "--output",
-        default="gallery.png",
-        help="Output gallery image path (default: gallery.png)",
+        default=None,
+        help="Output gallery image path (default: gallery.png, features_gallery.png, or decals_gallery.png)",
     )
     parser.add_argument(
         "-f",
@@ -299,6 +390,15 @@ def main() -> None:
         help="Poll interval in seconds when --watch is enabled (default: 1.0)",
     )
     args = parser.parse_args()
+    if args.input_dir is None:
+        args.input_dir = "assets/3d/features" if args.features else "assets/3d"
+    if args.output is None:
+        if args.decals:
+            args.output = "decals_gallery.png"
+        elif args.features:
+            args.output = "features_gallery.png"
+        else:
+            args.output = "gallery.png"
     try:
         build_gallery(args, repo_root)
     except KeyboardInterrupt:

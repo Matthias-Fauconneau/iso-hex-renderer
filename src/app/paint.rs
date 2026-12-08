@@ -83,6 +83,8 @@ impl App {
 					self.renderer.swale_decal_tex_ids(),
 					self.renderer.mud_decal_tex_ids(),
 					self.renderer.sand_decal_tex_ids(),
+					self.renderer.turf_decal_tex_ids(),
+					self.renderer.seagrass_decal_tex_ids(),
 					self.mangrove_world.params().seed,
 				)
 			} else {
