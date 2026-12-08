@@ -421,6 +421,8 @@ pub struct ProceduralWorld {
 	cells: Vec<HexCell>,
 	/// Memoized water predicates per hex (pure functions of `(q, r)` and params): raw field threshold, first smoothing pass, second smoothing pass.
 	water_cache: RefCell<[HashMap<(i32, i32), bool>; 3]>,
+	/// Biome-map texels `[savanna, shelf]` keyed by `(level_x, level_z)` then lattice index; see `build_biome_map_cached`.
+	biome_cache: RefCell<HashMap<(u32, u32), HashMap<(i32, i32), [u8; 2]>>>,
 }
 
 impl Default for ProceduralWorld {
@@ -441,6 +443,7 @@ impl ProceduralWorld {
 			relief_levels: HashMap::new(),
 			cells: Vec::new(),
 			water_cache: RefCell::new(Default::default()),
+			biome_cache: RefCell::new(Default::default()),
 		}
 	}
 
@@ -483,16 +486,17 @@ impl ProceduralWorld {
 		}
 	}
 
-	fn sample_coast_elev(&self, x: f64, z: f64) -> (f64, f64) {
-		let (elev, chan_factor) = self.sample_water_field(x, z);
+	fn coast_elev_from_field(&self, (elev, chan_factor): (f64, f64)) -> (f64, f64) {
 		let coast_elev = ((elev - self.params.water_elev_threshold) / 0.28).clamp(0., 1.);
 		(coast_elev, coast_elev * chan_factor)
 	}
 
 	/// Low-frequency sinuous coastal/supratidal swale moisture mask in `[0, 1]`.
-	pub fn sample_swale_factor(&self, x: f64, z: f64) -> f32 {
+	pub fn sample_swale_factor(&self, x: f64, z: f64) -> f32 { self.swale_factor_from_field(x, z, self.sample_water_field(x, z)) }
+
+	fn swale_factor_from_field(&self, x: f64, z: f64, field: (f64, f64)) -> f32 {
 		let p = &self.params;
-		let (_, coast_factor) = self.sample_coast_elev(x, z);
+		let (_, coast_factor) = self.coast_elev_from_field(field);
 		// Active in coastal / supratidal zone (fades out deep inland)
 		let zone = (1. - ((coast_factor - 0.15) / 0.70).clamp(0., 1.)).clamp(0., 1.);
 		let wx = x + fbm2(x * 0.09 + 2.3, z * 0.09 - 4.1, p.seed ^ 0x51A0, 2) * 2.5;
@@ -501,12 +505,14 @@ impl ProceduralWorld {
 		(zone * ridge).clamp(0., 1.) as f32
 	}
 
-	pub fn sample_biome_savanna_factor(&self, x: f64, z: f64) -> f32 {
+	pub fn sample_biome_savanna_factor(&self, x: f64, z: f64) -> f32 { self.biome_savanna_factor_from_field(x, z, self.sample_water_field(x, z)) }
+
+	fn biome_savanna_factor_from_field(&self, x: f64, z: f64, field: (f64, f64)) -> f32 {
 		let p = &self.params;
-		let (_, coast_factor) = self.sample_coast_elev(x, z);
+		let (_, coast_factor) = self.coast_elev_from_field(field);
 		let n = (fbm2(x * 0.055 + 3.7, z * 0.055 - 5.1, p.seed ^ 0xF7, 3) * 0.5 + 0.5).clamp(0., 1.);
 		let base = (coast_factor * 0.45 + n * 0.55).clamp(0., 1.);
-		let swale = self.sample_swale_factor(x, z) as f64;
+		let swale = self.swale_factor_from_field(x, z, field) as f64;
 		(base * (1. - swale * 0.75)).clamp(0., 1.) as f32
 	}
 
@@ -532,6 +538,9 @@ impl ProceduralWorld {
 		max_x += pad;
 		min_z -= pad;
 		max_z += pad;
+		if let (Some(w), false) = (world, short_wavelength) {
+			return w.build_biome_map_cached(min_x as f64, max_x as f64, min_z as f64, max_z as f64, size);
+		}
 		let span_x = (max_x - min_x).max(1.);
 		let span_z = (max_z - min_z).max(1.);
 		let world_to_biome_uv = [1. / span_x, 1. / span_z, -min_x / span_x, -min_z / span_z];
@@ -543,12 +552,14 @@ impl ProceduralWorld {
 			for px in 0..size {
 				let u = (px as f64 + 0.5) / size as f64;
 				let x = min_x as f64 + u * span_x as f64;
-				let t = match (world, short_wavelength) {
-					(Some(w), false) => w.sample_biome_savanna_factor(x, z),
+				// One water-field evaluation per pixel feeds both the savanna and shelf factors.
+				let field = world.map(|w| w.sample_water_field(x, z));
+				let t = match (world.zip(field), short_wavelength) {
+					(Some((w, field)), false) => w.biome_savanna_factor_from_field(x, z, field),
 					(_, true) => (fbm2(x * freq + 3.7, z * freq - 5.1, 42, 3) * 2.2 + 0.5).clamp(0., 1.) as f32,
 					_ => (fbm2(x * freq + 3.7, z * freq - 5.1, 42, 3) * 0.5 + 0.5).clamp(0., 1.) as f32,
 				};
-				let shelf = world.map_or(0., |w| w.sample_coastal_shelf_factor(x, z));
+				let shelf = world.zip(field).map_or(0., |(w, field)| w.coastal_shelf_factor_from_field(x, z, field));
 				let idx = ((py * size + px) * 2) as usize;
 				data[idx] = (t * 255. + 0.5).clamp(0., 255.) as u8;
 				data[idx + 1] = (shelf * 255. + 0.5).clamp(0., 255.) as u8;
@@ -557,9 +568,57 @@ impl ProceduralWorld {
 		(data, world_to_biome_uv)
 	}
 
+	/// World-space biome map whose texels sit on a power-of-two lattice (per axis), so that extending
+	/// the world between rebuilds reuses every previously computed texel and only evaluates new ones.
+	/// The window covers `[min, max]` at the coarsest lattice step that fits in `size` texels.
+	fn build_biome_map_cached(&self, min_x: f64, max_x: f64, min_z: f64, max_z: f64, size: u32) -> (Vec<u8>, [f32; 4]) {
+		/// Finest texel step in world units (2^-5).
+		const BASE_STEP: f64 = 1. / 32.;
+		// Smallest level whose window of `size` texels covers the span plus one texel of alignment slack.
+		let level_for = |span: f64| -> u32 {
+			let mut level = 0;
+			while (size as f64 - 1.) * BASE_STEP * f64::from(1u32 << level) < span {
+				level += 1;
+			}
+			level
+		};
+		let (level_x, level_z) = (level_for(max_x - min_x), level_for(max_z - min_z));
+		let (step_x, step_z) = (BASE_STEP * f64::from(1u32 << level_x), BASE_STEP * f64::from(1u32 << level_z));
+		let (ix0, iz0) = ((min_x / step_x).floor() as i32, (min_z / step_z).floor() as i32);
+
+		let mut caches = self.biome_cache.borrow_mut();
+		// Bound memory when panning far: drop all levels once the cache is very large.
+		if caches.values().map(HashMap::len).sum::<usize>() > 4_000_000 {
+			caches.clear();
+		}
+		let cache = caches.entry((level_x, level_z)).or_default();
+		let mut data = vec![0u8; (size * size * 2) as usize];
+		for py in 0..size {
+			let iz = iz0 + py as i32;
+			let z = (f64::from(iz) + 0.5) * step_z;
+			for px in 0..size {
+				let ix = ix0 + px as i32;
+				let [t, shelf] = *cache.entry((ix, iz)).or_insert_with(|| {
+					let x = (f64::from(ix) + 0.5) * step_x;
+					let field = self.sample_water_field(x, z);
+					let t = self.biome_savanna_factor_from_field(x, z, field);
+					let shelf = self.coastal_shelf_factor_from_field(x, z, field);
+					[(t * 255. + 0.5).clamp(0., 255.) as u8, (shelf * 255. + 0.5).clamp(0., 255.) as u8]
+				});
+				let idx = ((py * size + px) * 2) as usize;
+				data[idx] = t;
+				data[idx + 1] = shelf;
+			}
+		}
+		let (span_x, span_z) = (f64::from(size) * step_x, f64::from(size) * step_z);
+		let (x0, z0) = (f64::from(ix0) * step_x, f64::from(iz0) * step_z);
+		(data, [(1. / span_x) as f32, (1. / span_z) as f32, (-x0 / span_x) as f32, (-z0 / span_z) as f32])
+	}
+
 	/// Organic shallow coastal shelf mask in `[0, 1]` (`1` = shallow nearshore shelf/channel, `0` = deep offshore water).
-	pub fn sample_coastal_shelf_factor(&self, x: f64, z: f64) -> f32 {
-		let (elev, chan_factor) = self.sample_water_field(x, z);
+	pub fn sample_coastal_shelf_factor(&self, x: f64, z: f64) -> f32 { self.coastal_shelf_factor_from_field(x, z, self.sample_water_field(x, z)) }
+
+	fn coastal_shelf_factor_from_field(&self, x: f64, z: f64, (elev, chan_factor): (f64, f64)) -> f32 {
 		let depth_below = (self.params.water_elev_threshold - elev).max(0.);
 		let warp = fbm2(x * 0.16 + 2.3, z * 0.16 - 4.7, self.params.seed ^ 0x54EF_0001, 3) * 0.09;
 		let elev_shelf = 1. - smoothstep_f64(0.06, 0.30, depth_below + warp);

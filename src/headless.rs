@@ -98,7 +98,6 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
 				app.camera_offset = [phase.sin() * 40., phase.cos() * 40.];
 			}
 
-			let files0 = crate::renderer::ktx2_loader::LOAD_STATS.files.load(std::sync::atomic::Ordering::Relaxed);
 			let t0 = Instant::now();
 			let mut frame_cmds = AutoCommandBufferBuilder::primary(context.command_buffer_allocator.clone(), queue.queue_family_index(), CommandBufferUsage::OneTimeSubmit)?;
 			app.paint(&context, &mut frame_cmds, target_views[slot].clone(), size { x: width, y: height }, int2 { x: 0, y: 0 })?;
@@ -112,9 +111,6 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
 			}
 			let t2 = Instant::now();
 
-			if (t1 - t0).as_secs_f64() > 0.03 {
-				eprintln!("TMP frame {i} cpu={:.0}ms new_files={}", (t1 - t0).as_secs_f64() * 1000., crate::renderer::ktx2_loader::LOAD_STATS.files.load(std::sync::atomic::Ordering::Relaxed) - files0);
-			}
 			if i >= 5 {
 				cpu_ms.push((t1 - t0).as_secs_f64() * 1000.);
 				total_ms.push((t2 - last_tick).as_secs_f64() * 1000.);
