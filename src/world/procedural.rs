@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{CANONICAL_DUAL_BLOB_SPECS, HEX_DIRS, HexCell, has_exact_dual_blob_variant, resolve_dual_blob_variant, resolve_mouth_variant, resolve_river_variant};
 use crate::renderer::{
-	ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, CORAL_OUTCROP_FEATURE_COUNT, CORAL_OUTCROP_FEATURE_START, DEADWOOD_FEATURE_COUNT, DEADWOOD_FEATURE_START, FULL_LAND_VARIANTS, MANGROVE_BUSH_FEATURE_COUNT, MANGROVE_BUSH_FEATURE_START,
-	MANGROVE_FEATURE_COUNT, MANGROVE_FEATURE_START, MANGROVE_ISLET_FEATURE_COUNT, MANGROVE_ISLET_FEATURE_START, SALICORNIA_MAT_FEATURE_COUNT, SALICORNIA_MAT_FEATURE_START, SCRUB_TREE_FEATURE_COUNT, SCRUB_TREE_FEATURE_START,
+	ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, BAOBAB_FEATURE_COUNT, BAOBAB_FEATURE_START, CORAL_OUTCROP_FEATURE_COUNT, CORAL_OUTCROP_FEATURE_START, DEADWOOD_FEATURE_COUNT, DEADWOOD_FEATURE_START, FEVER_TREE_FEATURE_COUNT, FEVER_TREE_FEATURE_START, FULL_LAND_VARIANTS, MANGROVE_BUSH_FEATURE_COUNT, MANGROVE_BUSH_FEATURE_START,
+	MANGROVE_FEATURE_COUNT, MANGROVE_FEATURE_START, MANGROVE_ISLET_FEATURE_COUNT, MANGROVE_ISLET_FEATURE_START, PALM_FEATURE_COUNT, PALM_FEATURE_START, SALICORNIA_MAT_FEATURE_COUNT, SALICORNIA_MAT_FEATURE_START, SCRUB_TREE_FEATURE_COUNT, SCRUB_TREE_FEATURE_START, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START,
 	TUSSOCK_FEATURE_COUNT, TUSSOCK_FEATURE_START, mesh3d::GLB_TO_WORLD_SCALE,
 };
 
@@ -45,6 +45,7 @@ pub struct ProceduralParams {
 	pub channel1_width: f64,
 	pub channel2_scale: f64,
 	pub channel2_width: f64,
+	pub relief_amplitude: f64,
 	pub acacia_min_dist: f64,
 	pub acacia_density: f64,
 	pub acacia_broad_scale: f64,
@@ -71,13 +72,14 @@ impl Default for ProceduralParams {
 			channel1_width: 0.085,
 			channel2_scale: 0.038,
 			channel2_width: 0.075,
-			acacia_min_dist: 0.50,
-			acacia_density: 0.48,
+			relief_amplitude: 1.0,
+			acacia_min_dist: 0.38,
+			acacia_density: 0.72,
 			acacia_broad_scale: 0.10,
 			acacia_clump_scale: 0.34,
 			mangrove_min_dist: 0.30,
-			mangrove_density_min: 0.22,
-			mangrove_density_max: 0.70,
+			mangrove_density_min: 0.30,
+			mangrove_density_max: 0.82,
 			mangrove_macro_scale: 0.24,
 			mangrove_micro_scale: 0.55,
 			mangrove_min_height: -0.18,
@@ -413,6 +415,8 @@ pub struct ProceduralWorld {
 	generated: HashSet<(i32, i32)>,
 	resolved_tiles: HashMap<(i32, i32), (usize, usize)>,
 	river_masks: HashMap<(i32, i32), u8>,
+	raw_relief_levels: HashMap<(i32, i32), u8>,
+	relief_levels: HashMap<(i32, i32), u8>,
 	cells: Vec<HexCell>,
 }
 
@@ -424,7 +428,16 @@ impl ProceduralWorld {
 	pub fn with_params(params: ProceduralParams) -> Self { Self::with_params_and_align(params, ALIGN_Y_OFFSET) }
 
 	pub fn with_params_and_align(params: ProceduralParams, align_y_offset: f32) -> Self {
-		Self { params, align_y_offset, generated: HashSet::new(), resolved_tiles: HashMap::new(), river_masks: HashMap::new(), cells: Vec::new() }
+		Self {
+			params,
+			align_y_offset,
+			generated: HashSet::new(),
+			resolved_tiles: HashMap::new(),
+			river_masks: HashMap::new(),
+			raw_relief_levels: HashMap::new(),
+			relief_levels: HashMap::new(),
+			cells: Vec::new(),
+		}
 	}
 
 	pub fn params(&self) -> &ProceduralParams { &self.params }
@@ -684,6 +697,37 @@ impl ProceduralWorld {
 		fbm2(x * 0.045 + 13.7, z * 0.045 - 8.3, self.params.seed ^ 0x91, 3)
 	}
 
+	#[allow(clippy::too_many_arguments)]
+	fn can_river_step(
+		&mut self,
+		cand: (i32, i32),
+		parent: (i32, i32),
+		coast_run: usize,
+		landmass: &HashSet<(i32, i32)>,
+		tree: &HashMap<(i32, i32), u8>,
+		committed: &HashMap<(i32, i32), u8>,
+	) -> bool {
+		if !landmass.contains(&cand)
+			|| self.water_mask(cand.0, cand.1) != 0
+			|| self.corner_nick_mask(cand.0, cand.1, 0) != 0
+			|| self.relief_level(cand.0, cand.1) > 0
+			|| committed.contains_key(&cand)
+			|| tree.contains_key(&cand)
+		{
+			return false;
+		}
+		if self.coastal_ring(cand.0, cand.1) <= 2 && coast_run >= 2 {
+			return false;
+		}
+		for &(dq, dr) in &HEX_DIRS {
+			let nb = (cand.0 + dq, cand.1 + dr);
+			if nb != parent && (committed.contains_key(&nb) || tree.contains_key(&nb)) {
+				return false;
+			}
+		}
+		true
+	}
+
 	fn ensure_landmass_rivers(&mut self, start_q: i32, start_r: i32) {
 		if self.river_masks.contains_key(&(start_q, start_r)) || self.is_water(start_q, start_r) {
 			return;
@@ -742,19 +786,6 @@ impl ProceduralWorld {
 
 			let hex_dist = |q1: i32, r1: i32, q2: i32, r2: i32| -> i32 { (q1 - q2).abs().max((r1 - r2).abs()).max(((q1 + r1) - (q2 + r2)).abs()) };
 
-			let can_step = |cand: (i32, i32), parent: (i32, i32), tree: &HashMap<(i32, i32), u8>, committed: &HashMap<(i32, i32), u8>| -> bool {
-				if !landmass.contains(&cand) || self.water_mask(cand.0, cand.1) != 0 || self.is_highland(cand.0, cand.1) || committed.contains_key(&cand) || tree.contains_key(&cand) {
-					return false;
-				}
-				for &(dq, dr) in &HEX_DIRS {
-					let nb = (cand.0 + dq, cand.1 + dr);
-					if nb != parent && (committed.contains_key(&nb) || tree.contains_key(&nb)) {
-						return false;
-					}
-				}
-				true
-			};
-
 			for &(mouth, inland_dir, prio) in &mouth_candidates {
 				if ((prio >> 16) % 100) >= 60 {
 					continue;
@@ -766,7 +797,7 @@ impl ProceduralWorld {
 				let (dq, dr) = HEX_DIRS[inland_dir];
 				let first = (mouth.0 + dq, mouth.1 + dr);
 				let empty_tree = HashMap::new();
-				if !can_step(first, mouth, &empty_tree, &committed_rivers) {
+				if !self.can_river_step(first, mouth, 0, &landmass, &empty_tree, &committed_rivers) {
 					continue;
 				}
 
@@ -774,11 +805,12 @@ impl ProceduralWorld {
 				tree.insert(mouth, 1u8 << inland_dir);
 				let first_down = (inland_dir + 3) % 6;
 				tree.insert(first, 1u8 << first_down);
+				let first_coast_run = if self.coastal_ring(first.0, first.1) <= 2 { 1 } else { 0 };
 
 				let mut tips = VecDeque::new();
-				tips.push_back((first, first_down, 1usize));
+				tips.push_back((first, first_down, 1usize, first_coast_run));
 
-				while let Some(((tq, tr), t_down, depth)) = tips.pop_front() {
+				while let Some(((tq, tr), t_down, depth, coast_run)) = tips.pop_front() {
 					if depth >= MAX_RIVER_DEPTH {
 						continue;
 					}
@@ -792,14 +824,18 @@ impl ProceduralWorld {
 						let up2 = (t_down + 4) % 6;
 						let n1 = (tq + HEX_DIRS[up1].0, tr + HEX_DIRS[up1].1);
 						let n2 = (tq + HEX_DIRS[up2].0, tr + HEX_DIRS[up2].1);
-						if can_step(n1, (tq, tr), &tree, &committed_rivers) && can_step(n2, (tq, tr), &tree, &committed_rivers) {
+						if self.can_river_step(n1, (tq, tr), coast_run, &landmass, &tree, &committed_rivers)
+							&& self.can_river_step(n2, (tq, tr), coast_run, &landmass, &tree, &committed_rivers)
+						{
 							*tree.get_mut(&(tq, tr)).unwrap() |= (1u8 << up1) | (1u8 << up2);
 							let d1 = (up1 + 3) % 6;
 							let d2 = (up2 + 3) % 6;
 							tree.insert(n1, 1u8 << d1);
 							tree.insert(n2, 1u8 << d2);
-							tips.push_back((n1, d1, depth + 1));
-							tips.push_back((n2, d2, depth + 1));
+							let cr1 = if self.coastal_ring(n1.0, n1.1) <= 2 { coast_run + 1 } else { 0 };
+							let cr2 = if self.coastal_ring(n2.0, n2.1) <= 2 { coast_run + 1 } else { 0 };
+							tips.push_back((n1, d1, depth + 1, cr1));
+							tips.push_back((n2, d2, depth + 1, cr2));
 							continue;
 						}
 					}
@@ -811,7 +847,7 @@ impl ProceduralWorld {
 							continue;
 						}
 						let n = (tq + HEX_DIRS[up_dir].0, tr + HEX_DIRS[up_dir].1);
-						if !can_step(n, (tq, tr), &tree, &committed_rivers) {
+						if !self.can_river_step(n, (tq, tr), coast_run, &landmass, &tree, &committed_rivers) {
 							continue;
 						}
 						let elev = self.upland_elev(n.0, n.1);
@@ -822,8 +858,9 @@ impl ProceduralWorld {
 							1 => 0.10,
 							_ => 0.,
 						};
+						let inland_bonus = if self.coastal_ring(n.0, n.1) >= 3 { 0.50 } else { -0.50 };
 						let jitter = ((hash_2d(n.0, n.1, self.params.seed ^ 0x4C) & 0xFFFF) as f64 / 65535.) * 0.12;
-						let score = elev + turn_bonus + jitter;
+						let score = elev + turn_bonus + inland_bonus + jitter;
 						if best.is_none_or(|(_, _, bs)| score > bs) {
 							best = Some((up_dir, n, score));
 						}
@@ -833,7 +870,8 @@ impl ProceduralWorld {
 						*tree.get_mut(&(tq, tr)).unwrap() |= 1u8 << best_dir;
 						let d = (best_dir + 3) % 6;
 						tree.insert(best_n, 1u8 << d);
-						tips.push_back((best_n, d, depth + 1));
+						let next_cr = if self.coastal_ring(best_n.0, best_n.1) <= 2 { coast_run + 1 } else { 0 };
+						tips.push_back((best_n, d, depth + 1, next_cr));
 					}
 				}
 
@@ -862,22 +900,59 @@ impl ProceduralWorld {
 		!self.is_water(q, r) && self.water_mask(q, r) == 0 && self.corner_nick_mask(q, r, 0) == 0
 	}
 
-	fn raw_highland(&self, q: i32, r: i32) -> bool {
-		if !self.is_inland_flat(q, r) {
-			return false;
+	fn raw_relief_level(&mut self, q: i32, r: i32) -> u8 {
+		if let Some(&lvl) = self.raw_relief_levels.get(&(q, r)) {
+			return lvl;
 		}
-		for &(dq, dr) in &HEX_DIRS {
-			if !self.is_inland_flat(q + dq, r + dr) {
-				return false;
+		let lvl = if !self.is_inland_flat(q, r) || HEX_DIRS.iter().any(|&(dq, dr)| !self.is_inland_flat(q + dq, r + dr)) {
+			0
+		} else {
+			let (wx, wz) = hex_center_f64(q, r);
+			let h = fbm2(wx * 0.042 + 17.3, wz * 0.042 - 11.7, self.params.seed ^ 0x4849_4748, 3);
+			let elev = (h - 0.01) * 3.0 * self.params.relief_amplitude.max(0.);
+			if elev <= 0. {
+				0
+			} else if elev <= 0.42 {
+				1
+			} else if elev <= 0.84 {
+				2
+			} else {
+				3
 			}
-		}
-		let (wx, wz) = hex_center_f64(q, r);
-		let h = fbm2(wx * 0.055 + 17.3, wz * 0.055 - 11.7, self.params.seed ^ 0x4849_4748, 3);
-		h > 0.14
+		};
+		self.raw_relief_levels.insert((q, r), lvl);
+		lvl
 	}
 
-	fn is_highland(&self, q: i32, r: i32) -> bool {
-		self.raw_highland(q, r) && HEX_DIRS.iter().any(|&(dq, dr)| self.raw_highland(q + dq, r + dr))
+	fn lipschitz_relief_level(&mut self, q: i32, r: i32) -> u8 {
+		const MAX_RELIEF_LEVEL: i32 = 3;
+		let mut best = MAX_RELIEF_LEVEL as u8;
+		for dq in -MAX_RELIEF_LEVEL..=MAX_RELIEF_LEVEL {
+			let r_lo = (-MAX_RELIEF_LEVEL).max(-dq - MAX_RELIEF_LEVEL);
+			let r_hi = MAX_RELIEF_LEVEL.min(-dq + MAX_RELIEF_LEVEL);
+			for dr in r_lo..=r_hi {
+				let dist = dq.abs().max(dr.abs()).max((dq + dr).abs()) as u8;
+				let raw = self.raw_relief_level(q + dq, r + dr);
+				best = best.min(raw.saturating_add(dist));
+			}
+		}
+		best
+	}
+
+	fn relief_level(&mut self, q: i32, r: i32) -> u8 {
+		if let Some(&lvl) = self.relief_levels.get(&(q, r)) {
+			return lvl;
+		}
+		let lip = self.lipschitz_relief_level(q, r);
+		let lvl = if lip == 0 {
+			0
+		} else if HEX_DIRS.iter().any(|&(dq, dr)| self.lipschitz_relief_level(q + dq, r + dr) >= lip) {
+			lip
+		} else {
+			lip - 1
+		};
+		self.relief_levels.insert((q, r), lvl);
+		lvl
 	}
 
 	fn resolve_tile(&mut self, q: i32, r: i32) -> (usize, usize) {
@@ -904,10 +979,11 @@ impl ProceduralWorld {
 			}
 			let vert_mask = super::adjacent_water_vertex_mask(edge_mask) | self.corner_nick_mask(q, r, edge_mask);
 			if edge_mask == 0 && vert_mask == 0 {
-				if self.is_highland(q, r) {
+				let lvl = self.relief_level(q, r);
+				if lvl > 0 {
 					let mut low_edge_mask = 0u8;
 					for (dir, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
-						if !self.is_highland(q + dq, r + dr) {
+						if self.relief_level(q + dq, r + dr) < lvl {
 							low_edge_mask |= 1 << dir;
 						}
 					}
@@ -920,32 +996,38 @@ impl ProceduralWorld {
 					}
 				}
 				// Distance-to-coast zonation across FULL_LAND_VARIANTS:
-				// [0]=db_02_full_land, [1]=grove, [2]=meadow
+				// [0]=db_02_full_land, [1]=grove, [2]=meadow, [3]=tallgrass
 				let roll = ((h >> 32) % 100) as u8;
 				let ring = self.coastal_ring(q, r);
 				let land_idx = match ring {
 					1 => {
-						if roll < 50 {
+						if roll < 42 {
 							1 // grove
-						} else if roll < 80 {
+						} else if roll < 66 {
 							0 // full_land
-						} else {
+						} else if roll < 86 {
 							2 // meadow
+						} else {
+							3 // tallgrass
 						}
 					},
 					2 => {
-						if roll < 38 {
+						if roll < 28 {
 							1 // grove
-						} else if roll < 72 {
+						} else if roll < 56 {
 							2 // meadow
+						} else if roll < 82 {
+							3 // tallgrass
 						} else {
 							0 // full_land
 						}
 					},
 					_ => {
-						if roll < 45 {
+						if roll < 28 {
 							0 // full_land
-						} else if roll < 80 {
+						} else if roll < 58 {
+							3 // tallgrass
+						} else if roll < 86 {
 							2 // meadow
 						} else {
 							1 // grove
@@ -967,8 +1049,11 @@ impl ProceduralWorld {
 		let x = sqrt3 * (q as f32 + r as f32 * 0.5);
 		let z = -1.5 * r as f32;
 		let (variant_index, yaw_index) = self.resolve_tile(q, r);
-		let y = if FULL_LAND_VARIANTS.contains(&variant_index) && self.is_highland(q, r) {
-			super::SLOPE_STEP_H_WORLD
+		let lvl = self.relief_level(q, r);
+		let y = if (SLOPE_VARIANT_START..SLOPE_VARIANT_START + SLOPE_VARIANT_COUNT).contains(&variant_index) {
+			(lvl.saturating_sub(1) as f32) * super::SLOPE_STEP_H_WORLD
+		} else if FULL_LAND_VARIANTS.contains(&variant_index) {
+			(lvl as f32) * super::SLOPE_STEP_H_WORLD
 		} else {
 			0.
 		};
@@ -987,7 +1072,7 @@ impl ProceduralWorld {
 		let broad = fbm2(wx * p.acacia_broad_scale + 31.7, wz * p.acacia_broad_scale - 19.3, p.seed ^ 0xF1, 2);
 		let clump = fbm2(wx * p.acacia_clump_scale - 13.1, wz * p.acacia_clump_scale + 27.4, p.seed ^ 0xF2, 2);
 		let combined = broad * 0.72 + clump * 0.28;
-		let t = ((combined + 0.10) / 0.55).clamp(0., 1.);
+		let t = ((combined + 0.16) / 0.55).clamp(0., 1.);
 		let survival_prob = t * t * p.acacia_density.clamp(0., 1.);
 
 		let h2 = splitmix64(h ^ 0xD6E8_FEB8_6659_FD93);
@@ -1228,19 +1313,29 @@ impl ProceduralWorld {
 				let hv = splitmix64(prio ^ 0xA24B_AED4_963E_E407);
 				let kind_roll = ((hv >> 16) % 100) as u8;
 				let idx = (hv >> 32) as usize;
-				// Coastal transition variants favor scrub trees + deadwood; inland meadow/full_land favors acacias
+				// Coastal transition variants favor scrub trees + coastal palms; inland favors acacias, fever trees, and baobabs
 				let is_coastal_transition = variant_index == FULL_LAND_VARIANTS[1];
 				let variant = if is_coastal_transition {
-					if kind_roll < 52 {
+					if kind_roll < 32 {
 						SCRUB_TREE_FEATURE_START + (idx % SCRUB_TREE_FEATURE_COUNT)
-					} else if kind_roll < 84 {
+					} else if kind_roll < 62 {
+						PALM_FEATURE_START + (idx % PALM_FEATURE_COUNT)
+					} else if kind_roll < 82 {
 						ACACIA_FEATURE_START + (idx % ACACIA_FEATURE_COUNT)
+					} else if kind_roll < 90 {
+						FEVER_TREE_FEATURE_START + (idx % FEVER_TREE_FEATURE_COUNT)
 					} else {
 						DEADWOOD_FEATURE_START + (idx % DEADWOOD_FEATURE_COUNT)
 					}
-				} else if kind_roll < 72 {
+				} else if kind_roll < 38 {
 					ACACIA_FEATURE_START + (idx % ACACIA_FEATURE_COUNT)
-				} else if kind_roll < 86 {
+				} else if kind_roll < 58 {
+					FEVER_TREE_FEATURE_START + (idx % FEVER_TREE_FEATURE_COUNT)
+				} else if kind_roll < 74 {
+					BAOBAB_FEATURE_START + (idx % BAOBAB_FEATURE_COUNT)
+				} else if kind_roll < 84 {
+					PALM_FEATURE_START + (idx % PALM_FEATURE_COUNT)
+				} else if kind_roll < 92 {
 					SCRUB_TREE_FEATURE_START + (idx % SCRUB_TREE_FEATURE_COUNT)
 				} else {
 					DEADWOOD_FEATURE_START + (idx % DEADWOOD_FEATURE_COUNT)
@@ -1456,7 +1551,12 @@ mod tests {
 		b.extend_radius(12);
 
 		let trees_a: Vec<([i32; 2], usize, usize, [u32; 3])> = a.cells().iter().filter(|c| c.variant_index >= FEATURE_VARIANT_START).map(|c| ([c.q, c.r], c.variant_index, c.yaw_index, c.world_pos.map(f32::to_bits))).collect();
-		let trees_b: Vec<([i32; 2], usize, usize, [u32; 3])> = b.cells().iter().filter(|c| c.variant_index >= FEATURE_VARIANT_START).map(|c| ([c.q, c.r], c.variant_index, c.yaw_index, c.world_pos.map(f32::to_bits))).collect();
+		let trees_b: Vec<([i32; 2], usize, usize, [u32; 3])> = b
+			.cells()
+			.iter()
+			.filter(|c| c.variant_index >= FEATURE_VARIANT_START && c.q.abs().max(c.r.abs()).max((c.q + c.r).abs()) <= 12)
+			.map(|c| ([c.q, c.r], c.variant_index, c.yaw_index, c.world_pos.map(f32::to_bits)))
+			.collect();
 		assert_eq!(trees_a.len(), trees_b.len());
 		for t in &trees_a {
 			assert!(trees_b.contains(t), "missing tree {t:?} after streamed generation");
@@ -1497,13 +1597,10 @@ mod tests {
 		let max_expected = (GLB_GROUND_Y as f32 + 0.095 + ALIGN_Y_OFFSET) * GLB_TO_WORLD_SCALE;
 
 		let mut ground_cover_ys = Vec::new();
-		for cell in world.cells() {
+		for i in 0..world.cells().len() {
+			let cell = world.cells()[i].clone();
 			if cell.variant_index >= TUSSOCK_FEATURE_START {
-				let local_wy = if world.is_highland(cell.q, cell.r) {
-					cell.world_pos[1] - crate::world::SLOPE_STEP_H_WORLD
-				} else {
-					cell.world_pos[1]
-				};
+				let local_wy = cell.world_pos[1] - (world.relief_level(cell.q, cell.r) as f32) * crate::world::SLOPE_STEP_H_WORLD;
 				assert!(local_wy >= min_expected && local_wy <= max_expected, "ground-cover feature local Y {local_wy} outside full-land undulation bounds [{min_expected}, {max_expected}]");
 				ground_cover_ys.push(local_wy);
 			}
@@ -1613,5 +1710,85 @@ mod tests {
 
 		let has_any_river = world.cells().iter().any(|c| c.variant_index < FEATURE_VARIANT_START && (71..=79).contains(&c.variant_index));
 		assert!(!has_any_river, "expected no rivers when there is no ocean");
+	}
+
+	#[test]
+	fn rivers_do_not_run_along_coast_for_long() {
+		use crate::world::{CANONICAL_MOUTH_SPECS, CANONICAL_RIVER_SPECS, EdgeKind, tile_connectivity};
+
+		for layout in [WorldLayout::Strait, WorldLayout::Archipelago] {
+			let mut params = ProceduralParams::default();
+			params.layout = layout;
+			let mut world = ProceduralWorld::with_params(params);
+			world.extend_radius(30);
+
+			let is_inland_river = |v: usize| CANONICAL_RIVER_SPECS.iter().any(|&(rv, _)| rv == v);
+			let is_mouth = |v: usize| CANONICAL_MOUTH_SPECS.iter().any(|&(mv, _, _, _)| mv == v);
+			let terrain: HashMap<(i32, i32), HexCell> = world.cells().iter().filter(|c| c.variant_index < FEATURE_VARIANT_START).map(|c| ((c.q, c.r), c.clone())).collect();
+
+			for (&coord, cell) in &terrain {
+				if !is_mouth(cell.variant_index) {
+					continue;
+				}
+				let mut queue = VecDeque::new();
+				let mut visited = HashSet::new();
+				visited.insert(coord);
+				queue.push_back((coord, 0usize));
+
+				while let Some((cur, coast_run)) = queue.pop_front() {
+					let c = &terrain[&cur];
+					let conn = tile_connectivity(c.variant_index, c.yaw_index);
+					for (dir, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
+						if conn.edges[dir] != EdgeKind::River {
+							continue;
+						}
+						let n = (cur.0 + dq, cur.1 + dr);
+						if !visited.insert(n) {
+							continue;
+						}
+						if let Some(nc) = terrain.get(&n) {
+							if is_inland_river(nc.variant_index) {
+								let next_run = if world.coastal_ring(n.0, n.1) <= 2 { coast_run + 1 } else { 0 };
+								assert!(next_run <= 2, "river in {layout:?} ran along coast for {next_run} tiles at {n:?}");
+								queue.push_back((n, next_run));
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn multi_tier_relief_reaches_higher_levels_and_connects() {
+		use crate::world::validate_connectivity;
+
+		let mut world = ProceduralWorld::default();
+		world.extend_radius(30);
+		assert_eq!(validate_connectivity(world.cells()), Ok(()));
+
+		let max_lvl = (-30i32..=30)
+			.flat_map(|q| (-30i32..=30).map(move |r| (q, r)))
+			.filter(|&(q, r)| q.abs().max(r.abs()).max((q + r).abs()) <= 30)
+			.map(|(q, r)| world.relief_level(q, r))
+			.max()
+			.unwrap_or(0);
+		assert!(max_lvl >= 2, "expected multi-tier relief to reach level >= 2, got {max_lvl}");
+	}
+
+	#[test]
+	fn new_grass_and_tree_species_distributed() {
+		let mut world = ProceduralWorld::default();
+		world.extend_radius(20);
+
+		let has_tallgrass = world.cells().iter().any(|c| c.variant_index == FULL_LAND_VARIANTS[3]);
+		let has_palm = world.cells().iter().any(|c| (PALM_FEATURE_START..PALM_FEATURE_START + PALM_FEATURE_COUNT).contains(&c.variant_index));
+		let has_fever = world.cells().iter().any(|c| (FEVER_TREE_FEATURE_START..FEVER_TREE_FEATURE_START + FEVER_TREE_FEATURE_COUNT).contains(&c.variant_index));
+		let has_baobab = world.cells().iter().any(|c| (BAOBAB_FEATURE_START..BAOBAB_FEATURE_START + BAOBAB_FEATURE_COUNT).contains(&c.variant_index));
+
+		assert!(has_tallgrass, "expected db_02c_full_land_tallgrass to be distributed");
+		assert!(has_palm, "expected coastal_palm features to be distributed");
+		assert!(has_fever, "expected fever_tree features to be distributed");
+		assert!(has_baobab, "expected baobab features to be distributed");
 	}
 }

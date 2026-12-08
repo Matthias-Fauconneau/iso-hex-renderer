@@ -381,20 +381,26 @@ pub fn validate_connectivity(cells: &[HexCell]) -> Result<(), String> {
 			continue;
 		}
 		let is_slope_cell = |c: &HexCell| (SLOPE_VARIANT_START..SLOPE_VARIANT_START + SLOPE_VARIANT_COUNT).contains(&c.variant_index) || c.world_pos[1] > 0.01;
-		let high_vert_mask = |c: &HexCell| -> u8 {
+		let base_level = |c: &HexCell| (c.world_pos[1] / SLOPE_STEP_H_WORLD).round() as i32;
+		let edge_level = |c: &HexCell, dir: usize| -> i32 {
+			let base = base_level(c);
 			if (SLOPE_VARIANT_START..SLOPE_VARIANT_START + SLOPE_VARIANT_COUNT).contains(&c.variant_index) {
-				let low_v = rot6_left(CANONICAL_SLOPE_SPECS[c.variant_index - SLOPE_VARIANT_START].1, c.yaw_index);
-				(!low_v) & 0b11_1111
-			} else if c.world_pos[1] > 0.01 {
-				0b11_1111
+				let low_e = rot6_left(CANONICAL_SLOPE_SPECS[c.variant_index - SLOPE_VARIANT_START].0, c.yaw_index);
+				if (low_e >> dir) & 1 == 0 { base + 1 } else { base }
 			} else {
-				0
+				base
 			}
 		};
-		let mut a = tile_connectivity(cell.variant_index, cell.yaw_index);
-		if cell.world_pos[1] > 0.01 && FULL_LAND_VARIANTS.contains(&cell.variant_index) {
-			a.edges = [EdgeKind::HighLand; 6];
-		}
+		let vert_level = |c: &HexCell, v: usize| -> i32 {
+			let base = base_level(c);
+			if (SLOPE_VARIANT_START..SLOPE_VARIANT_START + SLOPE_VARIANT_COUNT).contains(&c.variant_index) {
+				let low_v = rot6_left(CANONICAL_SLOPE_SPECS[c.variant_index - SLOPE_VARIANT_START].1, c.yaw_index);
+				if (low_v >> v) & 1 == 0 { base + 1 } else { base }
+			} else {
+				base
+			}
+		};
+		let a = tile_connectivity(cell.variant_index, cell.yaw_index);
 		let va_mask = tile_vert_mask(cell.variant_index, cell.yaw_index);
 		for (dir, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
 			let ncoord = (cell.q + dq, cell.r + dr);
@@ -402,15 +408,22 @@ pub fn validate_connectivity(cells: &[HexCell]) -> Result<(), String> {
 				continue;
 			};
 			let opp = (dir + 3) % 6;
-			let mut b = tile_connectivity(neighbor.variant_index, neighbor.yaw_index);
-			if neighbor.world_pos[1] > 0.01 && FULL_LAND_VARIANTS.contains(&neighbor.variant_index) {
-				b.edges = [EdgeKind::HighLand; 6];
-			}
+			let b = tile_connectivity(neighbor.variant_index, neighbor.yaw_index);
 			let vb_mask = tile_vert_mask(neighbor.variant_index, neighbor.yaw_index);
 			let ea = a.edges[dir];
 			let eb = b.edges[opp];
+			let is_land_like = |e: EdgeKind| matches!(e, EdgeKind::Land | EdgeKind::HighLand);
 
-			if ea != eb {
+			if is_land_like(ea) && is_land_like(eb) {
+				let la = edge_level(cell, dir);
+				let lb = edge_level(neighbor, opp);
+				if la != lb {
+					return Err(format!(
+						"elevation edge mismatch at ({}, {}) [{} yaw {}] dir {} (level {}) vs ({}, {}) [{} yaw {}] dir {} (level {})",
+						cell.q, cell.r, TILE_VARIANT_DIRS[cell.variant_index], cell.yaw_index, dir, la, neighbor.q, neighbor.r, TILE_VARIANT_DIRS[neighbor.variant_index], neighbor.yaw_index, opp, lb,
+					));
+				}
+			} else if ea != eb {
 				return Err(format!(
 					"edge mismatch at ({}, {}) [{} yaw {}] dir {} ({:?}) vs ({}, {}) [{} yaw {}] dir {} ({:?})",
 					cell.q, cell.r, TILE_VARIANT_DIRS[cell.variant_index], cell.yaw_index, dir, ea, neighbor.q, neighbor.r, TILE_VARIANT_DIRS[neighbor.variant_index], neighbor.yaw_index, opp, eb,
@@ -418,13 +431,13 @@ pub fn validate_connectivity(cells: &[HexCell]) -> Result<(), String> {
 			}
 
 			if is_slope_cell(cell) || is_slope_cell(neighbor) {
-				let ha = (high_vert_mask(cell) >> dir) & 1 != 0;
+				let la = vert_level(cell, dir);
 				let hb_v = (opp + 5) % 6;
-				let hb = (high_vert_mask(neighbor) >> hb_v) & 1 != 0;
-				if ha != hb {
+				let lb = vert_level(neighbor, hb_v);
+				if la != lb {
 					return Err(format!(
-						"elevation vertex mismatch at ({}, {}) [{} yaw {}] v{} ({}) vs ({}, {}) [{} yaw {}] v{} ({})",
-						cell.q, cell.r, TILE_VARIANT_DIRS[cell.variant_index], cell.yaw_index, dir, ha, neighbor.q, neighbor.r, TILE_VARIANT_DIRS[neighbor.variant_index], neighbor.yaw_index, hb_v, hb,
+						"elevation vertex mismatch at ({}, {}) [{} yaw {}] v{} (level {}) vs ({}, {}) [{} yaw {}] v{} (level {})",
+						cell.q, cell.r, TILE_VARIANT_DIRS[cell.variant_index], cell.yaw_index, dir, la, neighbor.q, neighbor.r, TILE_VARIANT_DIRS[neighbor.variant_index], neighbor.yaw_index, hb_v, lb,
 					));
 				}
 			} else if cell.variant_index != WATER_VARIANT_INDEX && neighbor.variant_index != WATER_VARIANT_INDEX {
