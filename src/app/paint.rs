@@ -76,7 +76,15 @@ impl App {
 			let (data, uv) = ProceduralWorld::build_biome_map(&self.cells, proc_world, 256, self.shrub_world);
 			self.renderer.set_biome_map(context, commands, 256, 256, &data, uv)?;
 			let (decals, decal_indices, slices) = if !self.debug_world && !self.water_world && !self.shrub_world {
-				build_terrain_decals(&self.cells, &self.mangrove_world, self.renderer.limestone_decal_tex_ids(), self.renderer.swale_decal_tex_ids(), self.mangrove_world.params().seed)
+				build_terrain_decals(
+					&self.cells,
+					&self.mangrove_world,
+					self.renderer.limestone_decal_tex_ids(),
+					self.renderer.swale_decal_tex_ids(),
+					self.renderer.mud_decal_tex_ids(),
+					self.renderer.sand_decal_tex_ids(),
+					self.mangrove_world.params().seed,
+				)
 			} else {
 				(Vec::new(), Vec::new(), vec![0u32; self.cells.len()])
 			};

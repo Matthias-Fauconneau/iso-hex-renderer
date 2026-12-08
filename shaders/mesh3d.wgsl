@@ -108,7 +108,14 @@ fn compute_world(in: VertexInput) -> vec3<f32> {
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
-    let world_pos = compute_world(in);
+    var world_pos = compute_world(in);
+    // Displace submerged seabed geometry in 3D so offshore ocean drops deeper than the coastal shelf
+    if (abs(in.inst_world_pos.y) < 0.001 && world_pos.y < 0.078) {
+        let submerged_t = clamp((0.078 - world_pos.y) / (0.078 - 0.027), 0.0, 1.0);
+        let biome_uv = clamp(world_pos.xz * u.world_to_biome_uv.xy + u.world_to_biome_uv.zw, vec2<f32>(0.0), vec2<f32>(1.0));
+        let shelf_t = textureSampleLevel(biome_map_tex, proj_linear_sampler, biome_uv, 0.0).g;
+        world_pos.y = world_pos.y + mix(-0.42, 0.14, shelf_t) * u.glb_to_world * submerged_t;
+    }
     let c = cos(in.inst_yaw_radians);
     let s = sin(in.inst_yaw_radians);
     let world_n = normalize(rotate_y(in.normal, c, s));
@@ -152,14 +159,20 @@ fn apply_ground_decals(
     ddy: vec2<f32>,
 ) -> vec3<f32> {
     let count = decal_slice >> 24u;
-    if (count == 0u || biome_weight <= 0.001) {
+    if (count == 0u) {
         return albedo_rgb;
     }
     let offset = decal_slice & 0x00FFFFFFu;
-    let mask = clamp(biome_weight, 0.0, 1.0);
+    let land_mask = clamp(biome_weight, 0.0, 1.0);
+    let bed_mask = 1.0 - land_mask;
     var rgb = albedo_rgb;
     for (var i = 0u; i < count; i = i + 1u) {
         let d = decals[decal_indices[offset + i]];
+        let is_seabed = d.opacity < 0.0;
+        let mask = select(land_mask, bed_mask, is_seabed);
+        if (mask <= 0.001) {
+            continue;
+        }
         let delta = world_xz - d.center_xz;
         let c = d.rot_sin_cos.y;
         let s = d.rot_sin_cos.x;
@@ -169,7 +182,7 @@ fn apply_ground_decals(
             let gx = vec2<f32>(ddx.x * c + ddx.y * s, -ddx.x * s + ddx.y * c) * (d.inv_half_extents * 0.5);
             let gy = vec2<f32>(ddy.x * c + ddy.y * s, -ddy.x * s + ddy.y * c) * (d.inv_half_extents * 0.5);
             let sample = textureSampleGrad(proj_textures[d.tex_id], proj_linear_sampler, uv, gx, gy);
-            rgb = mix(rgb, sample.rgb, sample.a * d.opacity * mask);
+            rgb = mix(rgb, sample.rgb, sample.a * abs(d.opacity) * mask);
         }
     }
     return rgb;

@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use super::{CANONICAL_DUAL_BLOB_SPECS, HEX_DIRS, HexCell, has_exact_dual_blob_variant, resolve_dual_blob_variant, resolve_mouth_variant, resolve_river_variant};
 use crate::renderer::{
-	ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, BAOBAB_FEATURE_COUNT, BAOBAB_FEATURE_START, CORAL_OUTCROP_FEATURE_COUNT, CORAL_OUTCROP_FEATURE_START, DEADWOOD_FEATURE_COUNT, DEADWOOD_FEATURE_START, FEVER_TREE_FEATURE_COUNT, FEVER_TREE_FEATURE_START, FULL_LAND_VARIANTS, MANGROVE_BUSH_FEATURE_COUNT, MANGROVE_BUSH_FEATURE_START,
-	MANGROVE_FEATURE_COUNT, MANGROVE_FEATURE_START, MANGROVE_ISLET_FEATURE_COUNT, MANGROVE_ISLET_FEATURE_START, PALM_FEATURE_COUNT, PALM_FEATURE_START, SALICORNIA_MAT_FEATURE_COUNT, SALICORNIA_MAT_FEATURE_START, SCRUB_TREE_FEATURE_COUNT, SCRUB_TREE_FEATURE_START, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START,
-	TUSSOCK_FEATURE_COUNT, TUSSOCK_FEATURE_START, mesh3d::GLB_TO_WORLD_SCALE,
+	ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, ALGAE_FEATURE_COUNT, ALGAE_FEATURE_START, BAOBAB_FEATURE_COUNT, BAOBAB_FEATURE_START, CORAL_OUTCROP_FEATURE_COUNT, CORAL_OUTCROP_FEATURE_START, DEADWOOD_FEATURE_COUNT, DEADWOOD_FEATURE_START, FEVER_TREE_FEATURE_COUNT, FEVER_TREE_FEATURE_START, FISH_SCHOOL_FEATURE_COUNT, FISH_SCHOOL_FEATURE_START, FULL_LAND_VARIANTS, MANGROVE_BUSH_FEATURE_COUNT, MANGROVE_BUSH_FEATURE_START,
+	MANGROVE_FEATURE_COUNT, MANGROVE_FEATURE_START, MANGROVE_ISLET_FEATURE_COUNT, MANGROVE_ISLET_FEATURE_START, PALM_FEATURE_COUNT, PALM_FEATURE_START, SALICORNIA_MAT_FEATURE_COUNT, SALICORNIA_MAT_FEATURE_START, SANDBANK_FEATURE_COUNT, SANDBANK_FEATURE_START, SCRUB_TREE_FEATURE_COUNT, SCRUB_TREE_FEATURE_START, SEA_TURTLE_FEATURE_COUNT, SEA_TURTLE_FEATURE_START, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START,
+	TUSSOCK_FEATURE_COUNT, TUSSOCK_FEATURE_START, UNDERWATER_ROCK_FEATURE_COUNT, UNDERWATER_ROCK_FEATURE_START, WATER_VARIANT_INDEX, mesh3d::GLB_TO_WORLD_SCALE,
 };
 
 pub const DEFAULT_WORLD_PARAMS_PATH: &str = "world.json";
@@ -17,6 +17,7 @@ const ALIGN_Y_OFFSET: f32 = 0.52;
 const TREE_GRID_ANGLE: f64 = 0.618_033_988_749_894_9;
 const MANGROVE_GRID_ANGLE: f64 = 1.139_720_764_000_000_1;
 const GROUND_COVER_GRID_ANGLE: f64 = 0.897_597_901_025_655_2;
+const UNDERWATER_GRID_ANGLE: f64 = 0.785_398_163_397_448_3;
 
 const GLB_APOTHEM: f64 = 6.;
 const GLB_GROUND_Y: f64 = 0.28;
@@ -540,7 +541,7 @@ impl ProceduralWorld {
 		let span_x = (max_x - min_x).max(1.);
 		let span_z = (max_z - min_z).max(1.);
 		let world_to_biome_uv = [1. / span_x, 1. / span_z, -min_x / span_x, -min_z / span_z];
-		let mut data = vec![128u8; (size * size) as usize];
+		let mut data = vec![0u8; (size * size * 2) as usize];
 		let freq = if short_wavelength { 0.45 } else { 0.055 };
 		for py in 0..size {
 			let v = (py as f64 + 0.5) / size as f64;
@@ -553,10 +554,23 @@ impl ProceduralWorld {
 					(_, true) => (fbm2(x * freq + 3.7, z * freq - 5.1, 42, 3) * 2.2 + 0.5).clamp(0., 1.) as f32,
 					_ => (fbm2(x * freq + 3.7, z * freq - 5.1, 42, 3) * 0.5 + 0.5).clamp(0., 1.) as f32,
 				};
-				data[(py * size + px) as usize] = (t * 255. + 0.5).clamp(0., 255.) as u8;
+				let shelf = world.map_or(0., |w| w.sample_coastal_shelf_factor(x, z));
+				let idx = ((py * size + px) * 2) as usize;
+				data[idx] = (t * 255. + 0.5).clamp(0., 255.) as u8;
+				data[idx + 1] = (shelf * 255. + 0.5).clamp(0., 255.) as u8;
 			}
 		}
 		(data, world_to_biome_uv)
+	}
+
+	/// Organic shallow coastal shelf mask in `[0, 1]` (`1` = shallow nearshore shelf/channel, `0` = deep offshore water).
+	pub fn sample_coastal_shelf_factor(&self, x: f64, z: f64) -> f32 {
+		let (elev, chan_factor) = self.sample_water_field(x, z);
+		let depth_below = (self.params.water_elev_threshold - elev).max(0.);
+		let warp = fbm2(x * 0.16 + 2.3, z * 0.16 - 4.7, self.params.seed ^ 0x54EF_0001, 3) * 0.09;
+		let elev_shelf = 1. - smoothstep_f64(0.06, 0.30, depth_below + warp);
+		let chan_shelf = 1. - smoothstep_f64(0.0, 0.85, chan_factor);
+		elev_shelf.max(chan_shelf).clamp(0., 1.) as f32
 	}
 
 	fn is_water_at(&self, x: f64, z: f64) -> bool {
@@ -682,6 +696,25 @@ impl ProceduralWorld {
 			let r_hi = 2_i32.min(-q2 + 2);
 			for r2 in r_lo..=r_hi {
 				if q2.abs().max(r2.abs()).max((q2 + r2).abs()) == 2 && self.is_water(q + q2, r + r2) {
+					return 2;
+				}
+			}
+		}
+		3
+	}
+
+	/// For a water hex: 1 = adjacent to a land hex, 2 = 2 hexes from land, 3 = deep offshore.
+	pub fn water_shelf_ring(&self, q: i32, r: i32) -> u8 {
+		for &(dq, dr) in &HEX_DIRS {
+			if !self.is_water(q + dq, r + dr) {
+				return 1;
+			}
+		}
+		for q2 in -2..=2 {
+			let r_lo = (-2_i32).max(-q2 - 2);
+			let r_hi = 2_i32.min(-q2 + 2);
+			for r2 in r_lo..=r_hi {
+				if q2.abs().max(r2.abs()).max((q2 + r2).abs()) == 2 && !self.is_water(q + q2, r + r2) {
 					return 2;
 				}
 			}
@@ -1131,16 +1164,10 @@ impl ProceduralWorld {
 		Some((wx, wz, prio, ()))
 	}
 
-	fn valid_mangrove_candidate(&mut self, gx: i32, gz: i32) -> Option<(f64, f64, u64, f64)> {
-		let (wx, wz, prio) = self.mangrove_candidate(gx, gz)?;
-		let (nq, nr) = world_to_nearest_hex(wx, wz);
-		let (variant_index, yaw_index) = self.resolve_tile(nq, nr);
-		if !(2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) {
-			return None;
-		}
+	fn coastal_surface_glb_y(&self, q: i32, r: i32, variant_index: usize, yaw_index: usize, wx: f64, wz: f64) -> f64 {
 		let (edge_mask, vert_mask) = CANONICAL_DUAL_BLOB_SPECS[variant_index];
 		let tile_seed = 1 + edge_mask as u64 * 137 + vert_mask as u64 * 251;
-		let (cx, cz) = hex_center_f64(nq, nr);
+		let (cx, cz) = hex_center_f64(q, r);
 		let inv_scale = 1. / GLB_TO_WORLD_SCALE as f64;
 		let theta = (yaw_index as f64) * std::f64::consts::FRAC_PI_3;
 		let (sin_t, cos_t) = theta.sin_cos();
@@ -1148,11 +1175,48 @@ impl ProceduralWorld {
 		let dz = (wz - cz) * inv_scale;
 		let lx = dx * cos_t + dz * sin_t;
 		let lz = -dx * sin_t + dz * cos_t;
-		let py_glb = dual_blob_height(tile_seed, lx, lz, edge_mask, vert_mask, GLB_APOTHEM);
+		dual_blob_height(tile_seed, lx, lz, edge_mask, vert_mask, GLB_APOTHEM)
+	}
+
+	fn valid_mangrove_candidate(&mut self, gx: i32, gz: i32) -> Option<(f64, f64, u64, f64)> {
+		let (wx, wz, prio) = self.mangrove_candidate(gx, gz)?;
+		let (nq, nr) = world_to_nearest_hex(wx, wz);
+		let (variant_index, yaw_index) = self.resolve_tile(nq, nr);
+		if !(2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) {
+			return None;
+		}
+		let py_glb = self.coastal_surface_glb_y(nq, nr, variant_index, yaw_index, wx, wz);
 		if py_glb < self.params.mangrove_min_height || py_glb > self.params.mangrove_max_height {
 			return None;
 		}
 		Some((wx, wz, prio, py_glb))
+	}
+
+	fn valid_underwater_candidate(&mut self, gx: i32, gz: i32) -> Option<(f64, f64, u64, f64)> {
+		let h = hash_2d(gx, gz, self.params.seed ^ 0x5EA0_BEEF);
+		let jx = ((h & 0xFFFF_FFFF) as f64) / 4_294_967_296.;
+		let jz = (((h >> 32) & 0xFFFF_FFFF) as f64) / 4_294_967_296.;
+		let (wx, wz) = grid_to_world(gx as f64 + jx, gz as f64 + jz, 1.05, UNDERWATER_GRID_ANGLE);
+		let shelf_t = self.sample_coastal_shelf_factor(wx, wz);
+		if shelf_t <= 0.22 {
+			return None;
+		}
+		let (nq, nr) = world_to_nearest_hex(wx, wz);
+		let (variant_index, yaw_index) = self.resolve_tile(nq, nr);
+		let base_py = if variant_index == WATER_VARIANT_INDEX {
+			GLB_BED_Y
+		} else if (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) {
+			let y = self.coastal_surface_glb_y(nq, nr, variant_index, yaw_index, wx, wz);
+			if y > -0.26 {
+				return None;
+			}
+			y
+		} else {
+			return None;
+		};
+		let submerged_t = ((-0.05 - base_py) / (-0.05 - GLB_BED_Y)).clamp(0., 1.);
+		let py_glb = base_py + lerp(-0.42, 0.14, shelf_t as f64) * submerged_t;
+		Some((wx, wz, splitmix64(h ^ 0xA5A5_1234_5678_9ABC), py_glb))
 	}
 
 	/// Multi-round deterministic local Poisson-disc selection over `[gx_min..=gx_max, gz_min..=gz_max]`.
@@ -1410,6 +1474,52 @@ impl ProceduralWorld {
 				self.cells.push(HexCell { q, r, world_pos: [wx as f32, wy, wz as f32], variant_index: variant, yaw_index: yaw, caster_height: 1., decal_slice: 0 });
 			}
 		}
+
+		// Coastal shelf & underwater features (sandbanks, rocks, algae, fish schools, turtles)
+		if (self.params.acacia_density > 0. || self.params.mangrove_density_max > 0.)
+			&& (variant_index == WATER_VARIANT_INDEX || (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index))
+		{
+			let uw_cell_size = 1.05;
+			let uw_min_dist = 0.72;
+			let (uuc, uvc) = world_to_grid(cx, cz, uw_cell_size, UNDERWATER_GRID_ANGLE);
+			let uw_span = (2. / 3f64.sqrt()) / uw_cell_size;
+			let uw_accepted = self.select_poisson_patch(
+				(uuc - uw_span).floor() as i32,
+				(uuc + uw_span).floor() as i32,
+				(uvc - uw_span).floor() as i32,
+				(uvc + uw_span).floor() as i32,
+				uw_min_dist,
+				Self::valid_underwater_candidate,
+			);
+			for (wx, wz, prio, py_glb) in uw_accepted {
+				if world_to_nearest_hex(wx, wz) != (q, r) {
+					continue;
+				}
+				let shelf = self.sample_coastal_shelf_factor(wx, wz);
+				let is_near_coast = variant_index != WATER_VARIANT_INDEX || self.water_shelf_ring(q, r) == 1;
+				let hv = splitmix64(prio ^ 0x3C6E_F372_FE94_F82A);
+				let roll = ((hv >> 16) % 100) as u8;
+				let idx = (hv >> 32) as usize;
+				let variant = if is_near_coast && shelf > 0.62 && roll < 6 {
+					Some(SANDBANK_FEATURE_START + (idx % SANDBANK_FEATURE_COUNT))
+				} else if is_near_coast && shelf > 0.52 && roll >= 16 && roll < 22 {
+					Some(UNDERWATER_ROCK_FEATURE_START + (idx % UNDERWATER_ROCK_FEATURE_COUNT))
+				} else if roll >= 30 && roll < 58 {
+					Some(ALGAE_FEATURE_START + (idx % ALGAE_FEATURE_COUNT))
+				} else if roll >= 58 && roll < 68 {
+					Some(FISH_SCHOOL_FEATURE_START + (idx % FISH_SCHOOL_FEATURE_COUNT))
+				} else if roll >= 68 && roll < 76 {
+					Some(SEA_TURTLE_FEATURE_START + (idx % SEA_TURTLE_FEATURE_COUNT))
+				} else {
+					None
+				};
+				if let Some( uw_variant ) = variant {
+					let wy = (py_glb as f32 + self.align_y_offset) * GLB_TO_WORLD_SCALE;
+					let yaw = ((hv >> 40) as usize) % 6;
+					self.cells.push(HexCell { q, r, world_pos: [wx as f32, wy, wz as f32], variant_index: uw_variant, yaw_index: yaw, caster_height: 1., decal_slice: 0 });
+				}
+			}
+		}
 	}
 
 	/// Ensure all hexes within `radius` around `(0, 0)` are generated.
@@ -1599,7 +1709,7 @@ mod tests {
 		let mut ground_cover_ys = Vec::new();
 		for i in 0..world.cells().len() {
 			let cell = world.cells()[i].clone();
-			if cell.variant_index >= TUSSOCK_FEATURE_START {
+			if (TUSSOCK_FEATURE_START..SANDBANK_FEATURE_START).contains(&cell.variant_index) {
 				let local_wy = cell.world_pos[1] - (world.relief_level(cell.q, cell.r) as f32) * crate::world::SLOPE_STEP_H_WORLD;
 				assert!(local_wy >= min_expected && local_wy <= max_expected, "ground-cover feature local Y {local_wy} outside full-land undulation bounds [{min_expected}, {max_expected}]");
 				ground_cover_ys.push(local_wy);

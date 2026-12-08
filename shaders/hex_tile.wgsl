@@ -117,14 +117,20 @@ fn apply_ground_decals(
     ddy: vec2<f32>,
 ) -> vec3<f32> {
     let count = (decal_slice >> 24u) & 0x7Fu;
-    if (count == 0u || biome_weight <= 0.001) {
+    if (count == 0u) {
         return albedo_rgb;
     }
     let offset = decal_slice & 0x00FFFFFFu;
-    let mask = clamp(biome_weight, 0.0, 1.0);
+    let land_mask = clamp(biome_weight, 0.0, 1.0);
+    let bed_mask = 1.0 - land_mask;
     var rgb = albedo_rgb;
     for (var i = 0u; i < count; i = i + 1u) {
         let d = decals[decal_indices[offset + i]];
+        let is_seabed = d.opacity < 0.0;
+        let mask = select(land_mask, bed_mask, is_seabed);
+        if (mask <= 0.001) {
+            continue;
+        }
         let delta = world_xz - d.center_xz;
         let c = d.rot_sin_cos.y;
         let s = d.rot_sin_cos.x;
@@ -134,7 +140,7 @@ fn apply_ground_decals(
             let gx = vec2<f32>(ddx.x * c + ddx.y * s, -ddx.x * s + ddx.y * c) * (d.inv_half_extents * 0.5);
             let gy = vec2<f32>(ddy.x * c + ddy.y * s, -ddy.x * s + ddy.y * c) * (d.inv_half_extents * 0.5);
             let sample = textureSampleGrad(textures[d.tex_id], linear_sampler, uv, gx, gy);
-            rgb = mix(rgb, sample.rgb, sample.a * d.opacity * mask);
+            rgb = mix(rgb, sample.rgb, sample.a * abs(d.opacity) * mask);
         }
     }
     return rgb;
@@ -234,7 +240,20 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     }
 
     let local_y = textureSampleLevel(textures[in.height_tex_id], linear_sampler, in.uv, 0.0).r * u.height_scale;
-    let pixel_world_y = in.world_base.y + local_y;
+    var pixel_world_y = in.world_base.y + local_y;
+    if (!is_feature && abs(in.world_base.y) < 0.001 && pixel_world_y < 0.078) {
+        let dx_view = in.rel_px.x / max(u.px_per_world, 1e-4);
+        let dz_view = (in.rel_px.y + local_y * u.y_scale) / (max(u.px_per_world, 1e-4) * max(u.sin_pitch, 1e-4));
+        let view_xz = in.world_base.xz + vec2<f32>(dx_view, dz_view);
+        let world_xz = vec2<f32>(
+            view_xz.x * u.view_sin_cos.y + view_xz.y * u.view_sin_cos.x,
+            -view_xz.x * u.view_sin_cos.x + view_xz.y * u.view_sin_cos.y,
+        );
+        let biome_uv = clamp(world_xz * u.world_to_biome_uv.xy + u.world_to_biome_uv.zw, vec2<f32>(0.0), vec2<f32>(1.0));
+        let shelf_t = textureSampleLevel(textures[u.biome_map_tex_id], linear_sampler, biome_uv, 0.0).g;
+        let submerged_t = clamp((0.078 - pixel_world_y) / (0.078 - 0.027), 0.0, 1.0);
+        pixel_world_y = pixel_world_y + mix(-0.42, 0.14, shelf_t) * (1.0 / 6.0) * submerged_t;
+    }
     let depth = clamp(0.5 - pixel_world_y * 0.1, 0.0, 0.9999);
 
     var out: FragmentOutput;

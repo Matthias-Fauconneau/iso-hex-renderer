@@ -1,7 +1,7 @@
 use vulkano::buffer::BufferContents;
 
-use super::{HexCell, procedural::{ProceduralWorld, fbm2, hash_2d}};
-use crate::renderer::{CORAL_OUTCROP_FEATURE_COUNT, CORAL_OUTCROP_FEATURE_START, FULL_LAND_VARIANTS};
+use super::{CANONICAL_DUAL_BLOB_SPECS, HexCell, procedural::{ProceduralWorld, fbm2, hash_2d}};
+use crate::renderer::{CORAL_OUTCROP_FEATURE_COUNT, CORAL_OUTCROP_FEATURE_START, FULL_LAND_VARIANTS, WATER_VARIANT_INDEX};
 
 /// Conservative world-space outer radius of a unit hex tile (circumradius = 1.0).
 const HEX_CULL_RADIUS: f32 = 1.05;
@@ -127,10 +127,82 @@ pub fn generate_swale_decal_rgba(width: u32, height: u32, seed: u64) -> Vec<u8> 
 	out
 }
 
-/// Place ground decals for coral/limestone outcrops and damp halophyte swales,
-/// and cull them per hex cell.
-pub fn build_terrain_decals(cells: &[HexCell], world: &ProceduralWorld, limestone_tex_ids: &[u32], swale_tex_ids: &[u32], seed: u64) -> (Vec<GroundDecal>, Vec<u32>, Vec<u32>) {
-	if cells.is_empty() || (limestone_tex_ids.is_empty() && swale_tex_ids.is_empty()) {
+/// Generate a procedural `width x height` RGBA8 sRGB dark organic mangrove mud decal for submerged nearshore beds.
+pub fn generate_mangrove_mud_decal_rgba(width: u32, height: u32, seed: u64) -> Vec<u8> {
+	let mut out = vec![0u8; (width * height * 4) as usize];
+	for py in 0..height {
+		let v = (py as f64 + 0.5) / height as f64 * 2. - 1.;
+		for px in 0..width {
+			let u = (px as f64 + 0.5) / width as f64 * 2. - 1.;
+
+			let warp_x = fbm2(u * 2.1 + 1.9, v * 2.1 - 3.7, seed ^ 0xE1, 3) * 0.30;
+			let warp_y = fbm2(u * 2.1 - 4.3, v * 2.1 + 2.5, seed ^ 0xE2, 3) * 0.30;
+			let r = ((u + warp_x).powi(2) + (v + warp_y).powi(2)).sqrt();
+			let detail = fbm2(u * 6.2 - 1.3, v * 6.2 + 2.8, seed ^ 0xE3, 3) * 0.14;
+			let edge = r + detail;
+
+			let alpha = 1. - smoothstep(0.55, 0.96, edge);
+			let core_t = 1. - smoothstep(0.30, 0.70, edge);
+			let mottle = fbm2(u * 10.5, v * 10.5, seed ^ 0xE4, 2) * 0.025;
+
+			// Dark anoxic mangrove silt core with olive-brown organic rim
+			let rim_rgb = [0.095 + mottle, 0.082 + mottle, 0.058 + mottle];
+			let core_rgb = [0.036 + mottle, 0.032 + mottle, 0.024 + mottle];
+
+			let idx = ((py * width + px) * 4) as usize;
+			out[idx] = linear_to_srgb_u8(rim_rgb[0] + (core_rgb[0] - rim_rgb[0]) * core_t);
+			out[idx + 1] = linear_to_srgb_u8(rim_rgb[1] + (core_rgb[1] - rim_rgb[1]) * core_t);
+			out[idx + 2] = linear_to_srgb_u8(rim_rgb[2] + (core_rgb[2] - rim_rgb[2]) * core_t);
+			out[idx + 3] = (alpha * 255. + 0.5).clamp(0., 255.) as u8;
+		}
+	}
+	out
+}
+
+/// Generate a procedural `width x height` RGBA8 sRGB pale coastal sand / carbonate shoal decal.
+pub fn generate_sand_shelf_decal_rgba(width: u32, height: u32, seed: u64) -> Vec<u8> {
+	let mut out = vec![0u8; (width * height * 4) as usize];
+	for py in 0..height {
+		let v = (py as f64 + 0.5) / height as f64 * 2. - 1.;
+		for px in 0..width {
+			let u = (px as f64 + 0.5) / width as f64 * 2. - 1.;
+
+			let warp_x = fbm2(u * 1.9 - 2.7, v * 1.9 + 3.1, seed ^ 0xF1, 3) * 0.28;
+			let warp_y = fbm2(u * 1.9 + 3.5, v * 1.9 - 1.8, seed ^ 0xF2, 3) * 0.28;
+			let r = ((u + warp_x).powi(2) + (v + warp_y).powi(2)).sqrt();
+			let detail = fbm2(u * 5.0 + 1.2, v * 5.0 - 2.6, seed ^ 0xF3, 3) * 0.12;
+			let edge = r + detail;
+
+			let alpha = 1. - smoothstep(0.56, 0.96, edge);
+			let core_t = 1. - smoothstep(0.28, 0.68, edge);
+			let ripple = ((u * 11.0 + v * 4.5 + warp_x * 6.0).sin() * 0.025) + fbm2(u * 9.0, v * 9.0, seed ^ 0xF4, 2) * 0.03;
+
+			// Warm submerged coastal sand core -> sandy-silt rim
+			let rim_rgb = [0.22 + ripple, 0.21 + ripple, 0.14 + ripple];
+			let core_rgb = [0.34 + ripple, 0.31 + ripple, 0.21 + ripple];
+
+			let idx = ((py * width + px) * 4) as usize;
+			out[idx] = linear_to_srgb_u8(rim_rgb[0] + (core_rgb[0] - rim_rgb[0]) * core_t);
+			out[idx + 1] = linear_to_srgb_u8(rim_rgb[1] + (core_rgb[1] - rim_rgb[1]) * core_t);
+			out[idx + 2] = linear_to_srgb_u8(rim_rgb[2] + (core_rgb[2] - rim_rgb[2]) * core_t);
+			out[idx + 3] = (alpha * 255. + 0.5).clamp(0., 255.) as u8;
+		}
+	}
+	out
+}
+
+/// Place ground decals for coral/limestone outcrops, damp halophyte swales,
+/// and nearshore coastal shelf mud/sand patches, and cull them per hex cell.
+pub fn build_terrain_decals(
+	cells: &[HexCell],
+	world: &ProceduralWorld,
+	limestone_tex_ids: &[u32],
+	swale_tex_ids: &[u32],
+	mud_tex_ids: &[u32],
+	sand_tex_ids: &[u32],
+	seed: u64,
+) -> (Vec<GroundDecal>, Vec<u32>, Vec<u32>) {
+	if cells.is_empty() || (limestone_tex_ids.is_empty() && swale_tex_ids.is_empty() && mud_tex_ids.is_empty() && sand_tex_ids.is_empty()) {
 		return (Vec::new(), Vec::new(), vec![0u32; cells.len()]);
 	}
 
@@ -176,6 +248,42 @@ pub fn build_terrain_decals(cells: &[HexCell], world: &ProceduralWorld, limeston
 					rot_sin_cos: [angle.sin(), angle.cos()],
 					tex_id,
 					opacity: 0.45 + 0.35 * strength,
+				});
+				radii.push((half_x * half_x + half_z * half_z).sqrt());
+			}
+		} else if (!mud_tex_ids.is_empty() || !sand_tex_ids.is_empty())
+			&& (cell.variant_index == WATER_VARIANT_INDEX || ((2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&cell.variant_index) && !FULL_LAND_VARIANTS.contains(&cell.variant_index)))
+		{
+			let shelf = world.sample_coastal_shelf_factor(cell.world_pos[0] as f64, cell.world_pos[2] as f64);
+			if shelf > 0.28 {
+				let h = hash_2d(cell.q, cell.r, seed ^ 0xBEEF_0001);
+				let u0 = (h & 0xFFFF) as f32 / 65535.;
+				let u1 = ((h >> 16) & 0xFFFF) as f32 / 65535.;
+				let u2 = ((h >> 32) & 0xFFFF) as f32 / 65535.;
+				let u3 = ((h >> 48) & 0xFFFF) as f32 / 65535.;
+				let roll = ((h >> 24) % 100) as u8;
+				let is_coast = cell.variant_index != WATER_VARIANT_INDEX;
+				let ring = if is_coast { 1 } else { world.water_shelf_ring(cell.q, cell.r) };
+
+				// Mangrove mud hugs the immediate shoreline/channels; pale sand shoals spread across the shallow shelf
+				let use_mud = !mud_tex_ids.is_empty() && ((ring == 1 && roll < 52) || sand_tex_ids.is_empty());
+				let tex_id = if use_mud { mud_tex_ids[(h as usize) % mud_tex_ids.len()] } else { sand_tex_ids[(h as usize) % sand_tex_ids.len()] };
+
+				let angle = u0 * std::f32::consts::TAU;
+				let half_x = 1.05 + u1 * 0.65;
+				let half_z = 0.90 + u2 * 0.55;
+				let ox = (u2 - 0.5) * 0.55;
+				let oz = (u3 - 0.5) * 0.55;
+				let strength = ((shelf - 0.28) / 0.72).clamp(0., 1.);
+				// Negative opacity signals a seabed decal (applied where biome_weight is low).
+				let opacity = -(if use_mud { 0.45 + 0.32 * strength } else { 0.28 + 0.22 * strength });
+
+				decals.push(GroundDecal {
+					center_xz: [cell.world_pos[0] + ox, cell.world_pos[2] + oz],
+					inv_half_extents: [1. / half_x, 1. / half_z],
+					rot_sin_cos: [angle.sin(), angle.cos()],
+					tex_id,
+					opacity,
 				});
 				radii.push((half_x * half_x + half_z * half_z).sqrt());
 			}

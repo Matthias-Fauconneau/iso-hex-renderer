@@ -26,7 +26,7 @@ use vulkano::{
 	render_pass::{AttachmentLoadOp, AttachmentStoreOp}, shader::{ShaderModule, ShaderModuleCreateInfo, ShaderStages, spirv::bytes_to_words},
 };
 
-use crate::world::{GroundDecal, generate_limestone_decal_rgba, generate_swale_decal_rgba};
+use crate::world::{GroundDecal, generate_limestone_decal_rgba, generate_mangrove_mud_decal_rgba, generate_sand_shelf_decal_rgba, generate_swale_decal_rgba};
 
 pub const MIN_SHADOW_MAP_SIZE: u32 = 256;
 pub const MAX_SHADOW_MAP_SIZE: u32 = 4096;
@@ -380,8 +380,18 @@ pub const FEVER_TREE_FEATURE_START: usize = 140;
 pub const FEVER_TREE_FEATURE_COUNT: usize = 4;
 pub const BAOBAB_FEATURE_START: usize = 144;
 pub const BAOBAB_FEATURE_COUNT: usize = 4;
+pub const SANDBANK_FEATURE_START: usize = 148;
+pub const SANDBANK_FEATURE_COUNT: usize = 3;
+pub const ALGAE_FEATURE_START: usize = 151;
+pub const ALGAE_FEATURE_COUNT: usize = 6;
+pub const UNDERWATER_ROCK_FEATURE_START: usize = 157;
+pub const UNDERWATER_ROCK_FEATURE_COUNT: usize = 3;
+pub const FISH_SCHOOL_FEATURE_START: usize = 160;
+pub const FISH_SCHOOL_FEATURE_COUNT: usize = 2;
+pub const SEA_TURTLE_FEATURE_START: usize = 162;
+pub const SEA_TURTLE_FEATURE_COUNT: usize = 3;
 
-pub const TILE_VARIANT_DIRS: [&str; 148] = [
+pub const TILE_VARIANT_DIRS: [&str; 165] = [
 	"db_01_full_water",
 	"db_02_full_land",
 	"db_03_half_plane",
@@ -530,6 +540,23 @@ pub const TILE_VARIANT_DIRS: [&str; 148] = [
 	"features/baobab_02",
 	"features/baobab_03",
 	"features/baobab_04",
+	"features/sandbank_01",
+	"features/sandbank_02",
+	"features/sandbank_03",
+	"features/algae_01",
+	"features/algae_02",
+	"features/algae_03",
+	"features/algae_04",
+	"features/algae_05",
+	"features/algae_06",
+	"features/underwater_rock_01",
+	"features/underwater_rock_02",
+	"features/underwater_rock_03",
+	"features/fish_school_01",
+	"features/fish_school_02",
+	"features/sea_turtle_01",
+	"features/sea_turtle_02",
+	"features/sea_turtle_03",
 ];
 
 struct ScatterBuffers {
@@ -604,6 +631,8 @@ pub struct HexRenderer {
 	world_to_biome_uv: [f32; 4],
 	limestone_decal_tex_ids: Vec<u32>,
 	swale_decal_tex_ids: Vec<u32>,
+	mud_decal_tex_ids: Vec<u32>,
+	sand_decal_tex_ids: Vec<u32>,
 	decal_buf: Subbuffer<[GroundDecal]>,
 	decal_index_buf: Subbuffer<[u32]>,
 	variants: Vec<LazyTileVariant>,
@@ -940,7 +969,7 @@ impl HexRenderer {
 		let shadow_buffer = RefCell::new(ImageView::new_default(&shadow_image)?);
 
 		let fallback_tex = create_solid_texture(context, commands, Format::R8G8B8A8_UNORM, &[0, 0, 0, 0])?;
-		let biome_map_tex = create_solid_texture(context, commands, Format::R8_UNORM, &[128])?;
+		let biome_map_tex = create_solid_texture(context, commands, Format::R8G8_UNORM, &[128, 0])?;
 		let biome_map_tex_id = 1u32;
 		let mut textures = vec![fallback_tex, biome_map_tex];
 		let mut limestone_decal_tex_ids = Vec::with_capacity(2);
@@ -958,6 +987,22 @@ impl HexRenderer {
 			let id = textures.len() as u32;
 			textures.push(view);
 			swale_decal_tex_ids.push(id);
+		}
+		let mut mud_decal_tex_ids = Vec::with_capacity(2);
+		for seed in [0xE0D1_A001u64, 0xE0D1_B002u64] {
+			let rgba = generate_mangrove_mud_decal_rgba(256, 256, seed);
+			let view = upload_2d_texture(context, commands, Format::R8G8B8A8_SRGB, 256, 256, &rgba)?;
+			let id = textures.len() as u32;
+			textures.push(view);
+			mud_decal_tex_ids.push(id);
+		}
+		let mut sand_decal_tex_ids = Vec::with_capacity(2);
+		for seed in [0x5A4D_A001u64, 0x5A4D_B002u64] {
+			let rgba = generate_sand_shelf_decal_rgba(256, 256, seed);
+			let view = upload_2d_texture(context, commands, Format::R8G8B8A8_SRGB, 256, 256, &rgba)?;
+			let id = textures.len() as u32;
+			textures.push(view);
+			sand_decal_tex_ids.push(id);
 		}
 		let dummy_decal = GroundDecal { center_xz: [0., 0.], inv_half_extents: [1., 1.], rot_sin_cos: [0., 1.], tex_id: 0, opacity: 0. };
 		let decal_buf = from_iter(context, BufferUsage::STORAGE_BUFFER, [dummy_decal])?;
@@ -1063,6 +1108,8 @@ impl HexRenderer {
 			world_to_biome_uv: [0., 0., 0.5, 0.5],
 			limestone_decal_tex_ids,
 			swale_decal_tex_ids,
+			mud_decal_tex_ids,
+			sand_decal_tex_ids,
 			decal_buf,
 			decal_index_buf,
 			variants,
@@ -1239,7 +1286,7 @@ impl HexRenderer {
 	pub fn world_to_biome_uv(&self) -> [f32; 4] { self.world_to_biome_uv }
 
 	pub fn set_biome_map(&mut self, context: &Context, commands: &mut Commands, width: u32, height: u32, data: &[u8], world_to_biome_uv: [f32; 4]) -> Result {
-		let view = upload_2d_texture(context, commands, Format::R8_UNORM, width, height, data)?;
+		let view = upload_2d_texture(context, commands, Format::R8G8_UNORM, width, height, data)?;
 		self.textures[self.biome_map_tex_id as usize] = view;
 		self.world_to_biome_uv = world_to_biome_uv;
 		self.slot_tracker.bump_generation();
@@ -1251,6 +1298,10 @@ impl HexRenderer {
 	pub fn limestone_decal_tex_ids(&self) -> &[u32] { &self.limestone_decal_tex_ids }
 
 	pub fn swale_decal_tex_ids(&self) -> &[u32] { &self.swale_decal_tex_ids }
+
+	pub fn mud_decal_tex_ids(&self) -> &[u32] { &self.mud_decal_tex_ids }
+
+	pub fn sand_decal_tex_ids(&self) -> &[u32] { &self.sand_decal_tex_ids }
 
 	pub fn decal_buffers(&self) -> (&Subbuffer<[GroundDecal]>, &Subbuffer<[u32]>) { (&self.decal_buf, &self.decal_index_buf) }
 
