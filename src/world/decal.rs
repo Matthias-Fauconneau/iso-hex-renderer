@@ -1,7 +1,7 @@
 use vulkano::buffer::BufferContents;
 
 use super::{CANONICAL_DUAL_BLOB_SPECS, HexCell, procedural::{ProceduralWorld, fbm2, hash_2d}};
-use crate::renderer::{CORAL_OUTCROP_FEATURE_COUNT, CORAL_OUTCROP_FEATURE_START, FULL_LAND_VARIANTS, MANGROVE_ISLET_FEATURE_COUNT, MANGROVE_ISLET_FEATURE_START, UNDERWATER_ROCK_FEATURE_COUNT, UNDERWATER_ROCK_FEATURE_START, WATER_VARIANT_INDEX};
+use crate::renderer::{FULL_LAND_VARIANTS, MANGROVE_ISLET_FEATURE_COUNT, MANGROVE_ISLET_FEATURE_START, UNDERWATER_ROCK_FEATURE_COUNT, UNDERWATER_ROCK_FEATURE_START, WATER_VARIANT_INDEX};
 
 /// Conservative world-space outer radius of a unit hex tile (circumradius = 1.0).
 const HEX_CULL_RADIUS: f32 = 1.05;
@@ -33,66 +33,6 @@ fn linear_to_srgb_u8(c: f64) -> u8 {
 	let c = c.clamp(0., 1.);
 	let s = if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1. / 2.4) - 0.055 };
 	(s * 255. + 0.5).clamp(0., 255.) as u8
-}
-
-/// Minimal 2D cellular distance (F2 - F1) for pitted limestone / desiccation cracks.
-fn cellular_edge(x: f64, y: f64, seed: u64) -> f64 {
-	let ix = x.floor() as i32;
-	let iy = y.floor() as i32;
-	let fx = x - x.floor();
-	let fy = y - y.floor();
-
-	let mut d1 = f64::INFINITY;
-	let mut d2 = f64::INFINITY;
-	for dy in -1..=1 {
-		for dx in -1..=1 {
-			let h = hash_2d(ix + dx, iy + dy, seed);
-			let ox = (h & 0xFFFF) as f64 / 65535.;
-			let oy = ((h >> 16) & 0xFFFF) as f64 / 65535.;
-			let px = dx as f64 + ox - fx;
-			let py = dy as f64 + oy - fy;
-			let d = (px * px + py * py).sqrt();
-			if d < d1 {
-				d2 = d1;
-				d1 = d;
-			} else if d < d2 {
-				d2 = d;
-			}
-		}
-	}
-	(d2 - d1).max(0.)
-}
-
-/// Generate a procedural `width x height` RGBA8 sRGB weathered fossil-coral / limestone apron decal.
-pub fn generate_limestone_decal_rgba(width: u32, height: u32, seed: u64) -> Vec<u8> {
-	let mut out = vec![0u8; (width * height * 4) as usize];
-	for py in 0..height {
-		let v = (py as f64 + 0.5) / height as f64 * 2. - 1.;
-		for px in 0..width {
-			let u = (px as f64 + 0.5) / width as f64 * 2. - 1.;
-
-			let warp_x = fbm2(u * 2.4 + 3.1, v * 2.4 - 2.3, seed ^ 0x11, 3) * 0.22;
-			let warp_y = fbm2(u * 2.4 - 4.7, v * 2.4 + 1.9, seed ^ 0x22, 3) * 0.22;
-			let r = ((u + warp_x).powi(2) + (v + warp_y).powi(2)).sqrt();
-			let detail = fbm2(u * 7.5 + 1.7, v * 7.5 - 3.1, seed ^ 0x33, 3) * 0.14;
-			let alpha = 1. - smoothstep(0.55, 0.92, r + detail);
-
-			let crack = cellular_edge(u * 4.8 + warp_x * 2., v * 4.8 + warp_y * 2., seed ^ 0x44);
-			let pit = 1. - smoothstep(0.02, 0.12, crack);
-			let grain = fbm2(u * 16., v * 16., seed ^ 0x55, 2) * 0.06;
-
-			let base_r = 0.62 + grain - pit * 0.14;
-			let base_g = 0.55 + grain - pit * 0.13;
-			let base_b = 0.43 + grain - pit * 0.11;
-
-			let idx = ((py * width + px) * 4) as usize;
-			out[idx] = linear_to_srgb_u8(base_r);
-			out[idx + 1] = linear_to_srgb_u8(base_g);
-			out[idx + 2] = linear_to_srgb_u8(base_b);
-			out[idx + 3] = (alpha * 255. + 0.5).clamp(0., 255.) as u8;
-		}
-	}
-	out
 }
 
 /// Generate a procedural `width x height` RGBA8 sRGB damp halophyte swale silt decal.
@@ -148,38 +88,6 @@ pub fn generate_mangrove_mud_decal_rgba(width: u32, height: u32, seed: u64) -> V
 			// Dark anoxic mangrove silt core with olive-brown organic rim
 			let rim_rgb = [0.095 + mottle, 0.082 + mottle, 0.058 + mottle];
 			let core_rgb = [0.036 + mottle, 0.032 + mottle, 0.024 + mottle];
-
-			let idx = ((py * width + px) * 4) as usize;
-			out[idx] = linear_to_srgb_u8(rim_rgb[0] + (core_rgb[0] - rim_rgb[0]) * core_t);
-			out[idx + 1] = linear_to_srgb_u8(rim_rgb[1] + (core_rgb[1] - rim_rgb[1]) * core_t);
-			out[idx + 2] = linear_to_srgb_u8(rim_rgb[2] + (core_rgb[2] - rim_rgb[2]) * core_t);
-			out[idx + 3] = (alpha * 255. + 0.5).clamp(0., 255.) as u8;
-		}
-	}
-	out
-}
-
-/// Generate a procedural `width x height` RGBA8 sRGB pale coastal sand / carbonate shoal decal.
-pub fn generate_sand_shelf_decal_rgba(width: u32, height: u32, seed: u64) -> Vec<u8> {
-	let mut out = vec![0u8; (width * height * 4) as usize];
-	for py in 0..height {
-		let v = (py as f64 + 0.5) / height as f64 * 2. - 1.;
-		for px in 0..width {
-			let u = (px as f64 + 0.5) / width as f64 * 2. - 1.;
-
-			let warp_x = fbm2(u * 1.9 - 2.7, v * 1.9 + 3.1, seed ^ 0xF1, 3) * 0.28;
-			let warp_y = fbm2(u * 1.9 + 3.5, v * 1.9 - 1.8, seed ^ 0xF2, 3) * 0.28;
-			let r = ((u + warp_x).powi(2) + (v + warp_y).powi(2)).sqrt();
-			let detail = fbm2(u * 5.0 + 1.2, v * 5.0 - 2.6, seed ^ 0xF3, 3) * 0.12;
-			let edge = r + detail;
-
-			let alpha = 1. - smoothstep(0.56, 0.96, edge);
-			let core_t = 1. - smoothstep(0.28, 0.68, edge);
-			let ripple = ((u * 11.0 + v * 4.5 + warp_x * 6.0).sin() * 0.025) + fbm2(u * 9.0, v * 9.0, seed ^ 0xF4, 2) * 0.03;
-
-			// Warm submerged coastal sand core -> sandy-silt rim
-			let rim_rgb = [0.22 + ripple, 0.21 + ripple, 0.14 + ripple];
-			let core_rgb = [0.34 + ripple, 0.31 + ripple, 0.21 + ripple];
 
 			let idx = ((py * width + px) * 4) as usize;
 			out[idx] = linear_to_srgb_u8(rim_rgb[0] + (core_rgb[0] - rim_rgb[0]) * core_t);
@@ -257,25 +165,21 @@ pub fn generate_seagrass_decal_rgba(width: u32, height: u32, seed: u64) -> Vec<u
 	out
 }
 
-/// Place ground decals for coral/limestone outcrops, damp halophyte swales,
-/// intertidal turf algae, and nearshore coastal shelf mud/seagrass/sand patches,
+/// Place ground decals for damp halophyte swales,
+/// intertidal turf algae, and nearshore coastal shelf mud/seagrass patches,
 /// and cull them per hex cell.
 pub fn build_terrain_decals(
 	cells: &[HexCell],
 	world: &ProceduralWorld,
-	limestone_tex_ids: &[u32],
 	swale_tex_ids: &[u32],
 	mud_tex_ids: &[u32],
-	sand_tex_ids: &[u32],
 	turf_tex_ids: &[u32],
 	seagrass_tex_ids: &[u32],
 	seed: u64,
 ) -> (Vec<GroundDecal>, Vec<u32>, Vec<u32>) {
 	if cells.is_empty()
-		|| (limestone_tex_ids.is_empty()
-			&& swale_tex_ids.is_empty()
+		|| (swale_tex_ids.is_empty()
 			&& mud_tex_ids.is_empty()
-			&& sand_tex_ids.is_empty()
 			&& turf_tex_ids.is_empty()
 			&& seagrass_tex_ids.is_empty())
 	{
@@ -284,30 +188,15 @@ pub fn build_terrain_decals(
 
 	let mut decals = Vec::new();
 	let mut radii = Vec::new();
-	let coral_end = CORAL_OUTCROP_FEATURE_START + CORAL_OUTCROP_FEATURE_COUNT;
 	let rock_end = UNDERWATER_ROCK_FEATURE_START + UNDERWATER_ROCK_FEATURE_COUNT;
 	let islet_end = MANGROVE_ISLET_FEATURE_START + MANGROVE_ISLET_FEATURE_COUNT;
 
 	for cell in cells {
 		let is_coast = (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&cell.variant_index) && !FULL_LAND_VARIANTS.contains(&cell.variant_index);
-		let is_coral = (CORAL_OUTCROP_FEATURE_START..coral_end).contains(&cell.variant_index);
 		let is_rock = (UNDERWATER_ROCK_FEATURE_START..rock_end).contains(&cell.variant_index);
 		let is_islet = (MANGROVE_ISLET_FEATURE_START..islet_end).contains(&cell.variant_index);
 
-		if !limestone_tex_ids.is_empty() && is_coral {
-			let h = hash_2d((cell.world_pos[0] * 100.).round() as i32, (cell.world_pos[2] * 100.).round() as i32, seed ^ 0xC04A_0001);
-			let u0 = (h & 0xFFFF) as f32 / 65535.;
-			let u1 = ((h >> 16) & 0xFFFF) as f32 / 65535.;
-			let u2 = ((h >> 32) & 0xFFFF) as f32 / 65535.;
-
-			let angle = u0 * std::f32::consts::TAU;
-			let half_x = 0.65 + u1 * 0.30;
-			let half_z = 0.55 + u2 * 0.30;
-			let tex_id = limestone_tex_ids[(h as usize) % limestone_tex_ids.len()];
-
-			decals.push(GroundDecal { center_xz: [cell.world_pos[0], cell.world_pos[2]], inv_half_extents: [1. / half_x, 1. / half_z], rot_sin_cos: [angle.sin(), angle.cos()], tex_id, opacity: 0.78 });
-			radii.push((half_x * half_x + half_z * half_z).sqrt());
-		} else if !swale_tex_ids.is_empty() && FULL_LAND_VARIANTS.contains(&cell.variant_index) {
+		if !swale_tex_ids.is_empty() && FULL_LAND_VARIANTS.contains(&cell.variant_index) {
 			let swale = world.sample_swale_factor(cell.world_pos[0] as f64, cell.world_pos[2] as f64);
 			if swale > 0.45 {
 				let h = hash_2d(cell.q, cell.r, seed ^ 0x5A1E_0001);
@@ -337,10 +226,10 @@ pub fn build_terrain_decals(
 		}
 
 		// Intertidal green & brown turf algae staining along coastal ledges, rocks, and mangrove islets
-		if !turf_tex_ids.is_empty() && (is_coast || is_coral || is_rock || is_islet) {
+		if !turf_tex_ids.is_empty() && (is_coast || is_rock || is_islet) {
 			let h = hash_2d((cell.world_pos[0] * 100.).round() as i32, (cell.world_pos[2] * 100.).round() as i32, seed ^ 0x70AF_0001);
 			let roll = ((h >> 24) % 100) as u8;
-			if is_coral || is_rock || is_islet || roll < 68 {
+			if is_rock || is_islet || roll < 68 {
 				let u0 = (h & 0xFFFF) as f32 / 65535.;
 				let u1 = ((h >> 16) & 0xFFFF) as f32 / 65535.;
 				let u2 = ((h >> 32) & 0xFFFF) as f32 / 65535.;
@@ -362,7 +251,7 @@ pub fn build_terrain_decals(
 			}
 		}
 
-		if (!mud_tex_ids.is_empty() || !sand_tex_ids.is_empty() || !seagrass_tex_ids.is_empty()) && (cell.variant_index == WATER_VARIANT_INDEX || is_coast) {
+		if (!mud_tex_ids.is_empty() || !seagrass_tex_ids.is_empty()) && (cell.variant_index == WATER_VARIANT_INDEX || is_coast) {
 			let shelf = world.sample_coastal_shelf_factor(cell.world_pos[0] as f64, cell.world_pos[2] as f64);
 			if shelf > 0.28 {
 				let h = hash_2d(cell.q, cell.r, seed ^ 0xBEEF_0001);
@@ -373,16 +262,15 @@ pub fn build_terrain_decals(
 				let roll = ((h >> 24) % 100) as u8;
 				let ring = if is_coast { 1 } else { world.water_shelf_ring(cell.q, cell.r) };
 
-				// Mangrove mud hugs immediate outlets; dwarf seagrass carpets fill 1-4m muddy-sand pockets;
-				// pale carbonate sandbars occupy the remaining shallow shelf.
-				let use_mud = !mud_tex_ids.is_empty() && ((ring == 1 && roll < 38) || (sand_tex_ids.is_empty() && seagrass_tex_ids.is_empty()));
-				let use_seagrass = !use_mud && !seagrass_tex_ids.is_empty() && ((ring <= 2 && shelf > 0.32 && shelf < 0.88 && roll < 76) || sand_tex_ids.is_empty());
+				// Mangrove mud hugs immediate outlets; dwarf seagrass carpets fill 1-4m muddy-sand pockets.
+				let use_mud = !mud_tex_ids.is_empty() && ((ring == 1 && roll < 38) || seagrass_tex_ids.is_empty());
+				let use_seagrass = !use_mud && !seagrass_tex_ids.is_empty() && ((ring <= 2 && shelf > 0.32 && shelf < 0.88 && roll < 76));
 				let tex_id = if use_mud {
 					mud_tex_ids[(h as usize) % mud_tex_ids.len()]
 				} else if use_seagrass {
 					seagrass_tex_ids[(h as usize) % seagrass_tex_ids.len()]
 				} else {
-					sand_tex_ids[(h as usize) % sand_tex_ids.len()]
+					continue;
 				};
 
 				let angle = u0 * std::f32::consts::TAU;
@@ -394,10 +282,8 @@ pub fn build_terrain_decals(
 				// Negative opacity signals a seabed decal (applied where biome_weight is low).
 				let opacity = -(if use_mud {
 					0.45 + 0.32 * strength
-				} else if use_seagrass {
-					0.42 + 0.34 * strength
 				} else {
-					0.28 + 0.22 * strength
+					0.42 + 0.34 * strength
 				});
 
 				decals.push(GroundDecal {

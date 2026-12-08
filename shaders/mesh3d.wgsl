@@ -99,6 +99,12 @@ fn rotate_y(v: vec3<f32>, cos_yaw: f32, sin_yaw: f32) -> vec3<f32> {
     );
 }
 
+// Mirrors GLB_TO_WORLD_SCALE; sea surface = (WATER_Y -0.03 + ALIGN_Y_OFFSET 0.52) GLB units.
+const GLB_TO_WORLD: f32 = sqrt(3.0) / 12.0;
+const WATER_LEVEL: f32 = 0.49 * GLB_TO_WORLD;
+// Per-pixel seabed depth shift (shelf factor) in world Y; must match hex_tile.wgsl.
+const SEABED_DEPTH_SCALE: f32 = 1.0 / 6.0;
+
 fn compute_world(in: VertexInput) -> vec3<f32> {
     let c = cos(in.inst_yaw_radians);
     let s = sin(in.inst_yaw_radians);
@@ -109,13 +115,6 @@ fn compute_world(in: VertexInput) -> vec3<f32> {
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     var world_pos = compute_world(in);
-    // Displace submerged seabed geometry in 3D so offshore ocean drops deeper than the coastal shelf
-    if (abs(in.inst_world_pos.y) < 0.001 && world_pos.y < 0.078) {
-        let submerged_t = clamp((0.078 - world_pos.y) / (0.078 - 0.027), 0.0, 1.0);
-        let biome_uv = clamp(world_pos.xz * u.world_to_biome_uv.xy + u.world_to_biome_uv.zw, vec2<f32>(0.0), vec2<f32>(1.0));
-        let shelf_t = textureSampleLevel(biome_map_tex, proj_linear_sampler, biome_uv, 0.0).g;
-        world_pos.y = world_pos.y + mix(-0.42, 0.14, shelf_t) * u.glb_to_world * submerged_t;
-    }
     let c = cos(in.inst_yaw_radians);
     let s = sin(in.inst_yaw_radians);
     let world_n = normalize(rotate_y(in.normal, c, s));
@@ -161,7 +160,7 @@ fn apply_benthic_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, world_y: f3
     var rgb = albedo_rgb;
 
     // 1. Continuous dwarf seagrass carpets (Halodule / Halophila) in 1-4m muddy-sand shelf pockets
-    let sub_mask = (1.0 - smoothstep(0.058, 0.068, world_y)) * (1.0 - smoothstep(0.10, 0.40, biome_weight));
+    let sub_mask = (1.0 - smoothstep(WATER_LEVEL - 0.008, WATER_LEVEL, world_y)) * (1.0 - smoothstep(0.10, 0.40, biome_weight));
     if (sub_mask > 0.001) {
         let depth_band = smoothstep(0.20, 0.45, shelf_t) * (1.0 - smoothstep(0.74, 0.96, shelf_t));
         let meadow_n = benthic_noise(world_xz * 0.85) * 0.70 + benthic_noise(world_xz * 2.6) * 0.30;
@@ -201,7 +200,7 @@ fn apply_ground_decals(
     }
     let offset = decal_slice & 0x00FFFFFFu;
     let land_mask = clamp(biome_weight, 0.0, 1.0);
-    let bed_mask = (1.0 - land_mask) * (1.0 - smoothstep(0.058, 0.068, world_y));
+    let bed_mask = (1.0 - land_mask) * (1.0 - smoothstep(WATER_LEVEL - 0.008, WATER_LEVEL, world_y));
     var rgb = albedo_rgb;
     for (var i = 0u; i < count; i = i + 1u) {
         let d = decals[decal_indices[offset + i]];
@@ -298,8 +297,7 @@ fn project_sprite_uv(local_p: vec3<f32>, rot_sc: vec2<f32>, rect: vec4<f32>) -> 
     return (screen_xy - rect.zw) / max(rect.xy, vec2<f32>(1e-4)) + 0.5;
 }
 
-@fragment
-fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
+fn shade_main(in: VertexOutput, is_front: bool) -> vec4<f32> {
     let mat = materials[in.mat_id];
     let tex = textureSample(base_color_textures[mat.tex_id], base_color_sampler, in.uv);
     var albedo = tex * mat.base_color * in.vertex_color;
@@ -463,4 +461,30 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location
     let ambient = mix(u.ground_ambient, u.sky_ambient, n.y * 0.5 + 0.5) * u.ambient_strength;
     let lit_rgb = albedo.rgb * (direct + ambient);
     return vec4<f32>(lit_rgb, 1.0);
+}
+
+struct FragmentOutput {
+    @location(0) color: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+};
+
+@fragment
+fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    var out: FragmentOutput;
+    out.color = shade_main(in, is_front);
+    // Offshore seabed drops deeper than the coastal shelf: shift depth per pixel (same as hex_tile.wgsl)
+    // so the water pass sees smooth shelf-driven depth instead of coarse per-vertex interpolation.
+    var dy = 0.0;
+    let inst_y = in.world_pos.y - in.local_world_pos.y;
+    if (abs(inst_y) < 0.001 && in.world_pos.y < WATER_LEVEL) {
+        let submerged_t = clamp((WATER_LEVEL - in.world_pos.y) / (WATER_LEVEL - 0.027), 0.0, 1.0);
+        let biome_uv = clamp(in.world_pos.xz * u.world_to_biome_uv.xy + u.world_to_biome_uv.zw, vec2<f32>(0.0), vec2<f32>(1.0));
+        let shelf_t = textureSampleLevel(biome_map_tex, proj_linear_sampler, biome_uv, 0.0).g;
+        dy = mix(-0.42, 0.14, shelf_t) * SEABED_DEPTH_SCALE * submerged_t;
+    }
+    // The water pass measures ray length along the view direction; a vertical offset dy corresponds to
+    // dy / sin_pitch of ray length (same convention as hex_tile.wgsl), i.e. dy / sin_pitch * |dz_clip/dray|.
+    let dz_per_ray = length(vec3<f32>(u.view_proj[0][2], u.view_proj[1][2], u.view_proj[2][2]));
+    out.depth = clamp(in.clip_pos.z + sign(u.view_proj[1][2]) * dz_per_ray * dy / max(u.proj_pitch_sc.x, 1e-4), 0.0, 1.0);
+    return out;
 }

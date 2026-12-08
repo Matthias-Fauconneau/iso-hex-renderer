@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{CANONICAL_DUAL_BLOB_SPECS, HEX_DIRS, HexCell, has_exact_dual_blob_variant, resolve_dual_blob_variant, resolve_mouth_variant, resolve_river_variant};
 use crate::renderer::{
-	ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, ALGAE_FEATURE_COUNT, ALGAE_FEATURE_START, BAOBAB_FEATURE_COUNT, BAOBAB_FEATURE_START, CORAL_OUTCROP_FEATURE_COUNT, CORAL_OUTCROP_FEATURE_START, DEADWOOD_FEATURE_COUNT, DEADWOOD_FEATURE_START, FEVER_TREE_FEATURE_COUNT, FEVER_TREE_FEATURE_START, FISH_SCHOOL_FEATURE_COUNT, FISH_SCHOOL_FEATURE_START, FULL_LAND_VARIANTS, MANGROVE_BUSH_FEATURE_COUNT, MANGROVE_BUSH_FEATURE_START,
-	MANGROVE_FEATURE_COUNT, MANGROVE_FEATURE_START, MANGROVE_ISLET_FEATURE_COUNT, MANGROVE_ISLET_FEATURE_START, PALM_FEATURE_COUNT, PALM_FEATURE_START, SALICORNIA_MAT_FEATURE_COUNT, SALICORNIA_MAT_FEATURE_START, SANDBANK_FEATURE_COUNT, SANDBANK_FEATURE_START, SCRUB_TREE_FEATURE_COUNT, SCRUB_TREE_FEATURE_START, SEA_TURTLE_FEATURE_COUNT, SEA_TURTLE_FEATURE_START, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START,
+	ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, ALGAE_FEATURE_COUNT, ALGAE_FEATURE_START, BAOBAB_FEATURE_COUNT, BAOBAB_FEATURE_START, DEADWOOD_FEATURE_COUNT, DEADWOOD_FEATURE_START, FEVER_TREE_FEATURE_COUNT, FEVER_TREE_FEATURE_START, FISH_SCHOOL_FEATURE_COUNT, FISH_SCHOOL_FEATURE_START, FULL_LAND_VARIANTS, MANGROVE_BUSH_FEATURE_COUNT, MANGROVE_BUSH_FEATURE_START,
+	MANGROVE_FEATURE_COUNT, MANGROVE_FEATURE_START, MANGROVE_ISLET_FEATURE_COUNT, MANGROVE_ISLET_FEATURE_START, PALM_FEATURE_COUNT, PALM_FEATURE_START, SALICORNIA_MAT_FEATURE_COUNT, SALICORNIA_MAT_FEATURE_START, SCRUB_TREE_FEATURE_COUNT, SCRUB_TREE_FEATURE_START, SEA_TURTLE_FEATURE_COUNT, SEA_TURTLE_FEATURE_START, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START,
 	TUSSOCK_FEATURE_COUNT, TUSSOCK_FEATURE_START, UNDERWATER_ROCK_FEATURE_COUNT, UNDERWATER_ROCK_FEATURE_START, WATER_VARIANT_INDEX, mesh3d::GLB_TO_WORLD_SCALE,
 };
 
@@ -1401,7 +1401,7 @@ impl ProceduralWorld {
 			}
 
 			// World-space ground-cover overlays (salicornia mats in swales,
-			// coral/limestone outcrops in coastal clusters, dry tussocks inland)
+			// dry tussocks inland)
 			if self.params.acacia_density > 0. {
 				let gc_cell_size = 1.65;
 				let gc_min_dist = 1.15;
@@ -1463,7 +1463,7 @@ impl ProceduralWorld {
 			}
 		}
 
-		// Coastal shelf & underwater features (sandbanks, rocks, algae, fish schools, turtles)
+		// Coastal shelf & underwater features (rocks, algae, fish schools, turtles)
 		if (self.params.acacia_density > 0. || self.params.mangrove_density_max > 0.)
 			&& (variant_index == WATER_VARIANT_INDEX || (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index))
 		{
@@ -1488,16 +1488,12 @@ impl ProceduralWorld {
 				let hv = splitmix64(prio ^ 0x3C6E_F372_FE94_F82A);
 				let roll = ((hv >> 16) % 100) as u8;
 				let idx = (hv >> 32) as usize;
-				let variant = if is_near_coast && shelf > 0.62 && roll < 6 {
-					Some(SANDBANK_FEATURE_START + (idx % SANDBANK_FEATURE_COUNT))
-				} else if is_near_coast && shelf > 0.52 && roll >= 16 && roll < 22 {
+				let variant = if is_near_coast && shelf > 0.52 && roll >= 16 && roll < 22 {
 					Some(UNDERWATER_ROCK_FEATURE_START + (idx % UNDERWATER_ROCK_FEATURE_COUNT))
-				} else if shelf > 0.42 && roll >= 22 && roll < 32 {
-					Some(CORAL_OUTCROP_FEATURE_START + (idx % CORAL_OUTCROP_FEATURE_COUNT))
-				} else if shelf > 0.44 && roll >= 32 && roll < 46 {
+				} else if is_near_coast && shelf > 0.44 && roll >= 32 && roll < 46 {
 					// Sargassum & Turbinaria olive-brown macroalgae clumps in sheltered shallow shelves
 					Some(ALGAE_FEATURE_START + (idx % 4))
-				} else if shelf > 0.30 && shelf < 0.88 && roll >= 46 && roll < 58 {
+				} else if is_near_coast && shelf > 0.30 && shelf < 0.88 && roll >= 46 && roll < 58 {
 					// Dwarf seagrass (Halodule / Halophila) tufts in 1-4m muddy-sand pockets
 					let seagrass_count = (ALGAE_FEATURE_COUNT - 4).max(1);
 					Some(ALGAE_FEATURE_START + 4 + (idx % seagrass_count))
@@ -1705,7 +1701,7 @@ mod tests {
 		let mut ground_cover_ys = Vec::new();
 		for i in 0..world.cells().len() {
 			let cell = world.cells()[i].clone();
-			if (TUSSOCK_FEATURE_START..SANDBANK_FEATURE_START).contains(&cell.variant_index) {
+			if (TUSSOCK_FEATURE_START..ALGAE_FEATURE_START).contains(&cell.variant_index) {
 				let local_wy = cell.world_pos[1] - (world.relief_level(cell.q, cell.r) as f32) * crate::world::SLOPE_STEP_H_WORLD;
 				assert!(local_wy >= min_expected && local_wy <= max_expected, "ground-cover feature local Y {local_wy} outside full-land undulation bounds [{min_expected}, {max_expected}]");
 				ground_cover_ys.push(local_wy);

@@ -112,6 +112,12 @@ fn benthic_noise(p: vec2<f32>) -> f32 {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
+// Mirrors GLB_TO_WORLD_SCALE; sea surface = (WATER_Y -0.03 + ALIGN_Y_OFFSET 0.52) GLB units. Must match mesh3d.wgsl.
+const GLB_TO_WORLD: f32 = sqrt(3.0) / 12.0;
+const WATER_LEVEL: f32 = 0.49 * GLB_TO_WORLD;
+// Per-pixel seabed depth shift (shelf factor) in world Y; must match mesh3d.wgsl.
+const SEABED_DEPTH_SCALE: f32 = 1.0 / 6.0;
+
 fn apply_benthic_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, world_y: f32, biome_weight: f32) -> vec3<f32> {
     let biome_uv = clamp(world_xz * u.world_to_biome_uv.xy + u.world_to_biome_uv.zw, vec2<f32>(0.0), vec2<f32>(1.0));
     let shelf_t = textureSampleLevel(textures[u.biome_map_tex_id], linear_sampler, biome_uv, 0.0).g;
@@ -119,7 +125,7 @@ fn apply_benthic_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, world_y: f3
     var rgb = albedo_rgb;
 
     // 1. Continuous dwarf seagrass carpets (Halodule / Halophila) in 1-4m muddy-sand shelf pockets
-    let sub_mask = (1.0 - smoothstep(0.058, 0.068, world_y)) * (1.0 - smoothstep(0.10, 0.40, biome_weight));
+    let sub_mask = (1.0 - smoothstep(WATER_LEVEL - 0.008, WATER_LEVEL, world_y)) * (1.0 - smoothstep(0.10, 0.40, biome_weight));
     if (sub_mask > 0.001) {
         let depth_band = smoothstep(0.20, 0.45, shelf_t) * (1.0 - smoothstep(0.74, 0.96, shelf_t));
         let meadow_n = benthic_noise(world_xz * 0.85) * 0.70 + benthic_noise(world_xz * 2.6) * 0.30;
@@ -159,7 +165,7 @@ fn apply_ground_decals(
     }
     let offset = decal_slice & 0x00FFFFFFu;
     let land_mask = clamp(biome_weight, 0.0, 1.0);
-    let bed_mask = (1.0 - land_mask) * (1.0 - smoothstep(0.058, 0.068, world_y));
+    let bed_mask = (1.0 - land_mask) * (1.0 - smoothstep(WATER_LEVEL - 0.008, WATER_LEVEL, world_y));
     var rgb = albedo_rgb;
     for (var i = 0u; i < count; i = i + 1u) {
         let d = decals[decal_indices[offset + i]];
@@ -284,7 +290,7 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
 
     let local_y = textureSampleLevel(textures[in.height_tex_id], linear_sampler, in.uv, 0.0).r * u.height_scale;
     var pixel_world_y = in.world_base.y + local_y;
-    if (!is_feature && abs(in.world_base.y) < 0.001 && pixel_world_y < 0.078) {
+    if (!is_feature && abs(in.world_base.y) < 0.001 && pixel_world_y < WATER_LEVEL) {
         let dx_view = in.rel_px.x / max(u.px_per_world, 1e-4);
         let dz_view = (in.rel_px.y + local_y * u.y_scale) / (max(u.px_per_world, 1e-4) * max(u.sin_pitch, 1e-4));
         let view_xz = in.world_base.xz + vec2<f32>(dx_view, dz_view);
@@ -294,8 +300,8 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
         );
         let biome_uv = clamp(world_xz * u.world_to_biome_uv.xy + u.world_to_biome_uv.zw, vec2<f32>(0.0), vec2<f32>(1.0));
         let shelf_t = textureSampleLevel(textures[u.biome_map_tex_id], linear_sampler, biome_uv, 0.0).g;
-        let submerged_t = clamp((0.078 - pixel_world_y) / (0.078 - 0.027), 0.0, 1.0);
-        pixel_world_y = pixel_world_y + mix(-0.42, 0.14, shelf_t) * (1.0 / 6.0) * submerged_t;
+        let submerged_t = clamp((WATER_LEVEL - pixel_world_y) / (WATER_LEVEL - 0.027), 0.0, 1.0);
+        pixel_world_y = pixel_world_y + mix(-0.42, 0.14, shelf_t) * SEABED_DEPTH_SCALE * submerged_t;
     }
     let depth = clamp(0.5 - pixel_world_y * 0.1, 0.0, 0.9999);
 
