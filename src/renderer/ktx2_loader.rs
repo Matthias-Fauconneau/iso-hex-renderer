@@ -1,12 +1,38 @@
-use std::{borrow::Cow, fs, path::Path, sync::Arc};
+use std::{
+	borrow::Cow,
+	fs,
+	path::Path,
+	sync::{
+		Arc,
+		atomic::{AtomicU64, Ordering},
+	},
+	time::Instant,
+};
 
 use ktx2::{Format as KtxFormat, Reader, SupercompressionScheme};
 use vulkano::{buffer::BufferUsage, command_buffer::{BufferImageCopy, CopyBufferToImageInfo}, format::Format, image::{Image, ImageCreateInfo, ImageSubresourceLayers, ImageType, ImageUsage, view::ImageView}};
 use ui::vulkan::{Commands, Context, Result, default, from_iter};
 
+/// Cumulative KTX2 load timings (nanoseconds) for `--profile` load breakdowns.
+pub struct LoadStats {
+	pub files: AtomicU64,
+	pub bytes: AtomicU64,
+	pub read_ns: AtomicU64,
+	pub zstd_ns: AtomicU64,
+	pub upload_ns: AtomicU64,
+}
+
+pub static LOAD_STATS: LoadStats = LoadStats { files: AtomicU64::new(0), bytes: AtomicU64::new(0), read_ns: AtomicU64::new(0), zstd_ns: AtomicU64::new(0), upload_ns: AtomicU64::new(0) };
+
+fn add_ns(counter: &AtomicU64, since: Instant) { counter.fetch_add(since.elapsed().as_nanos() as u64, Ordering::Relaxed); }
+
 /// Loads a BC4/BC5/BC7 .ktx2 file (with optional Zstd supercompression) into a Vulkano ImageView.
 pub fn load_ktx2(context: &Context, commands: &mut Commands, path: impl AsRef<Path>) -> Result<Arc<ImageView>> {
+	let t_read = Instant::now();
 	let bytes = fs::read(path)?;
+	add_ns(&LOAD_STATS.read_ns, t_read);
+	LOAD_STATS.files.fetch_add(1, Ordering::Relaxed);
+	LOAD_STATS.bytes.fetch_add(bytes.len() as u64, Ordering::Relaxed);
 	let reader = Reader::new(&bytes)?;
 	let header = reader.header();
 
@@ -24,6 +50,7 @@ pub fn load_ktx2(context: &Context, commands: &mut Commands, path: impl AsRef<Pa
 	}
 	let mip_levels = levels.len() as u32;
 
+	let t_zstd = Instant::now();
 	let mut staging_bytes = Vec::new();
 	let mut regions = Vec::with_capacity(levels.len());
 	for (mip_level, level) in levels.iter().enumerate() {
@@ -45,6 +72,8 @@ pub fn load_ktx2(context: &Context, commands: &mut Commands, path: impl AsRef<Pa
 		});
 	}
 
+	add_ns(&LOAD_STATS.zstd_ns, t_zstd);
+	let t_upload = Instant::now();
 	let image = Image::new(
 		&context.memory_allocator,
 		&ImageCreateInfo { image_type: ImageType::Dim2d, format, extent: [header.pixel_width, header.pixel_height, 1], mip_levels, usage: ImageUsage::TRANSFER_DST | ImageUsage::SAMPLED, ..default() },
@@ -54,5 +83,7 @@ pub fn load_ktx2(context: &Context, commands: &mut Commands, path: impl AsRef<Pa
 	let staging = from_iter(context, BufferUsage::TRANSFER_SRC, staging_bytes)?;
 	commands.copy_buffer_to_image(CopyBufferToImageInfo { regions: regions.into(), ..CopyBufferToImageInfo::new(staging, image.clone()) })?;
 
-	Ok(ImageView::new_default(&image)?)
+	let view = ImageView::new_default(&image)?;
+	add_ns(&LOAD_STATS.upload_ns, t_upload);
+	Ok(view)
 }

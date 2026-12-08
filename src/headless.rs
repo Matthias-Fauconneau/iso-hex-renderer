@@ -11,7 +11,7 @@ use crate::{app::App, cli::CliConfig};
 pub fn run_headless(cfg: &CliConfig) -> Result {
 	let [width, height] = cfg.resolution;
 	let vulkan = unsafe { VulkanLibrary::new() }?;
-	let instance = Instance::new(&vulkan, &InstanceCreateInfo { enabled_layers: &["VK_LAYER_KHRONOS_validation"], ..default() })?;
+	let instance = Instance::new(&vulkan, &InstanceCreateInfo { enabled_layers: if cfg.validation || cfg!(debug_assertions) { &["VK_LAYER_KHRONOS_validation"] } else { &[] }, ..default() })?;
 
 	let preferred_gpu = cfg.app.renderer_mode.preferred_gpu();
 	let mut candidates: Vec<_> = instance
@@ -45,7 +45,9 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
 
 	let mut commands = AutoCommandBufferBuilder::primary(context.command_buffer_allocator.clone(), queue.queue_family_index(), CommandBufferUsage::OneTimeSubmit)?;
 
+	let load_start = Instant::now();
 	let mut app = App::new(&context, &mut commands, &cfg.app)?;
+	let app_new_ms = load_start.elapsed().as_secs_f64() * 1000.;
 
 	if let Some(profile_frames) = cfg.profile_frames {
 		let make_target_view = || -> Result<Arc<ImageView>> {
@@ -59,6 +61,8 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
 		let target_views = [make_target_view()?, make_target_view()?];
 		let init_cmd = commands.build()?;
 		sync::now(device.clone()).then_execute(queue.clone(), init_cmd)?.then_signal_fence_and_flush()?.wait(None)?;
+		let load_ms = load_start.elapsed().as_secs_f64() * 1000.;
+		let mut first_frame_ms = 0.;
 
 		let total_iters = 5 + profile_frames;
 		let mut cpu_ms = Vec::with_capacity(profile_frames);
@@ -83,11 +87,18 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
 			if cfg.profile_rotate {
 				let t = if i < 5 { 0. } else { (i - 5) as f32 / profile_frames.max(1) as f32 };
 				app.set_profile_angle(base_yaw + t * std::f32::consts::FRAC_PI_3);
+			} else if cfg.profile_zoom_out {
+				let t = if i < 5 { 0. } else { (i - 5) as f32 / profile_frames.max(1) as f32 };
+				app.zoom = cfg.app.zoom * 0.125f32.powf(t);
+			} else if cfg.profile_pan {
+				let d = i as f32;
+				app.camera_offset = [d, d];
 			} else {
 				let phase = (i as f32) * 0.25;
 				app.camera_offset = [phase.sin() * 40., phase.cos() * 40.];
 			}
 
+			let files0 = crate::renderer::ktx2_loader::LOAD_STATS.files.load(std::sync::atomic::Ordering::Relaxed);
 			let t0 = Instant::now();
 			let mut frame_cmds = AutoCommandBufferBuilder::primary(context.command_buffer_allocator.clone(), queue.queue_family_index(), CommandBufferUsage::OneTimeSubmit)?;
 			app.paint(&context, &mut frame_cmds, target_views[slot].clone(), size { x: width, y: height }, int2 { x: 0, y: 0 })?;
@@ -95,8 +106,15 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
 			let t1 = Instant::now();
 			let future = sync::now(device.clone()).then_execute(queue.clone(), cmd_buf)?.then_signal_fence_and_flush()?;
 			in_flight[slot] = Some(future);
+			if i == 0 {
+				in_flight[slot].take().ok_or("missing first-frame fence")?.wait(None)?;
+				first_frame_ms = (Instant::now() - t0).as_secs_f64() * 1000.;
+			}
 			let t2 = Instant::now();
 
+			if (t1 - t0).as_secs_f64() > 0.03 {
+				eprintln!("TMP frame {i} cpu={:.0}ms new_files={}", (t1 - t0).as_secs_f64() * 1000., crate::renderer::ktx2_loader::LOAD_STATS.files.load(std::sync::atomic::Ordering::Relaxed) - files0);
+			}
 			if i >= 5 {
 				cpu_ms.push((t1 - t0).as_secs_f64() * 1000.);
 				total_ms.push((t2 - last_tick).as_secs_f64() * 1000.);
@@ -107,21 +125,26 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
 			fut.wait(None)?;
 		}
 
-		let stats = |mut v: Vec<f64>| -> (f64, f64, f64, f64) {
+		let stats = |mut v: Vec<f64>| -> (f64, f64, f64, f64, f64) {
 			v.sort_by(|a, b| a.total_cmp(b));
 			let mean = v.iter().sum::<f64>() / v.len() as f64;
 			let p50 = v[v.len() / 2];
 			let p95 = v[((v.len() as f64 * 0.95) as usize).min(v.len() - 1)];
 			let min = v[0];
-			(mean, p50, p95, min)
+			(mean, p50, p95, min, v[v.len() - 1])
 		};
-		let (cm, cp50, cp95, cmin) = stats(cpu_ms);
-		let (gm, gp50, gp95, gmin) = stats(gpu_wait_ms);
-		let (tm, tp50, tp95, tmin) = stats(total_ms);
+		let (cm, cp50, cp95, cmin, cmax) = stats(cpu_ms);
+		let (gm, gp50, gp95, gmin, gmax) = stats(gpu_wait_ms);
+		let (tm, tp50, tp95, tmin, tmax) = stats(total_ms);
 		println!("PROFILE renderer={} {}x{} zoom={:.2} frames={}:", cfg.app.renderer_mode.as_str(), width, height, cfg.app.zoom, profile_frames);
-		println!("  CPU:   mean={cm:.2}ms  p50={cp50:.2}ms  p95={cp95:.2}ms  min={cmin:.2}ms");
-		println!("  Wait:  mean={gm:.2}ms  p50={gp50:.2}ms  p95={gp95:.2}ms  min={gmin:.2}ms");
-		println!("  Frame: mean={tm:.2}ms ({:.1} fps)  p50={tp50:.2}ms  p95={tp95:.2}ms  min={tmin:.2}ms", 1000. / tm);
+		println!("  Load:  App::new={app_new_ms:.1}ms  incl. upload={load_ms:.1}ms  first frame={first_frame_ms:.1}ms");
+		let ms = |c: &std::sync::atomic::AtomicU64| c.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6;
+		let st = &crate::renderer::ktx2_loader::LOAD_STATS;
+		println!("  Load breakdown: HexRenderer::new={:.1}ms (ktx2: {} files, {:.1} MiB, read={:.1}ms zstd/staging={:.1}ms image+upload-record={:.1}ms)  world={:.1}ms", app.load_renderer_ms, st.files.load(std::sync::atomic::Ordering::Relaxed), st.bytes.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1048576., ms(&st.read_ns), ms(&st.zstd_ns), ms(&st.upload_ns), app.load_world_ms);
+		println!("  GPU upload exec (submit+wait)={:.1}ms", load_ms - app_new_ms);
+		println!("  CPU:   mean={cm:.2}ms  p50={cp50:.2}ms  p95={cp95:.2}ms  min={cmin:.2}ms  max={cmax:.2}ms");
+		println!("  Wait:  mean={gm:.2}ms  p50={gp50:.2}ms  p95={gp95:.2}ms  min={gmin:.2}ms  max={gmax:.2}ms");
+		println!("  Frame: mean={tm:.2}ms ({:.1} fps)  p50={tp50:.2}ms  p95={tp95:.2}ms  min={tmin:.2}ms  max={tmax:.2}ms", 1000. / tm);
 		return Ok(());
 	}
 

@@ -24,7 +24,7 @@ struct Uniforms {
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
 
-@group(1) @binding(0) var textures: binding_array<texture_2d<f32>, 2048>;
+@group(1) @binding(0) var textures: binding_array<texture_2d<f32>, BINDLESS_TEXTURES>;
 @group(1) @binding(1) var linear_sampler: sampler;
 @group(1) @binding(2) var shadow_buffer: texture_2d<f32>;
 

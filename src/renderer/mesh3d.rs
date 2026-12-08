@@ -420,7 +420,7 @@ fn create_set_layouts(device: &Arc<Device>) -> Result<[Arc<DescriptorSetLayout>;
 			DescriptorSetLayoutBinding { binding: 1, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler) },
 			DescriptorSetLayoutBinding { binding: 2, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
 			DescriptorSetLayoutBinding { binding: 3, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler) },
-			DescriptorSetLayoutBinding { binding: 4, descriptor_count: 2048, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
+			DescriptorSetLayoutBinding { binding: 4, descriptor_count: super::MAX_BINDLESS_TEXTURES, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
 			DescriptorSetLayoutBinding { binding: 5, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler) },
 			DescriptorSetLayoutBinding { binding: 6, stages: ShaderStages::VERTEX | ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler) },
 			DescriptorSetLayoutBinding { binding: 7, stages: ShaderStages::VERTEX | ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
@@ -923,9 +923,9 @@ impl Mesh3dRenderer {
 				let proj_infos: Vec<DescriptorImageInfo<'_>> = match proj_textures {
 					Some((textures, _)) => {
 						let fallback = &textures[0];
-						(0..2048usize).map(|i| DescriptorImageInfo { image_view: Some(textures.get(i).unwrap_or(fallback)), ..default() }).collect()
+						(0..super::MAX_BINDLESS_TEXTURES as usize).map(|i| DescriptorImageInfo { image_view: Some(textures.get(i).unwrap_or(fallback)), ..default() }).collect()
 					},
-					None => vec![DescriptorImageInfo { image_view: Some(&self.white_view), ..default() }; 2048],
+					None => vec![DescriptorImageInfo { image_view: Some(&self.white_view), ..default() }; super::MAX_BINDLESS_TEXTURES as usize],
 				};
 				let ds = DescriptorSet::new(
 					&context.descriptor_set_allocator,

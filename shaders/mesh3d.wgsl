@@ -37,7 +37,7 @@ struct Mesh3dMaterial {
 @group(1) @binding(1) var shadow_sampler: sampler_comparison;
 @group(1) @binding(2) var caster_shadow_buf: texture_2d<f32>;
 @group(1) @binding(3) var caster_shadow_sampler: sampler;
-@group(1) @binding(4) var proj_textures: binding_array<texture_2d<f32>, 2048>;
+@group(1) @binding(4) var proj_textures: binding_array<texture_2d<f32>, BINDLESS_TEXTURES>;
 @group(1) @binding(5) var proj_sampler: sampler;
 @group(1) @binding(6) var proj_linear_sampler: sampler;
 @group(1) @binding(7) var biome_map_tex: texture_2d<f32>;

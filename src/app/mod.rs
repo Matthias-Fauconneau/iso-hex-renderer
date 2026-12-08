@@ -127,16 +127,22 @@ pub struct App {
 	last_pointer: Option<int2>,
 	sun_dir: [f32; 3],
 	lighting_mode: LightingMode,
+	/// Wall-clock ms spent in `HexRenderer::new` and initial world generation, for `--profile`.
+	pub load_renderer_ms: f64,
+	pub load_world_ms: f64,
 }
 
 impl App {
 	pub fn new(context: &Context, commands: &mut Commands, cfg: &AppConfig) -> Result<Self> {
 		let props = context.device.physical_device().properties();
 		println!("Using GPU: {} ({:?})", props.device_name, props.device_type);
+		let t_renderer = std::time::Instant::now();
 		let renderer = HexRenderer::new(context, commands, Path::new("assets/baked"))?;
 		let mesh3d_renderer = if cfg.renderer_mode == RendererMode::Mesh3d && !cfg.source_3d { Some(Mesh3dRenderer::new(context, commands, Path::new("assets"))?) } else { None };
 		let source_3d_renderer = if cfg.renderer_mode == RendererMode::Mesh3d && cfg.source_3d { Some(Mesh3dRenderer::new_source(context, commands, Path::new("assets"))?) } else { None };
 		let impostor_renderer = if matches!(cfg.renderer_mode, RendererMode::Impostor3d | RendererMode::Scatter) { Some(Mesh3dRenderer::new_impostors(context, commands, Path::new("assets"))?) } else { None };
+		let load_renderer_ms = t_renderer.elapsed().as_secs_f64() * 1000.;
+		let t_world = std::time::Instant::now();
 		let world_params_path = PathBuf::from(DEFAULT_WORLD_PARAMS_PATH);
 		let mut params = ProceduralParams::load_or_default(&world_params_path);
 		if let Some(layout) = cfg.world_layout {
@@ -153,6 +159,7 @@ impl App {
 			mangrove_world.extend_radius(DEFAULT_WORLD_RADIUS);
 			mangrove_world.cells().to_vec()
 		};
+		let load_world_ms = t_world.elapsed().as_secs_f64() * 1000.;
 		// Sun at 13 deg zenith angle (77 deg elevation) for natural world, 45 deg for debug_tile
 		let expected_elev = (90f32 - 13f32).to_radians();
 		assert!(
@@ -204,6 +211,8 @@ impl App {
 			last_pointer: None,
 			sun_dir,
 			lighting_mode: cfg.lighting_mode,
+			load_renderer_ms,
+			load_world_ms,
 		})
 	}
 

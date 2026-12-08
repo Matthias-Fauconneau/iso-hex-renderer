@@ -136,6 +136,18 @@ pub struct CliConfig {
 	#[arg(long = "profile-rotate")]
 	pub profile_rotate: bool,
 
+	/// Pan the camera linearly (1 world-px per frame along X and Y) during --profile, exercising streaming
+	#[arg(long = "profile-pan", conflicts_with = "profile_rotate")]
+	pub profile_pan: bool,
+
+	/// Zoom out geometrically from --zoom to --zoom/8 during --profile, exercising world extension and tile-density scaling
+	#[arg(long = "profile-zoom-out", conflicts_with_all = ["profile_rotate", "profile_pan"])]
+	pub profile_zoom_out: bool,
+
+	/// Enable the Vulkan validation layer (headless only; always on in debug builds, off by default in release)
+	#[arg(long = "validation")]
+	pub validation: bool,
+
 	/// Headless output PNG path (defaults to output.png)
 	#[arg(short = 'o', long = "output", alias = "out")]
 	pub out_path: Option<PathBuf>,

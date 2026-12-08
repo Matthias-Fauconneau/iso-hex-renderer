@@ -1,9 +1,14 @@
 use std::{env, fs, path::Path, process::Command};
 
+/// Size of the bindless sampled-image array shared by all shaders and the Rust descriptor layouts. WGSL fixes array sizes at compile time, so this is the single source of truth: it is substituted for the `BINDLESS_TEXTURES` token in `shaders/*.wgsl` and exported to Rust as `MAX_BINDLESS_TEXTURES`.
+const BINDLESS_TEXTURES: u32 = 8192;
+
 fn main() {
 	let out_dir = env::var("OUT_DIR").unwrap();
 	let shader_dir = Path::new("shaders");
 	println!("cargo:rerun-if-changed=shaders");
+	println!("cargo:rerun-if-changed=build.rs");
+	fs::write(format!("{out_dir}/bindless.rs"), format!("pub const MAX_BINDLESS_TEXTURES: u32 = {BINDLESS_TEXTURES};\n")).unwrap();
 
 	for entry in fs::read_dir(shader_dir).unwrap() {
 		let path = entry.unwrap().path();
@@ -11,7 +16,7 @@ fn main() {
 			continue;
 		}
 		let stem = path.file_stem().unwrap().to_str().unwrap();
-		let wgsl_src = fs::read_to_string(&path).unwrap();
+		let wgsl_src = fs::read_to_string(&path).unwrap().replace("BINDLESS_TEXTURES", &BINDLESS_TEXTURES.to_string());
 
 		// 1. Parse & validate WGSL with naga
 		let module = naga::front::wgsl::parse_str(&wgsl_src).unwrap_or_else(|e| panic!("WGSL parse error in {stem}.wgsl:\n{}", e.emit_to_string(&wgsl_src)));

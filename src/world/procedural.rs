@@ -1,4 +1,4 @@
-use std::{collections::{HashMap, HashSet, VecDeque}, path::Path};
+use std::{cell::RefCell, collections::{HashMap, HashSet, VecDeque}, path::Path};
 
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
@@ -419,6 +419,8 @@ pub struct ProceduralWorld {
 	raw_relief_levels: HashMap<(i32, i32), u8>,
 	relief_levels: HashMap<(i32, i32), u8>,
 	cells: Vec<HexCell>,
+	/// Memoized water predicates per hex (pure functions of `(q, r)` and params): raw field threshold, first smoothing pass, second smoothing pass.
+	water_cache: RefCell<[HashMap<(i32, i32), bool>; 3]>,
 }
 
 impl Default for ProceduralWorld {
@@ -438,6 +440,7 @@ impl ProceduralWorld {
 			raw_relief_levels: HashMap::new(),
 			relief_levels: HashMap::new(),
 			cells: Vec::new(),
+			water_cache: RefCell::new(Default::default()),
 		}
 	}
 
@@ -569,9 +572,20 @@ impl ProceduralWorld {
 		elev < self.params.water_elev_threshold || chan_factor <= 0.
 	}
 
+	fn memo_water(&self, level: usize, q: i32, r: i32, compute: impl FnOnce() -> bool) -> bool {
+		if let Some(&v) = self.water_cache.borrow()[level].get(&(q, r)) {
+			return v;
+		}
+		let v = compute();
+		self.water_cache.borrow_mut()[level].insert((q, r), v);
+		v
+	}
+
 	fn is_raw_water(&self, q: i32, r: i32) -> bool {
-		let (x, z) = hex_center_f64(q, r);
-		self.is_water_at(x, z)
+		self.memo_water(0, q, r, || {
+			let (x, z) = hex_center_f64(q, r);
+			self.is_water_at(x, z)
+		})
 	}
 
 	fn smooth_water_step(center_water: bool, neighbor_water_mask: u8) -> bool {
@@ -600,25 +614,29 @@ impl ProceduralWorld {
 	}
 
 	fn is_water_pass1(&self, q: i32, r: i32) -> bool {
-		let center = self.is_raw_water(q, r);
-		let mut mask = 0u8;
-		for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
-			if self.is_raw_water(q + dq, r + dr) {
-				mask |= 1 << bit;
+		self.memo_water(1, q, r, || {
+			let center = self.is_raw_water(q, r);
+			let mut mask = 0u8;
+			for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
+				if self.is_raw_water(q + dq, r + dr) {
+					mask |= 1 << bit;
+				}
 			}
-		}
-		Self::smooth_water_step(center, mask)
+			Self::smooth_water_step(center, mask)
+		})
 	}
 
 	fn is_water(&self, q: i32, r: i32) -> bool {
-		let center = self.is_water_pass1(q, r);
-		let mut mask = 0u8;
-		for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
-			if self.is_water_pass1(q + dq, r + dr) {
-				mask |= 1 << bit;
+		self.memo_water(2, q, r, || {
+			let center = self.is_water_pass1(q, r);
+			let mut mask = 0u8;
+			for (bit, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
+				if self.is_water_pass1(q + dq, r + dr) {
+					mask |= 1 << bit;
+				}
 			}
-		}
-		Self::smooth_water_step(center, mask)
+			Self::smooth_water_step(center, mask)
+		})
 	}
 
 	fn water_mask(&self, q: i32, r: i32) -> u8 {

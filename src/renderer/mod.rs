@@ -31,7 +31,17 @@ use crate::world::{GroundDecal, generate_mangrove_mud_decal_rgba, generate_seagr
 pub const MIN_SHADOW_MAP_SIZE: u32 = 256;
 pub const MAX_SHADOW_MAP_SIZE: u32 = 4096;
 pub const SHADOW_FORMAT: Format = Format::R16G16_UNORM;
-pub const MAX_BINDLESS_TEXTURES: u32 = 2048;
+include!(concat!(env!("OUT_DIR"), "/bindless.rs"));
+
+/// Fails early if the device cannot bind `MAX_BINDLESS_TEXTURES` sampled images (the array size is fixed at shader compile time in `build.rs`).
+pub fn check_bindless_limits(device: &Device) -> Result<()> {
+	let props = device.physical_device().properties();
+	let limit = props.max_per_stage_descriptor_sampled_images.min(props.max_descriptor_set_sampled_images);
+	if limit < MAX_BINDLESS_TEXTURES {
+		return Err(format!("Device supports only {limit} sampled images per descriptor set, but the bindless array needs {MAX_BINDLESS_TEXTURES} (BINDLESS_TEXTURES in build.rs)").into());
+	}
+	Ok(())
+}
 
 /// Snap a 2D world/light-space AABB to a 64px-aligned shadow texture extent
 /// matching screen pixel density, and snap its center to shadow texels.
@@ -785,6 +795,7 @@ fn create_set_layouts(device: &Arc<Device>, include_shadow_buffer: bool) -> Resu
 impl HexRenderer {
 	pub fn new(context: &Context, commands: &mut Commands, asset_root: &Path) -> Result<Self> {
 		let device = &context.device;
+		check_bindless_limits(device)?;
 
 		let shadow_module = shadow_pass::Shader::load(device)?;
 		let hex_module = hex_tile::Shader::load(device)?;
