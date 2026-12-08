@@ -6,9 +6,13 @@ use std::collections::HashMap;
 pub use decal::{GroundDecal, build_terrain_decals, generate_limestone_decal_rgba, generate_swale_decal_rgba};
 pub use procedural::{DEFAULT_WORLD_PARAMS_PATH, ProceduralParams, ProceduralWorld, WorldLayout, world_to_nearest_hex};
 
-use crate::renderer::{DEBUG_VARIANT_INDEX, FEATURE_VARIANT_START, FULL_LAND_VARIANTS, TILE_VARIANT_DIRS, WATER_VARIANT_INDEX};
+use crate::renderer::{DEBUG_VARIANT_INDEX, FEATURE_VARIANT_START, FULL_LAND_VARIANTS, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START, TILE_VARIANT_DIRS, WATER_VARIANT_INDEX};
 
 pub const DEFAULT_WORLD_RADIUS: i32 = 7;
+/// Vertical step height in GLB units (`STEP_H = 1.25` in `ulam/slope/common.ulam`).
+pub const SLOPE_STEP_H_GLB: f32 = 1.25;
+/// Vertical step height in world space (`SLOPE_STEP_H_GLB * sqrt(3) / 12`).
+pub const SLOPE_STEP_H_WORLD: f32 = SLOPE_STEP_H_GLB * 0.144_337_57;
 
 /// Axial neighbor offsets in clockwise screen order:
 /// 0: E  (+1,  0)
@@ -260,10 +264,41 @@ pub fn resolve_mouth_variant(river_edge_mask: u8, water_edge_mask: u8) -> Option
 	None
 }
 
+/// Canonical `(low_edge_mask, low_vert_mask)` pairs at yaw = 0 for `slope_01..slope_12`.
+pub const CANONICAL_SLOPE_SPECS: [(u8, u8); SLOPE_VARIANT_COUNT] = [
+	(7, 39),  // 83: slope_01_half_plane
+	(3, 35),  // 84: slope_02_concave_bay
+	(15, 47), // 85: slope_03_convex_ridge
+	(1, 33),  // 86: slope_04_low_pocket
+	(5, 39),  // 87: slope_05_bend120
+	(36, 54), // 88: slope_06_double_bends
+	(52, 62), // 89: slope_07_bifurcation_left
+	(44, 62), // 90: slope_08_dogleg_right
+	(42, 63), // 91: slope_09_birdsfoot
+	(54, 63), // 92: slope_10_straight_channel
+	(58, 63), // 93: slope_11_dogleg_left
+	(55, 63), // 94: slope_12_high_tongue
+];
+
+/// Resolve a slope `(low_edge_mask, low_vert_mask)` pair to `(variant_index, yaw_index)`.
+pub fn resolve_slope_variant(low_edge_mask: u8, low_vert_mask: u8) -> Option<(usize, usize)> {
+	let e_target = low_edge_mask & 0b11_1111;
+	let v_target = low_vert_mask & 0b11_1111;
+	for (idx, &(e_canon, v_canon)) in CANONICAL_SLOPE_SPECS.iter().enumerate() {
+		for yaw_index in 0..6 {
+			if rot6_left(e_canon, yaw_index) == e_target && rot6_left(v_canon, yaw_index) == v_target {
+				return Some((SLOPE_VARIANT_START + idx, yaw_index));
+			}
+		}
+	}
+	None
+}
+
 /// Edge connectivity class for a single hex edge (`0..6`: E, SE, SW, W, NW, NE).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EdgeKind {
 	Land,
+	HighLand,
 	Water,
 	River,
 }
@@ -299,6 +334,13 @@ pub fn tile_connectivity(variant_index: usize, yaw_index: usize) -> TileConnecti
 				*edge = EdgeKind::Water;
 			} else if (r_mask >> bit) & 1 != 0 {
 				*edge = EdgeKind::River;
+			}
+		}
+	} else if (SLOPE_VARIANT_START..SLOPE_VARIANT_START + SLOPE_VARIANT_COUNT).contains(&variant_index) {
+		let mask = rot6_left(CANONICAL_SLOPE_SPECS[variant_index - SLOPE_VARIANT_START].0, yaw_index);
+		for (bit, edge) in edges.iter_mut().enumerate() {
+			if (mask >> bit) & 1 == 0 {
+				*edge = EdgeKind::HighLand;
 			}
 		}
 	}
@@ -338,7 +380,21 @@ pub fn validate_connectivity(cells: &[HexCell]) -> Result<(), String> {
 		if cell.variant_index >= FEATURE_VARIANT_START {
 			continue;
 		}
-		let a = tile_connectivity(cell.variant_index, cell.yaw_index);
+		let is_slope_cell = |c: &HexCell| (SLOPE_VARIANT_START..SLOPE_VARIANT_START + SLOPE_VARIANT_COUNT).contains(&c.variant_index) || c.world_pos[1] > 0.01;
+		let high_vert_mask = |c: &HexCell| -> u8 {
+			if (SLOPE_VARIANT_START..SLOPE_VARIANT_START + SLOPE_VARIANT_COUNT).contains(&c.variant_index) {
+				let low_v = rot6_left(CANONICAL_SLOPE_SPECS[c.variant_index - SLOPE_VARIANT_START].1, c.yaw_index);
+				(!low_v) & 0b11_1111
+			} else if c.world_pos[1] > 0.01 {
+				0b11_1111
+			} else {
+				0
+			}
+		};
+		let mut a = tile_connectivity(cell.variant_index, cell.yaw_index);
+		if cell.world_pos[1] > 0.01 && FULL_LAND_VARIANTS.contains(&cell.variant_index) {
+			a.edges = [EdgeKind::HighLand; 6];
+		}
 		let va_mask = tile_vert_mask(cell.variant_index, cell.yaw_index);
 		for (dir, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
 			let ncoord = (cell.q + dq, cell.r + dr);
@@ -346,7 +402,10 @@ pub fn validate_connectivity(cells: &[HexCell]) -> Result<(), String> {
 				continue;
 			};
 			let opp = (dir + 3) % 6;
-			let b = tile_connectivity(neighbor.variant_index, neighbor.yaw_index);
+			let mut b = tile_connectivity(neighbor.variant_index, neighbor.yaw_index);
+			if neighbor.world_pos[1] > 0.01 && FULL_LAND_VARIANTS.contains(&neighbor.variant_index) {
+				b.edges = [EdgeKind::HighLand; 6];
+			}
 			let vb_mask = tile_vert_mask(neighbor.variant_index, neighbor.yaw_index);
 			let ea = a.edges[dir];
 			let eb = b.edges[opp];
@@ -358,7 +417,17 @@ pub fn validate_connectivity(cells: &[HexCell]) -> Result<(), String> {
 				));
 			}
 
-			if cell.variant_index != WATER_VARIANT_INDEX && neighbor.variant_index != WATER_VARIANT_INDEX {
+			if is_slope_cell(cell) || is_slope_cell(neighbor) {
+				let ha = (high_vert_mask(cell) >> dir) & 1 != 0;
+				let hb_v = (opp + 5) % 6;
+				let hb = (high_vert_mask(neighbor) >> hb_v) & 1 != 0;
+				if ha != hb {
+					return Err(format!(
+						"elevation vertex mismatch at ({}, {}) [{} yaw {}] v{} ({}) vs ({}, {}) [{} yaw {}] v{} ({})",
+						cell.q, cell.r, TILE_VARIANT_DIRS[cell.variant_index], cell.yaw_index, dir, ha, neighbor.q, neighbor.r, TILE_VARIANT_DIRS[neighbor.variant_index], neighbor.yaw_index, hb_v, hb,
+					));
+				}
+			} else if cell.variant_index != WATER_VARIANT_INDEX && neighbor.variant_index != WATER_VARIANT_INDEX {
 				let va = (va_mask >> dir) & 1 != 0;
 				let vb_v = (opp + 5) % 6;
 				let vb = (vb_mask >> vb_v) & 1 != 0;

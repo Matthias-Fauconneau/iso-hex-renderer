@@ -743,7 +743,7 @@ impl ProceduralWorld {
 			let hex_dist = |q1: i32, r1: i32, q2: i32, r2: i32| -> i32 { (q1 - q2).abs().max((r1 - r2).abs()).max(((q1 + r1) - (q2 + r2)).abs()) };
 
 			let can_step = |cand: (i32, i32), parent: (i32, i32), tree: &HashMap<(i32, i32), u8>, committed: &HashMap<(i32, i32), u8>| -> bool {
-				if !landmass.contains(&cand) || self.water_mask(cand.0, cand.1) != 0 || committed.contains_key(&cand) || tree.contains_key(&cand) {
+				if !landmass.contains(&cand) || self.water_mask(cand.0, cand.1) != 0 || self.is_highland(cand.0, cand.1) || committed.contains_key(&cand) || tree.contains_key(&cand) {
 					return false;
 				}
 				for &(dq, dr) in &HEX_DIRS {
@@ -858,6 +858,28 @@ impl ProceduralWorld {
 		self.river_masks.get(&(q, r)).copied().unwrap_or(0)
 	}
 
+	fn is_inland_flat(&self, q: i32, r: i32) -> bool {
+		!self.is_water(q, r) && self.water_mask(q, r) == 0 && self.corner_nick_mask(q, r, 0) == 0
+	}
+
+	fn raw_highland(&self, q: i32, r: i32) -> bool {
+		if !self.is_inland_flat(q, r) {
+			return false;
+		}
+		for &(dq, dr) in &HEX_DIRS {
+			if !self.is_inland_flat(q + dq, r + dr) {
+				return false;
+			}
+		}
+		let (wx, wz) = hex_center_f64(q, r);
+		let h = fbm2(wx * 0.055 + 17.3, wz * 0.055 - 11.7, self.params.seed ^ 0x4849_4748, 3);
+		h > 0.14
+	}
+
+	fn is_highland(&self, q: i32, r: i32) -> bool {
+		self.raw_highland(q, r) && HEX_DIRS.iter().any(|&(dq, dr)| self.raw_highland(q + dq, r + dr))
+	}
+
 	fn resolve_tile(&mut self, q: i32, r: i32) -> (usize, usize) {
 		if let Some(&resolved) = self.resolved_tiles.get(&(q, r)) {
 			return resolved;
@@ -882,6 +904,21 @@ impl ProceduralWorld {
 			}
 			let vert_mask = super::adjacent_water_vertex_mask(edge_mask) | self.corner_nick_mask(q, r, edge_mask);
 			if edge_mask == 0 && vert_mask == 0 {
+				if self.is_highland(q, r) {
+					let mut low_edge_mask = 0u8;
+					for (dir, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
+						if !self.is_highland(q + dq, r + dr) {
+							low_edge_mask |= 1 << dir;
+						}
+					}
+					if low_edge_mask != 0 {
+						let low_vert_mask = super::adjacent_water_vertex_mask(low_edge_mask);
+						if let Some(res) = super::resolve_slope_variant(low_edge_mask, low_vert_mask) {
+							self.resolved_tiles.insert((q, r), res);
+							return res;
+						}
+					}
+				}
 				// Distance-to-coast zonation across FULL_LAND_VARIANTS:
 				// [0]=db_02_full_land, [1]=grove, [2]=meadow
 				let roll = ((h >> 32) % 100) as u8;
@@ -930,8 +967,13 @@ impl ProceduralWorld {
 		let x = sqrt3 * (q as f32 + r as f32 * 0.5);
 		let z = -1.5 * r as f32;
 		let (variant_index, yaw_index) = self.resolve_tile(q, r);
+		let y = if FULL_LAND_VARIANTS.contains(&variant_index) && self.is_highland(q, r) {
+			super::SLOPE_STEP_H_WORLD
+		} else {
+			0.
+		};
 
-		HexCell { q, r, world_pos: [x, 0., z], variant_index, yaw_index, caster_height: 1., decal_slice: 0 }
+		HexCell { q, r, world_pos: [x, y, z], variant_index, yaw_index, caster_height: 1., decal_slice: 0 }
 	}
 
 	fn tree_candidate(&self, gx: i32, gz: i32) -> Option<(f64, f64, u64)> {
@@ -1164,6 +1206,7 @@ impl ProceduralWorld {
 		let cell = self.resolve_cell(q, r);
 		let variant_index = cell.variant_index;
 		let tile_yaw = cell.yaw_index;
+		let cell_base_y = cell.world_pos[1];
 		self.cells.push(cell);
 
 		let (cx, cz) = hex_center_f64(q, r);
@@ -1203,7 +1246,7 @@ impl ProceduralWorld {
 					DEADWOOD_FEATURE_START + (idx % DEADWOOD_FEATURE_COUNT)
 				};
 				let yaw = ((hv >> 40) as usize) % 6;
-				let wy = self.full_land_surface_world_y(q, r, tile_yaw, wx, wz);
+				let wy = self.full_land_surface_world_y(q, r, tile_yaw, wx, wz) + cell_base_y;
 				self.cells.push(HexCell { q, r, world_pos: [wx as f32, wy, wz as f32], variant_index: variant, yaw_index: yaw, caster_height: 1., decal_slice: 0 });
 			}
 
@@ -1237,7 +1280,7 @@ impl ProceduralWorld {
 					};
 					if let Some(variant_index) = variant {
 						let yaw = ((hv >> 40) as usize) % 6;
-						let wy = self.full_land_surface_world_y(q, r, tile_yaw, wx, wz);
+						let wy = self.full_land_surface_world_y(q, r, tile_yaw, wx, wz) + cell_base_y;
 						self.cells.push(HexCell { q, r, world_pos: [wx as f32, wy, wz as f32], variant_index, yaw_index: yaw, caster_height: 1., decal_slice: 0 });
 					}
 				}
@@ -1456,9 +1499,13 @@ mod tests {
 		let mut ground_cover_ys = Vec::new();
 		for cell in world.cells() {
 			if cell.variant_index >= TUSSOCK_FEATURE_START {
-				let wy = cell.world_pos[1];
-				assert!(wy >= min_expected && wy <= max_expected, "ground-cover feature Y {wy} outside full-land undulation bounds [{min_expected}, {max_expected}]");
-				ground_cover_ys.push(wy);
+				let local_wy = if world.is_highland(cell.q, cell.r) {
+					cell.world_pos[1] - crate::world::SLOPE_STEP_H_WORLD
+				} else {
+					cell.world_pos[1]
+				};
+				assert!(local_wy >= min_expected && local_wy <= max_expected, "ground-cover feature local Y {local_wy} outside full-land undulation bounds [{min_expected}, {max_expected}]");
+				ground_cover_ys.push(local_wy);
 			}
 		}
 		assert!(!ground_cover_ys.is_empty(), "expected ground-cover features in procedural world");
