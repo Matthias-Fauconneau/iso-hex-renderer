@@ -4,7 +4,10 @@ Cargo.lock
 *.png
 *.glb
 *.ktx2
-assets
+assets/source
+assets/3d
+assets/impostors
+assets/baked
 ui
 ulam
 glbviewer
