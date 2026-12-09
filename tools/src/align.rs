@@ -31,6 +31,25 @@ fn set_offset_metadata(doc: &mut GlbDoc, offset: f64) {
 	doc.json["asset"]["extras"]["align_y_offset"] = json!(offset);
 }
 
+/// `water_plane.fan_y` is authored in the same frame as the mesh vertices, so it must move
+/// with them whenever the alignment offset changes. Otherwise the runtime water surface
+/// stays behind the terrain and exposes the submerged bed (most visibly at river mouths).
+fn shift_water_plane_json(root: &mut serde_json::Value, delta: f64) {
+	if delta == 0. {
+		return;
+	}
+	let Some(fan_y) = root.get_mut("asset").and_then(|a| a.get_mut("extras")).and_then(|e| e.get_mut("water_plane")).and_then(|w| w.get_mut("fan_y")).and_then(|v| v.as_array_mut()) else {
+		return;
+	};
+	for y in fan_y {
+		if let Some(v) = y.as_f64() {
+			*y = json!(v + delta);
+		}
+	}
+}
+
+fn shift_water_plane(doc: &mut GlbDoc, delta: f64) { shift_water_plane_json(&mut doc.json, delta); }
+
 fn inspect_y_state(path: &Path) -> Result<(f64, f64), String> {
 	let doc = GlbDoc::read(path)?;
 	let mut min_y = f64::INFINITY;
@@ -77,6 +96,7 @@ fn apply_target_offset(path: &Path, target_offset: f64) -> Result<(f64, f64, f64
 		}
 	}
 
+	shift_water_plane(&mut doc, delta);
 	set_offset_metadata(&mut doc, target_offset);
 	doc.write(path)?;
 	Ok((delta, file_min_y, file_max_y))
@@ -178,4 +198,32 @@ pub fn run(args: AlignArgs, repo_root: &Path) -> Result<(), String> {
 	}
 
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::shift_water_plane_json;
+	use serde_json::json;
+
+	#[test]
+	fn water_plane_fan_moves_with_align_delta() {
+		let mut root = json!({ "asset": { "extras": { "align_y_offset": 0.3908879202604294, "water_plane": { "fan_y": [0.361, 0.361, 0.531, 0.531, 0.531, 0.531, 0.361] } } } });
+		shift_water_plane_json(&mut root, 0.52 - 0.3908879202604294);
+		let fan = root["asset"]["extras"]["water_plane"]["fan_y"].as_array().unwrap();
+		let expect = [0.4901120797395706, 0.4901120797395706, 0.6601120797395706, 0.6601120797395706, 0.6601120797395706, 0.6601120797395706, 0.4901120797395706];
+		for (got, want) in fan.iter().zip(expect) {
+			assert!((got.as_f64().unwrap() - want).abs() < 1e-12);
+		}
+	}
+
+	#[test]
+	fn water_plane_shift_is_noop_without_fan_or_delta() {
+		let mut no_fan = json!({ "asset": { "extras": { "align_y_offset": 0.39 } } });
+		shift_water_plane_json(&mut no_fan, 0.13);
+		assert_eq!(no_fan["asset"]["extras"], json!({ "align_y_offset": 0.39 }));
+
+		let mut root = json!({ "asset": { "extras": { "water_plane": { "fan_y": [1.0, 2.0] } } } });
+		shift_water_plane_json(&mut root, 0.);
+		assert_eq!(root["asset"]["extras"]["water_plane"]["fan_y"], json!([1.0, 2.0]));
+	}
 }

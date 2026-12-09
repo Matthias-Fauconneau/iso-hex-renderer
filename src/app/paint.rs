@@ -545,6 +545,9 @@ impl App {
 }
 
 fn build_water_instances(renderer: &HexRenderer, cells: &[HexCell]) -> Vec<WaterPlaneInstance> {
+	if std::env::var_os("HEX_NO_WATER").is_some() {
+		return Vec::new();
+	}
 	cells
 		.iter()
 		.filter_map(|c| {
