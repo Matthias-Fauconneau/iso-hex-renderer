@@ -391,7 +391,15 @@ fn sample_edge_color(verts: &[([f64; 3], [f32; 3])], e: usize, max_t: f64) -> Op
 	}
 }
 
-fn check_edge_colors(colors: &[(String, usize, [f32; 3])], label: &str, tol: f32, errors: &mut Vec<String>) {
+#[derive(Clone, Eq, PartialEq, Hash)]
+struct MismatchedEdge {
+	tile_a: String,
+	edge_a: usize,
+	tile_b: String,
+	edge_b: usize,
+}
+
+fn check_edge_colors(colors: &[(String, usize, [f32; 3])], label: &str, tol: f32, errors: &mut Vec<String>, mismatches: &mut Vec<MismatchedEdge>) {
 	let Some((ref_name, ref_e, ref_col)) = colors.first() else {
 		return;
 	};
@@ -399,6 +407,7 @@ fn check_edge_colors(colors: &[(String, usize, [f32; 3])], label: &str, tol: f32
 		let diff = (col[0] - ref_col[0]).abs().max((col[1] - ref_col[1]).abs()).max((col[2] - ref_col[2]).abs());
 		if diff > tol {
 			errors.push(format!("{name} edge {e}: {label} color mismatch vs {ref_name} edge {ref_e} (max_diff={diff:.4} > {tol})"));
+			mismatches.push(MismatchedEdge { tile_a: name.clone(), edge_a: *e, tile_b: ref_name.clone(), edge_b: *ref_e });
 		}
 	}
 }
@@ -483,6 +492,60 @@ fn check_overhang(tris: &[Tri], mat_name: &str, tile_name: &str, boundary_eps: f
 	}
 }
 
+fn render_mismatched_edges(mismatches: &[MismatchedEdge], tile_paths: &std::collections::HashMap<String, PathBuf>, directory: &Path) -> Vec<PathBuf> {
+	if mismatches.is_empty() {
+		return Vec::new();
+	}
+	let baker_bin = std::env::current_exe()
+		.ok()
+		.map(|p| p.with_file_name("baker"))
+		.filter(|p| p.is_file())
+		.unwrap_or_else(|| PathBuf::from("baker"));
+	let out_dir = directory.join("seam_mismatches");
+	if let Err(e) = std::fs::create_dir_all(&out_dir) {
+		eprintln!("Failed to create {}: {e}", out_dir.display());
+		return Vec::new();
+	}
+	let mut seen = std::collections::HashSet::new();
+	let mut rendered = Vec::new();
+	for m in mismatches {
+		let key = if (m.tile_a.as_str(), m.edge_a) <= (m.tile_b.as_str(), m.edge_b) {
+			(m.tile_a.clone(), m.edge_a, m.tile_b.clone(), m.edge_b)
+		} else {
+			(m.tile_b.clone(), m.edge_b, m.tile_a.clone(), m.edge_a)
+		};
+		if !seen.insert(key) {
+			continue;
+		}
+		let (Some(path_a), Some(path_b)) = (tile_paths.get(&m.tile_a), tile_paths.get(&m.tile_b)) else {
+			continue;
+		};
+		let a1 = (m.edge_a as f64) * FRAC_PI_3;
+		let (s1, c1) = a1.sin_cos();
+		let dx = 2.0 * APOTHEM * c1;
+		let dz = 2.0 * APOTHEM * s1;
+		let yaw_deg = (m.edge_a as f64 - m.edge_b as f64) * 60.0 + 180.0;
+		let out_path = out_dir.join(format!("{}_e{}_vs_{}_e{}.png", m.tile_a, m.edge_a, m.tile_b, m.edge_b));
+		let status = std::process::Command::new(&baker_bin)
+			.arg(path_a)
+			.arg("--second")
+			.arg(path_b)
+			.arg("--second-offset")
+			.arg(format!("{dx:.6},{dz:.6}"))
+			.arg("--second-yaw")
+			.arg(format!("{yaw_deg:.6}"))
+			.args(["--ortho", "--tight-fit", "--resolution", "512", "--view", "45,35", "--light", "120,45", "--mode", "diffuse", "--output"])
+			.arg(&out_path)
+			.status();
+		match status {
+			Ok(s) if s.success() => rendered.push(out_path),
+			Ok(s) => eprintln!("baker failed ({s}) for {} e{} vs {} e{}", m.tile_a, m.edge_a, m.tile_b, m.edge_b),
+			Err(e) => eprintln!("Failed to invoke {}: {e}", baker_bin.display()),
+		}
+	}
+	rendered
+}
+
 pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64, water_tol: f64) -> Result<SeamReport, String> {
 	let boundary_eps = 0.01;
 	let span_tol = 0.20;
@@ -495,6 +558,8 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 	let h_inner = hl - EDGE_MARGIN;
 
 	let mut errors: Vec<String> = Vec::new();
+	let mut mismatches: Vec<MismatchedEdge> = Vec::new();
+	let tile_paths: std::collections::HashMap<String, PathBuf> = specs.iter().map(|s| (s.path.file_stem().and_then(|st| st.to_str()).unwrap_or("").to_string(), s.path.clone())).collect();
 	let mut land_profiles: Vec<(String, usize, Vec<f64>)> = Vec::new();
 	let mut nick_land_profiles: Vec<(String, usize, (bool, bool), Vec<f64>)> = Vec::new();
 	let mut river_profiles: Vec<(String, usize, Vec<f64>)> = Vec::new();
@@ -571,11 +636,12 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 				// Land edge with a water corner nick: midpoint stays at land height,
 				// and the full edge profile must match other edges with the same (start_W, end_W) signature.
 				let mid = g_vals[g_vals.len() / 2];
-				if let Some((ref_name, _, ref_land)) = land_profiles.first() {
+				if let Some((ref_name, ref_e, ref_land)) = land_profiles.first() {
 					let ref_mid = ref_land[ref_land.len() / 2];
 					let diff = (mid - ref_mid).abs();
 					if diff > land_tol {
 						errors.push(format!("{name} edge {e}: nicked land edge midpoint mismatch vs {ref_name} (diff={diff:.5} > {land_tol})"));
+						mismatches.push(MismatchedEdge { tile_a: name.clone(), edge_a: e, tile_b: ref_name.clone(), edge_b: *ref_e });
 					}
 				}
 				let start_w = ((spec.vert_mask >> ((e + 5) % 6)) & 1) != 0;
@@ -665,6 +731,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 			max_land_diff = max_land_diff.max(diff);
 			if diff > land_tol {
 				errors.push(format!("{name} edge {e}: land height mismatch vs {ref_name} edge {ref_e} (max_diff={diff:.5} > {land_tol})"));
+				mismatches.push(MismatchedEdge { tile_a: name.clone(), edge_a: *e, tile_b: ref_name.clone(), edge_b: *ref_e });
 			}
 		}
 	}
@@ -715,12 +782,12 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 		}
 	}
 
-	check_edge_colors(&land_edge_colors, "land rim", 0.03, &mut errors);
-	check_edge_colors(&nick_land_edge_colors, "nicked land rim", 0.03, &mut errors);
-	check_edge_colors(&river_ground_colors, "river ground", 0.03, &mut errors);
-	check_edge_colors(&river_water_colors, "river water", 0.035, &mut errors);
-	check_edge_colors(&coast_ground_colors, "coast ground", 0.03, &mut errors);
-	check_edge_colors(&coast_water_colors, "coast water", 0.035, &mut errors);
+	check_edge_colors(&land_edge_colors, "land rim", 0.03, &mut errors, &mut mismatches);
+	check_edge_colors(&nick_land_edge_colors, "nicked land rim", 0.03, &mut errors, &mut mismatches);
+	check_edge_colors(&river_ground_colors, "river ground", 0.03, &mut errors, &mut mismatches);
+	check_edge_colors(&river_water_colors, "river water", 0.035, &mut errors, &mut mismatches);
+	check_edge_colors(&coast_ground_colors, "coast ground", 0.03, &mut errors, &mut mismatches);
+	check_edge_colors(&coast_water_colors, "coast water", 0.035, &mut errors, &mut mismatches);
 
 	// Check full profiles of nicked land edges against a canonical reference per (start_W, end_W) signature,
 	// plus cross-check (true, false) vs reversed (false, true) so opposite bevel hands match.
@@ -731,6 +798,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 				let diff = vals.iter().zip(ref_vals.iter()).map(|(a, b)| (a - b).abs()).fold(0f64, f64::max);
 				if diff > river_tol {
 					errors.push(format!("{name} edge {e}: nicked land edge profile mismatch vs {ref_name} edge {ref_e} (max_diff={diff:.5} > {river_tol})"));
+					mismatches.push(MismatchedEdge { tile_a: name.clone(), edge_a: *e, tile_b: ref_name.clone(), edge_b: *ref_e });
 				}
 			}
 		}
@@ -742,6 +810,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 		let diff = other_vals.iter().zip(ref_vals.iter().rev()).map(|(a, b)| (a - b).abs()).fold(0f64, f64::max);
 		if diff > river_tol {
 			errors.push(format!("{other_name} edge {other_e}: reversed nicked land edge mismatch vs {ref_name} edge {ref_e} (max_diff={diff:.5} > {river_tol})"));
+			mismatches.push(MismatchedEdge { tile_a: other_name.clone(), edge_a: *other_e, tile_b: ref_name.clone(), edge_b: *ref_e });
 		}
 	}
 
@@ -752,6 +821,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 			max_river_diff = max_river_diff.max(diff);
 			if diff > river_tol {
 				errors.push(format!("{name} edge {e}: river profile mismatch vs {ref_name} edge {ref_e} (max_diff={diff:.5} > {river_tol})"));
+				mismatches.push(MismatchedEdge { tile_a: name.clone(), edge_a: *e, tile_b: ref_name.clone(), edge_b: *ref_e });
 			}
 			let mid_y = vals[vals.len() / 2];
 			if let Some(wy) = mean_river_water_y {
@@ -775,6 +845,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 			let d_max = (tmax - (-ref_tmin)).abs();
 			if d_min > span_tol || d_max > span_tol {
 				errors.push(format!("{name} edge {e}: river water span [{tmin:.3}, {tmax:.3}] mismatches {ref_name} edge {ref_e} [{:.3}, {:.3}]", -ref_tmax, -ref_tmin));
+				mismatches.push(MismatchedEdge { tile_a: name.clone(), edge_a: *e, tile_b: ref_name.clone(), edge_b: *ref_e });
 			}
 		}
 	}
@@ -804,9 +875,16 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 	}
 
 	if !errors.is_empty() {
+		let rendered = render_mismatched_edges(&mismatches, &tile_paths, directory);
 		let shown: Vec<&str> = errors.iter().take(25).map(String::as_str).collect();
 		let extra = if errors.len() > 25 { format!("\n  ... and {} more", errors.len() - 25) } else { String::new() };
-		return Err(format!("Seam check failed for {}:\n  - {}{extra}", directory.display(), shown.join("\n  - ")));
+		let renders_msg = if rendered.is_empty() {
+			String::new()
+		} else {
+			let paths: Vec<String> = rendered.iter().map(|p| p.display().to_string()).collect();
+			format!("\nRendered {} mismatched edge pair(s):\n  - {}", paths.len(), paths.join("\n  - "))
+		};
+		return Err(format!("Seam check failed for {}:\n  - {}{extra}{renders_msg}", directory.display(), shown.join("\n  - ")));
 	}
 
 	Ok(SeamReport {

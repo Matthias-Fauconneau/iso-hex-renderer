@@ -192,6 +192,18 @@ struct CliArgs {
 	#[arg(value_name = "MODEL")]
 	model: PathBuf,
 
+	/// Optional second model to composite into the scene (for seam inspection).
+	#[arg(long, value_name = "MODEL2")]
+	second: Option<PathBuf>,
+
+	/// World-space XZ offset for --second as X,Z.
+	#[arg(long, value_name = "X,Z", allow_hyphen_values = true, requires = "second", value_parser = parse_offset_xz)]
+	second_offset: Option<[f32; 2]>,
+
+	/// Y-axis rotation in degrees for --second.
+	#[arg(long, value_name = "DEG", allow_hyphen_values = true, requires = "second")]
+	second_yaw: Option<f32>,
+
 	#[arg(long, value_name = "FILE.PNG|FILE.KTX2", value_parser = parse_output_path, required_unless_present = "sun_out")]
 	output: Option<PathBuf>,
 
@@ -272,6 +284,13 @@ fn parse_pair(value: &str) -> Result<Angle, String> {
 	let yaw_deg: f32 = a.trim().parse().map_err(|_| format!("invalid yaw '{a}'"))?;
 	let pitch_deg: f32 = b.trim().parse().map_err(|_| format!("invalid pitch '{b}'"))?;
 	Ok(Angle { yaw_deg, pitch_deg })
+}
+
+fn parse_offset_xz(value: &str) -> Result<[f32; 2], String> {
+	let (a, b) = value.split_once(',').ok_or_else(|| format!("expected X,Z, got '{value}'"))?;
+	let x: f32 = a.trim().parse().map_err(|_| format!("invalid X '{a}'"))?;
+	let z: f32 = b.trim().parse().map_err(|_| format!("invalid Z '{b}'"))?;
+	Ok([x, z])
 }
 
 fn parse_view_spec(value: &str) -> Result<ViewSpec, String> {
@@ -1432,6 +1451,7 @@ fn load_glb(
 	mat_layout: &Arc<DescriptorSetLayout>,
 	sampler: &Arc<Sampler>,
 	ignore_materials: &[glob::Pattern],
+	root_transform: [[f32; 4]; 4],
 ) -> LoadedModel {
 	let (doc, buffers, images) = gltf::import(path).expect("Failed to load GLB");
 
@@ -1573,7 +1593,7 @@ fn load_glb(
 
 	for scene in doc.scenes() {
 		for node in scene.nodes() {
-			visit_node(node, mat4_identity(), &buffers, mem, &mut get_mat_ds, &mut primitives, &mut points, &mut min_pt, &mut max_pt, ignore_materials);
+			visit_node(node, root_transform, &buffers, mem, &mut get_mat_ds, &mut primitives, &mut points, &mut min_pt, &mut max_pt, ignore_materials);
 		}
 	}
 
@@ -1730,8 +1750,32 @@ fn run_baker(args: CliArgs) -> Result {
 		create_pipeline(&device, &pipeline_layout, &shader_mod, "vs_main", "fs_biome_mask", Some(Format::R8G8B8A8_UNORM), CullMode::None, None),
 	];
 
-	let model = load_glb(&args.model, &queue, &mem, &cmd_alloc, &ds_alloc, &mat_layout, &tex_sampler, &args.ignore_materials);
-	let impostor_model = if modes.contains(&RenderMode::Foliage) { args.impostor.as_ref().map(|path| load_glb(path, &queue, &mem, &cmd_alloc, &ds_alloc, &mat_layout, &tex_sampler, &args.ignore_materials)) } else { None };
+	let mut model = load_glb(&args.model, &queue, &mem, &cmd_alloc, &ds_alloc, &mat_layout, &tex_sampler, &args.ignore_materials, mat4_identity());
+	if let Some(ref second_path) = args.second {
+		let [dx, dz] = args.second_offset.unwrap_or([0.0, 0.0]);
+		let yaw = args.second_yaw.unwrap_or(0.0).to_radians();
+		let (s, c) = yaw.sin_cos();
+		let second_mat = [[c, 0.0, s, 0.0], [0.0, 1.0, 0.0, 0.0], [-s, 0.0, c, 0.0], [dx, 0.0, dz, 1.0]];
+		let second = load_glb(second_path, &queue, &mem, &cmd_alloc, &ds_alloc, &mat_layout, &tex_sampler, &args.ignore_materials, second_mat);
+		model.primitives.extend(second.primitives);
+		model.points.extend(second.points);
+		let mut min_pt = [f32::INFINITY; 3];
+		let mut max_pt = [f32::NEG_INFINITY; 3];
+		for &p in &model.points {
+			for i in 0..3 {
+				min_pt[i] = min_pt[i].min(p[i]);
+				max_pt[i] = max_pt[i].max(p[i]);
+			}
+		}
+		model.center = [0.5 * (min_pt[0] + max_pt[0]), 0.5 * (min_pt[1] + max_pt[1]), 0.5 * (min_pt[2] + max_pt[2])];
+		let mut max_r2 = 0f32;
+		for &p in &model.points {
+			let d = [p[0] - model.center[0], p[1] - model.center[1], p[2] - model.center[2]];
+			max_r2 = max_r2.max(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+		}
+		model.radius = max_r2.sqrt().max(1e-4);
+	}
+	let impostor_model = if modes.contains(&RenderMode::Foliage) { args.impostor.as_ref().map(|path| load_glb(path, &queue, &mem, &cmd_alloc, &ds_alloc, &mat_layout, &tex_sampler, &args.ignore_materials, mat4_identity())) } else { None };
 
 	// Pre-render shadow map per unique light angle
 	let mut shadow_maps: HashMap<(u32, u32), (Arc<ImageView>, [[f32; 4]; 4])> = HashMap::new();
