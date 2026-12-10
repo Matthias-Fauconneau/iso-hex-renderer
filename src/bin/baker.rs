@@ -1216,6 +1216,30 @@ fn save_sun_caster(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Sen
 	Ok(())
 }
 
+fn needs_r16_world_y(bytes: &[u8], width: u32, height: u32) -> bool {
+	let w = width as usize;
+	let h = height as usize;
+	if w < 2 || h < 2 {
+		return false;
+	}
+	let get = |x: usize, y: usize| -> i32 {
+		let i = (y * w + x) * 2;
+		u16::from_le_bytes([bytes[i], bytes[i + 1]]) as i32
+	};
+	let mut gentle = 0usize;
+	for y in 0..h - 1 {
+		for x in 0..w - 1 {
+			let c = get(x, y);
+			let dx = (get(x + 1, y) - c).abs();
+			let dy = (get(x, y + 1) - c).abs();
+			if (dx > 0 && dx < 256) || (dy > 0 && dy < 256) {
+				gentle += 1;
+			}
+		}
+	}
+	gentle * 100 > (w - 1) * (h - 1)
+}
+
 fn save_ktx2(raw_bytes: &[u8], width: u32, height: u32, is_rgba16f: bool, output_path: &Path, mode: RenderMode, ktx2: &Ktx2Options) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 	let (owned_bytes, format, color_space, alpha, stride) = if is_rgba16f {
 		if mode == RenderMode::WorldY {
@@ -1253,7 +1277,13 @@ fn save_ktx2(raw_bytes: &[u8], width: u32, height: u32, is_rgba16f: bool, output
 
 	let format_str = ktx2.format.as_deref().unwrap_or(match mode {
 		RenderMode::Albedo | RenderMode::Normals => "intel_bc7",
-		RenderMode::WorldY => "r16_unorm",
+		RenderMode::WorldY => {
+			if needs_r16_world_y(&owned_bytes, width, height) {
+				"r16_unorm"
+			} else {
+				"bc4"
+			}
+		}
 		RenderMode::Shadow | RenderMode::Foliage | RenderMode::BiomeMask => "bc4",
 	});
 	let parsed_format = ctt::parse_format(format_str)?;
