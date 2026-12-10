@@ -1253,7 +1253,8 @@ fn save_ktx2(raw_bytes: &[u8], width: u32, height: u32, is_rgba16f: bool, output
 
 	let format_str = ktx2.format.as_deref().unwrap_or(match mode {
 		RenderMode::Albedo | RenderMode::Normals => "intel_bc7",
-		RenderMode::WorldY | RenderMode::Shadow | RenderMode::Foliage | RenderMode::BiomeMask => "bc4",
+		RenderMode::WorldY => "r16_unorm",
+		RenderMode::Shadow | RenderMode::Foliage | RenderMode::BiomeMask => "bc4",
 	});
 	let parsed_format = ctt::parse_format(format_str)?;
 	let target_format = {

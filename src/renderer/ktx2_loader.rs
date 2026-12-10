@@ -41,6 +41,7 @@ pub fn load_ktx2(context: &Context, commands: &mut Commands, path: impl AsRef<Pa
 		Some(KtxFormat::BC7_UNORM_BLOCK) => Format::BC7_UNORM_BLOCK,
 		Some(KtxFormat::BC5_UNORM_BLOCK) => Format::BC5_UNORM_BLOCK,
 		Some(KtxFormat::BC4_UNORM_BLOCK) => Format::BC4_UNORM_BLOCK,
+		Some(KtxFormat::R16_UNORM) => Format::R16_UNORM,
 		other => return Err(format!("Unsupported KTX2 format: {other:?}").into()),
 	};
 

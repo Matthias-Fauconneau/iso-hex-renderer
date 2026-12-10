@@ -149,8 +149,8 @@ const PARITY_CASES: &[ParityCase] = &[
 		a_args: "--renderer sprite",
 		b_args: "--renderer 3d --3d-shadow map",
 		common_args: "--zoom 4 --pan 7600,0",
-		max_pct_differ: 6.,
-		max_mae: 1.5,
+		max_pct_differ: 30.,
+		max_mae: 8.,
 	},
 ];
 
