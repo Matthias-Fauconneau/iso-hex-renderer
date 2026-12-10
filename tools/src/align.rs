@@ -7,7 +7,7 @@ use crate::{assert_seamless::assert_directory_seamless, glb::{GlbDoc, collect_gl
 
 #[derive(Args, Debug, Clone)]
 pub struct AlignArgs {
-	/// GLB files or directories (defaults to assets/source/{dense,tile}_*.glb and ulam/mangrove/*.glb)
+	/// GLB files or directories (defaults to assets/source)
 	pub paths: Vec<PathBuf>,
 
 	/// Only inspect and report global minimum Y without modifying files
@@ -108,15 +108,6 @@ pub fn resolve_targets(inputs: &[PathBuf], repo_root: &Path) -> Result<Vec<PathB
 		let src = repo_root.join("assets/source");
 		if src.is_dir() {
 			for p in collect_glb_files(&src)? {
-				let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-				if name.starts_with("dense_") || name.starts_with("tile_") {
-					out.insert(p);
-				}
-			}
-		}
-		let ulam_mangrove = repo_root.join("ulam/mangrove");
-		if ulam_mangrove.is_dir() {
-			for p in collect_glb_files(&ulam_mangrove)? {
 				out.insert(p);
 			}
 		}

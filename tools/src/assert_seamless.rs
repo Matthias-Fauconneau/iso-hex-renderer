@@ -496,11 +496,14 @@ fn render_mismatched_edges(mismatches: &[MismatchedEdge], tile_paths: &std::coll
 	if mismatches.is_empty() {
 		return Vec::new();
 	}
-	let baker_bin = std::env::current_exe()
-		.ok()
-		.map(|p| p.with_file_name("baker"))
-		.filter(|p| p.is_file())
-		.unwrap_or_else(|| PathBuf::from("baker"));
+	let baker_bin = [
+		std::env::current_exe().ok().and_then(|p| p.parent().and_then(|d| d.parent()).map(|t| t.join("release/baker"))),
+		Some(PathBuf::from("target/release/baker")),
+	]
+	.into_iter()
+	.flatten()
+	.find(|p| p.is_file())
+	.unwrap_or_else(|| PathBuf::from("baker"));
 	let out_dir = directory.join("seam_mismatches");
 	if let Err(e) = std::fs::create_dir_all(&out_dir) {
 		eprintln!("Failed to create {}: {e}", out_dir.display());
@@ -534,7 +537,7 @@ fn render_mismatched_edges(mismatches: &[MismatchedEdge], tile_paths: &std::coll
 			.arg(format!("{dx:.6},{dz:.6}"))
 			.arg("--second-yaw")
 			.arg(format!("{yaw_deg:.6}"))
-			.args(["--ortho", "--tight-fit", "--resolution", "512", "--view", "45,35", "--light", "120,45", "--mode", "diffuse", "--output"])
+			.args(["--ortho", "--tight-fit", "--resolution", "512", "--view", "45,35", "--light", "120,45", "--mode", "albedo", "--output"])
 			.arg(&out_path)
 			.status();
 		match status {
@@ -559,7 +562,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 
 	let mut errors: Vec<String> = Vec::new();
 	let mut mismatches: Vec<MismatchedEdge> = Vec::new();
-	let tile_paths: std::collections::HashMap<String, PathBuf> = specs.iter().map(|s| (s.path.file_stem().and_then(|st| st.to_str()).unwrap_or("").to_string(), s.path.clone())).collect();
+	let tile_paths: std::collections::HashMap<String, PathBuf> = specs.iter().map(|s| (s.path.file_name().and_then(|st| st.to_str()).unwrap_or("").to_string(), s.path.clone())).collect();
 	let mut land_profiles: Vec<(String, usize, Vec<f64>)> = Vec::new();
 	let mut nick_land_profiles: Vec<(String, usize, (bool, bool), Vec<f64>)> = Vec::new();
 	let mut river_profiles: Vec<(String, usize, Vec<f64>)> = Vec::new();

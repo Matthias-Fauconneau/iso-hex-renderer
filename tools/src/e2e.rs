@@ -144,6 +144,14 @@ const PARITY_CASES: &[ParityCase] = &[
 		max_pct_differ: 22.,
 		max_mae: 4.5,
 	},
+	ParityCase {
+		name: "mouth_cw_sprite_vs_3d_zoom4",
+		a_args: "--renderer sprite",
+		b_args: "--renderer 3d --3d-shadow map",
+		common_args: "--zoom 4 --pan 7600,0",
+		max_pct_differ: 6.,
+		max_mae: 1.5,
+	},
 ];
 
 fn check_baked_assets(repo_root: &Path) -> Result<usize, String> {
