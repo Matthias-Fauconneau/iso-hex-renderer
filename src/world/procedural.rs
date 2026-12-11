@@ -552,8 +552,17 @@ fn river_mouth_spit(x: f64, z: f64, apothem: f64, bow: f64) -> f64 {
 	let s = (std::f64::consts::PI * tt).sin();
 	let cz = (z + bow * s * s).abs();
 	let band_z = smoothstep_f64(0.9, 1.9, cz) * (1. - smoothstep_f64(2.4, 3.4, cz));
-	let band_x = smoothstep_f64(-0.8, 1.8, x) * (1. - smoothstep_f64(3.4, 5.4, x));
+	let band_x = smoothstep_f64(-0.8, 1.8, x) * (1. - smoothstep_f64(4.2, 5.8, x));
 	band_z * band_x
+}
+
+fn river_mouth_bar(x: f64, z: f64, apothem: f64, bow: f64) -> f64 {
+	let tt = ((x + apothem) / (2. * apothem)).clamp(0., 1.);
+	let s = (std::f64::consts::PI * tt).sin();
+	let cz = z + bow * s * s;
+	let bar1 = smoothstep_f64(2.2, 0.6, (x - 1.2).abs()) * smoothstep_f64(1.1, 0.35, (cz - 0.9).abs());
+	let bar2 = smoothstep_f64(2.0, 0.5, (x - 3.2).abs()) * smoothstep_f64(1.0, 0.3, (cz + 1.1).abs());
+	bar1.max(bar2)
 }
 
 /// Mirror of `river_mouth_height` in `assets/river/common.ulam`.
@@ -566,7 +575,9 @@ fn river_mouth_height(seed: u64, x: f64, z: f64, water_mask: u8, vert_mask: u8, 
 	let river_bed_y = lerp(GLB_RIVER_BED_Y, GLB_BED_Y, flare_t);
 	let mut y_river = lerp(river_bed_y, GLB_GROUND_Y, river_bank);
 	let spit = river_mouth_spit(x, z, apothem, bow);
-	y_river += spit * 0.34 * (1. - river_bank * 0.5);
+	y_river += spit * 0.40 * (1. - river_bank * 0.5);
+	let bar = river_mouth_bar(x, z, apothem, bow);
+	y_river += bar * 0.30 * (1. - river_bank * 0.6);
 	let y_coast = dual_blob_height(seed, x, z, water_mask, vert_mask, apothem);
 	let river_lock = dual_land_lock(x, z, 8, 0, apothem);
 	let y_river_locked = lerp(GLB_GROUND_Y, y_river, river_lock);
@@ -641,8 +652,8 @@ fn river_height_mirror(x: f64, z: f64, edge_mask: u8, apothem: f64) -> (f64, f64
 
 	let is_head = degree == 1;
 	let taper = if is_head { smoothstep_f64(0., 2.6, apothem * 1.04 - along) } else { 1. };
-	let d_eff = if is_head { d / lerp(0.5, 1., taper) } else { d };
-	let bed_raise = if is_head { (1. - taper) * 0.12 } else { 0. };
+	let d_eff = if is_head { d / lerp(0.72, 1., taper) } else { d };
+	let bed_raise = if is_head { (1. - taper) * 0.07 } else { 0. };
 
 	let inactive_lock = dual_land_lock(x, z, edge_mask, 0, apothem);
 	let edge_blend = smoothstep_f64(0.70, 0.94, hn);
@@ -1514,7 +1525,7 @@ impl ProceduralWorld {
 				1.0,
 			)
 		} else if (76..=79).contains(&variant_index) {
-			(self.mouth_surface_glb_y(nq, nr, variant_index, yaw_index, wx, wz), -0.10, 0.22, 1.7)
+			(self.mouth_surface_glb_y(nq, nr, variant_index, yaw_index, wx, wz), -0.10, 0.22, 2.2)
 		} else if (71..=75).contains(&variant_index) {
 			let (py_glb, asym) = self.river_surface_glb_y(nq, nr, variant_index, yaw_index, wx, wz);
 			if asym > 0.15 {
