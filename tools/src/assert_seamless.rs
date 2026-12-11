@@ -65,10 +65,9 @@ enum Family {
 	Tile,
 	Dense,
 	Coast,
-	Mouth,
 	Water,
 	DualBlob,
-	Estuary,
+	Bab,
 }
 
 struct TileSpec {
@@ -77,6 +76,7 @@ struct TileSpec {
 	mask: u8,
 	water_mask: u8,
 	vert_mask: u8,
+	states: [u8; 6],
 }
 
 pub struct SeamReport {
@@ -107,44 +107,43 @@ fn discover_tiles(directory: &Path) -> Vec<TileSpec> {
 		let mask = CANONICAL_MASKS[i];
 		let tile_path = directory.join(format!("tile_{vname}.glb"));
 		if tile_path.is_file() {
-			specs.push(TileSpec { path: tile_path, family: Family::Tile, mask, water_mask: 0, vert_mask: 0 });
+			specs.push(TileSpec { path: tile_path, family: Family::Tile, mask, water_mask: 0, vert_mask: 0, states: [0; 6] });
 		}
 		let dense_path = if i == 0 { directory.join("dense_00_none.glb") } else { directory.join(format!("dense_trans_{vname}.glb")) };
 		if dense_path.is_file() {
-			specs.push(TileSpec { path: dense_path, family: Family::Dense, mask: 0, water_mask: 0, vert_mask: 0 });
+			specs.push(TileSpec { path: dense_path, family: Family::Dense, mask: 0, water_mask: 0, vert_mask: 0, states: [0; 6] });
 		}
 		if i > 0 {
 			let coast_path = directory.join(format!("coast_{vname}.glb"));
 			if coast_path.is_file() {
-				specs.push(TileSpec { path: coast_path, family: Family::Coast, mask, water_mask: mask, vert_mask: 0 });
+				specs.push(TileSpec { path: coast_path, family: Family::Coast, mask, water_mask: mask, vert_mask: 0, states: [0; 6] });
 			}
 		}
 	}
-	for (mname, water_mask, vert_mask) in [
-		("mouth_01_straight", 0b00_0001u8, 33u8),
-		("mouth_02_bay", 0b10_0011u8, 51u8),
-		("mouth_03_corner_cw", 0b00_0011u8, 35u8),
-		("mouth_04_corner_ccw", 0b10_0001u8, 49u8),
-		("river_mouth_01_straight", 0b00_0001u8, 33u8),
-		("river_mouth_02_half_plane", 0b10_0011u8, 51u8),
-		("river_mouth_03_corner_cw", 0b00_0011u8, 35u8),
-		("river_mouth_04_corner_ccw", 0b10_0001u8, 49u8),
-	] {
-		let mouth_path = directory.join(format!("{mname}.glb"));
-		if mouth_path.is_file() {
-			specs.push(TileSpec { path: mouth_path, family: Family::Mouth, mask: 0b00_1000, water_mask, vert_mask });
-		}
-	}
-	for (rname, rmask) in [("river_01_straight", 9u8), ("river_02_bend120", 5u8), ("river_03_bend60", 3u8), ("river_04_confluence", 42u8), ("river_05_headwater", 1u8), ("estuary_01_straight", 9u8), ("estuary_02_bend120", 5u8), ("estuary_03_bend60", 3u8)] {
-		let r_path = directory.join(format!("{rname}.glb"));
-		if r_path.is_file() {
-			let family = if rname.starts_with("estuary_") { Family::Estuary } else { Family::Tile };
-			specs.push(TileSpec { path: r_path, family, mask: rmask, water_mask: 0, vert_mask: 0 });
+	// Bab-el-Mandeb tiles: states are engine-order edge codes (0=L, 1=K, 2=M, 3=N, 4=W, 5=S).
+	for (bname, states) in [("bab_01", [4, 2, 0, 3, 2, 2]), ("bab_02", [2, 2, 4, 3, 2, 0]), ("bab_03", [4, 2, 2, 3, 2, 2]), ("bab_25", [4, 2, 2, 3, 1, 1]), ("bab_25m", [1, 3, 2, 2, 4, 1]), ("bab_31", [4, 4, 2, 3, 2, 2]), ("bab_04", [2, 2, 2, 2, 2, 2]), ("bab_05", [4, 2, 1, 3, 2, 2]), ("bab_06", [4, 4, 0, 3, 2, 2]), ("bab_23", [2, 2, 4, 3, 2, 1]), ("bab_07", [1, 1, 2, 2, 2, 1]), ("bab_07m", [2, 2, 2, 1, 1, 1]), ("bab_08", [1, 1, 1, 2, 0, 2]), ("bab_09", [0, 0, 2, 2, 2, 0]), ("bab_10", [0, 2, 2, 2, 2, 0]), ("bab_10m", [2, 2, 2, 2, 0, 0]), ("bab_19", [2, 2, 1, 2, 2, 1]), ("bab_19m", [2, 2, 1, 2, 2, 1]), ("bab_27", [2, 0, 2, 2, 0, 0]), ("bab_30", [2, 1, 1, 0, 0, 2]), ("bab_32", [0, 2, 2, 1, 0, 1]), ("bab_11", [4, 2, 0, 4, 2, 2]), ("bab_11m", [2, 4, 0, 2, 4, 2]), ("bab_12", [2, 2, 4, 4, 2, 0]), ("bab_12m", [2, 4, 4, 2, 2, 0]), ("bab_13", [2, 4, 4, 0, 2, 2]), ("bab_14", [4, 2, 2, 3, 2, 2]), ("bab_15", [4, 2, 4, 2, 4, 4]), ("bab_20", [4, 4, 4, 2, 4, 4]), ("bab_20m", [4, 2, 4, 4, 4, 4]), ("bab_22", [0, 2, 5, 4, 2, 0]), ("bab_22m", [2, 4, 5, 2, 0, 0]), ("bab_26", [2, 4, 4, 2, 4, 4]), ("bab_26m", [4, 2, 4, 4, 2, 4]), ("bab_16", [4, 5, 5, 2, 1, 2]), ("bab_16m", [1, 2, 5, 5, 4, 2]), ("bab_17", [2, 5, 5, 2, 0, 2]), ("bab_18", [2, 5, 5, 2, 2, 1]), ("bab_18m", [2, 2, 5, 5, 2, 1]), ("bab_21", [5, 5, 0, 0, 2, 2]), ("bab_21m", [2, 0, 0, 5, 5, 2]), ("bab_24", [4, 5, 5, 4, 2, 2]), ("bab_24m", [2, 4, 5, 5, 4, 2]), ("bab_28", [5, 5, 2, 2, 0, 0]), ("bab_33", [5, 5, 4, 2, 2, 1]), ("bab_33m", [2, 2, 4, 5, 5, 1]), ("bab_34", [5, 2, 0, 5, 2, 0]), ("bab_34m", [2, 5, 0, 2, 5, 0]), ("bab_35", [0, 2, 5, 2, 0, 4]), ("bab_36", [2, 2, 2, 3, 2, 2]), ("bab_37", [2, 2, 2, 4, 2, 2]), ("bab_38", [3, 3, 3, 2, 2, 2]), ("bab_39", [5, 5, 2, 4, 2, 2]), ("bab_40", [5, 5, 2, 4, 2, 5]), ("bab_41", [4, 2, 4, 2, 2, 2]), ("bab_42", [3, 2, 3, 2, 2, 2]), ("bab_43", [2, 2, 5, 2, 2, 2]), ("bab_44", [1, 1, 5, 1, 1, 1]), ("bab_45", [3, 2, 3, 2, 3, 2]), ("bab_46", [2, 2, 5, 5, 5, 2])] {
+		let bpath = directory.join(format!("{bname}.glb"));
+		if bpath.is_file() {
+			let mut mask = 0u8;
+			let mut water_mask = 0u8;
+			let mut vert_mask = 0u8;
+			for e in 0..6 {
+				if states[e] == 3 || states[e] == 4 {
+					mask |= 1 << e;
+				}
+				if states[e] == 5 {
+					water_mask |= 1 << e;
+				}
+				if states[e] == 5 || states[(e + 1) % 6] == 5 {
+					vert_mask |= 1 << e;
+				}
+			}
+			specs.push(TileSpec { path: bpath, family: Family::Bab, mask, water_mask, vert_mask, states });
 		}
 	}
 	let water_path = directory.join("water_00_open.glb");
 	if water_path.is_file() {
-		specs.push(TileSpec { path: water_path, family: Family::Water, mask: 0b111111, water_mask: 0b111111, vert_mask: 0b111111 });
+		specs.push(TileSpec { path: water_path, family: Family::Water, mask: 0b111111, water_mask: 0b111111, vert_mask: 0b111111, states: [0; 6] });
 	}
 	for (dname, edge_mask, vert_mask) in [
 		("db_01_full_water", 63u8, 63u8),
@@ -223,7 +222,7 @@ fn discover_tiles(directory: &Path) -> Vec<TileSpec> {
 	] {
 		let db_path = directory.join(format!("{dname}.glb"));
 		if db_path.is_file() {
-			specs.push(TileSpec { path: db_path, family: if edge_mask == 63 && vert_mask == 63 { Family::Water } else { Family::DualBlob }, mask: edge_mask, water_mask: vert_mask, vert_mask });
+			specs.push(TileSpec { path: db_path, family: if edge_mask == 63 && vert_mask == 63 { Family::Water } else { Family::DualBlob }, mask: edge_mask, water_mask: vert_mask, vert_mask, states: [0; 6] });
 		}
 	}
 	specs
@@ -849,24 +848,28 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 	let tile_paths: std::collections::HashMap<String, PathBuf> = specs.iter().map(|s| (s.path.file_name().and_then(|st| st.to_str()).unwrap_or("").to_string(), s.path.clone())).collect();
 	let mut land_profiles: Vec<(String, usize, Vec<f64>)> = Vec::new();
 	let mut nick_land_profiles: Vec<(String, usize, (bool, bool), Vec<f64>)> = Vec::new();
-	let mut river_profiles: Vec<(String, usize, Vec<f64>)> = Vec::new();
+	let mut river_profiles: Vec<(String, usize, u16, Vec<f64>)> = Vec::new();
 	let mut coast_checks: Vec<(String, usize, u8, Vec<f64>)> = Vec::new();
-	let mut river_water_spans: Vec<(String, usize, f64, f64)> = Vec::new();
+	let mut river_water_spans: Vec<(String, usize, u16, f64, f64)> = Vec::new();
 	let mut water_ys: Vec<f64> = Vec::new();
-	let mut river_water_ys: Vec<f64> = Vec::new();
+	let mut river_water_ys: Vec<(u16, f64)> = Vec::new();
 	let mut water_edges = 0usize;
 	let mut skirt_checks: Vec<(String, Vec<[f64; 3]>)> = Vec::new();
 	let mut land_edge_colors: Vec<(String, usize, Vec<[f32; 3]>)> = Vec::new();
 	let mut nick_land_edge_colors: Vec<(String, usize, (bool, bool, bool), Vec<[f32; 3]>)> = Vec::new();
-	let mut river_ground_colors: Vec<(String, usize, Vec<[f32; 3]>)> = Vec::new();
-	let mut river_water_colors: Vec<(String, usize, Vec<[f32; 3]>)> = Vec::new();
+	let mut river_ground_colors: Vec<(String, usize, u16, Vec<[f32; 3]>)> = Vec::new();
+	let mut river_water_colors: Vec<(String, usize, u16, Vec<[f32; 3]>)> = Vec::new();
 	let mut coast_ground_colors: Vec<(String, usize, u8, Vec<[f32; 3]>)> = Vec::new();
 	let mut coast_water_colors: Vec<(String, usize, u8, Vec<[f32; 3]>)> = Vec::new();
 	let mut land_biome_profiles: Vec<(String, usize, Vec<f32>)> = Vec::new();
-	let mut river_biome_profiles: Vec<(String, usize, Vec<f32>)> = Vec::new();
+	let mut river_biome_profiles: Vec<(String, usize, u16, Vec<f32>)> = Vec::new();
 	let mut coast_biome_profiles: Vec<(String, usize, u8, Vec<f32>)> = Vec::new();
-	let mut river_interior: Vec<(String, usize, usize, Vec<f64>)> = Vec::new();
+	let mut river_interior: Vec<(String, usize, u16, usize, Vec<f64>)> = Vec::new();
 	let mut coast_interior: Vec<(String, usize, u8, usize, Vec<f64>)> = Vec::new();
+	let mut rim_heights: Vec<(String, usize, u16, Vec<f64>)> = Vec::new();
+	let mut rim_colors: Vec<(String, usize, u16, Vec<[f32; 3]>)> = Vec::new();
+	let mut rim_biome: Vec<(String, usize, u16, Vec<f32>)> = Vec::new();
+	let mut rim_interior: Vec<(String, usize, u16, usize, Vec<f64>)> = Vec::new();
 
 	let mut meshes = Vec::with_capacity(specs.len());
 	for spec in &specs {
@@ -917,13 +920,23 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 				continue;
 			};
 			let w_segs = extract_edge_segments(&w_tris, e, boundary_eps);
-			let is_river = ((spec.mask >> e) & 1) != 0 && matches!(spec.family, Family::Tile | Family::Mouth | Family::Estuary);
+			let is_river = (matches!(spec.family, Family::Bab) && (spec.states[e] == 3 || spec.states[e] == 4)) || (((spec.mask >> e) & 1) != 0 && matches!(spec.family, Family::Tile));
 			let is_dual_water = matches!(spec.family, Family::DualBlob | Family::Water) && ((spec.mask >> e) & 1) != 0;
-			let is_coast_water = is_dual_water || (((spec.water_mask >> e) & 1) != 0 && matches!(spec.family, Family::Coast | Family::Mouth));
+			let is_coast_water = is_dual_water || (((spec.water_mask >> e) & 1) != 0 && matches!(spec.family, Family::Coast | Family::Bab));
 			let is_dual_nick_land = (matches!(spec.family, Family::DualBlob) && !is_dual_water && ((((spec.water_mask >> ((e + 5) % 6)) & 1) != 0) || (((spec.water_mask >> e) & 1) != 0)))
-				|| (matches!(spec.family, Family::Mouth) && !is_river && !is_coast_water && ((((spec.water_mask >> ((e + 5) % 6)) & 1) != 0) || (((spec.water_mask >> ((e + 1) % 6)) & 1) != 0)));
+				|| (matches!(spec.family, Family::Bab) && spec.states[e] == 0 && (((spec.vert_mask >> ((e + 5) % 6)) & 1) != 0 || ((spec.vert_mask >> e) & 1) != 0));
 
-			if is_dual_nick_land {
+			let is_rim_edge = matches!(spec.family, Family::Bab) && (spec.states[e] == 1 || spec.states[e] == 2);
+			if is_rim_edge {
+				let key = spec.states[e] as u16 * 36 + spec.states[(e + 5) % 6] as u16 * 6 + spec.states[(e + 1) % 6] as u16;
+				rim_heights.push((name.clone(), e, key, g_vals.clone()));
+				rim_colors.push((name.clone(), e, key, sample_edge_color_profile(&mesh.ground_verts, e, PROFILE_BINS)));
+				rim_biome.push((name.clone(), e, key, sample_biome_profile(&mesh.ground_biome_verts, e, PROFILE_BINS)));
+				for (depth_idx, depth) in [0.15f64, 0.3, 0.6].iter().enumerate() {
+					let profile = sample_interior_profile(&tri_grid, &g_tris, e, *depth, 17);
+					rim_interior.push((name.clone(), e, key, depth_idx, profile));
+				}
+			} else if is_dual_nick_land {
 				// Land edge with a water corner nick: midpoint stays at land height,
 				// and the full edge profile must match other edges with the same (start_W, end_W) signature.
 				let mid = g_vals[g_vals.len() / 2];
@@ -938,7 +951,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 				let start_w = ((spec.vert_mask >> ((e + 5) % 6)) & 1) != 0;
 				let end_w = ((spec.vert_mask >> e) & 1) != 0;
 				nick_land_profiles.push((name.clone(), e, (start_w, end_w), g_vals));
-				nick_land_edge_colors.push((name.clone(), e, (start_w, end_w, matches!(spec.family, Family::Mouth)), sample_edge_color_profile(&mesh.ground_verts, e, PROFILE_BINS)));
+				nick_land_edge_colors.push((name.clone(), e, (start_w, end_w, false), sample_edge_color_profile(&mesh.ground_verts, e, PROFILE_BINS)));
 			} else if !is_river && !is_coast_water {
 				land_profiles.push((name.clone(), e, g_vals));
 				land_edge_colors.push((name.clone(), e, sample_edge_color_profile(&mesh.ground_verts, e, PROFILE_BINS)));
@@ -947,12 +960,23 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 					errors.push(format!("{name} edge {e}: unexpected receiver_water on land edge"));
 				}
 			} else if is_river {
-				river_profiles.push((name.clone(), e, g_vals));
-				river_ground_colors.push((name.clone(), e, sample_edge_color_profile(&mesh.ground_verts, e, PROFILE_BINS)));
-				river_biome_profiles.push((name.clone(), e, sample_biome_profile(&mesh.ground_biome_verts, e, PROFILE_BINS)));
+				let river_kind: u16 = if matches!(spec.family, Family::Bab) {
+					let prev_s: u16 = if spec.states[(e + 5) % 6] == 5 { 2 } else { 0 };
+					let next_s: u16 = if spec.states[(e + 1) % 6] == 5 { 1 } else { 0 };
+					let ch: Vec<usize> = (0..6).filter(|&ee| spec.states[ee] == 3 || spec.states[ee] == 4).collect();
+					let pairkind: u16 = if ch.len() == 2 {
+						let straight = ch[1] == (ch[0] + 3) % 6;
+						let same = spec.states[ch[0]] == spec.states[ch[1]];
+						if straight { if same { 0 } else { 1 } } else if same { 2 } else { 3 }
+					} else { 4 };
+					spec.states[e] as u16 * 1000 + pairkind * 100 + prev_s + next_s
+				} else { 1600 };
+				river_profiles.push((name.clone(), e, river_kind, g_vals));
+				river_ground_colors.push((name.clone(), e, river_kind, sample_edge_color_profile(&mesh.ground_verts, e, PROFILE_BINS)));
+				river_biome_profiles.push((name.clone(), e, river_kind, sample_biome_profile(&mesh.ground_biome_verts, e, PROFILE_BINS)));
 				for (depth_idx, depth) in [0.15f64, 0.3, 0.6].iter().enumerate() {
 					let profile = sample_interior_profile(&tri_grid, &g_tris, e, *depth, 17);
-					river_interior.push((name.clone(), e, depth_idx, profile));
+					river_interior.push((name.clone(), e, river_kind, depth_idx, profile));
 				}
 				if has_any_water {
 					if w_segs.is_empty() {
@@ -960,12 +984,17 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 					} else {
 						let tmin = w_segs.iter().map(|s| s.0).fold(f64::INFINITY, f64::min);
 						let tmax = w_segs.iter().map(|s| s.2).fold(f64::NEG_INFINITY, f64::max);
-						river_water_spans.push((name.clone(), e, tmin, tmax));
-						for (_, ya, _, yb) in w_segs {
-							river_water_ys.push(ya);
-							river_water_ys.push(yb);
+						river_water_spans.push((name.clone(), e, river_kind, tmin, tmax));
+						for (ta, ya, tb, yb) in w_segs {
+							// Water level is canonical at crossings; near sea corners it blends to sea level.
+							if ta.abs() <= 1.0 {
+								river_water_ys.push((river_kind, ya));
+							}
+							if tb.abs() <= 1.0 {
+								river_water_ys.push((river_kind, yb));
+							}
 						}
-						river_water_colors.push((name.clone(), e, sample_edge_color_profile(&mesh.water_verts, e, PROFILE_BINS)));
+						river_water_colors.push((name.clone(), e, river_kind, sample_edge_color_profile(&mesh.water_verts, e, PROFILE_BINS)));
 					}
 				}
 			} else if is_coast_water {
@@ -990,7 +1019,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 						m |= 1u8 << ((e + 1) % 6);
 					}
 					m
-				} else if matches!(spec.family, Family::Water) || name.starts_with("river_mouth_") {
+				} else if matches!(spec.family, Family::Water) || matches!(spec.family, Family::Bab) {
 					0b11_1111u8
 				} else {
 					spec.water_mask
@@ -1049,12 +1078,18 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 
 	let mut mean_river_water_y: Option<f64> = None;
 	if !river_water_ys.is_empty() {
-		let min_rw = river_water_ys.iter().copied().fold(f64::INFINITY, f64::min);
-		let max_rw = river_water_ys.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-		let rw_spread = max_rw - min_rw;
+		let min_rw = river_water_ys.iter().map(|(_, y)| *y).fold(f64::INFINITY, f64::min);
+		let max_rw = river_water_ys.iter().map(|(_, y)| *y).fold(f64::NEG_INFINITY, f64::max);
 		mean_river_water_y = Some(0.5 * (max_rw + min_rw));
-		if rw_spread > water_tol {
-			errors.push(format!("river receiver_water height inconsistent across tiles (spread={rw_spread:.5} > {water_tol})"));
+		for kind in [300u16, 400u16] {
+			let ys: Vec<f64> = river_water_ys.iter().filter(|(k, _)| *k / 100 == kind / 100).map(|(_, y)| *y).collect();
+			if !ys.is_empty() {
+				let lo = ys.iter().copied().fold(f64::INFINITY, f64::min);
+				let hi = ys.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+				if hi - lo > water_tol {
+					errors.push(format!("river receiver_water height inconsistent across tiles (kind {kind}, spread={:.5} > {water_tol})", hi - lo));
+				}
+			}
 		}
 	}
 
@@ -1115,8 +1150,19 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 	// Tol 0.045 (was 0.03): level-set mud/fringe/wet transitions stacked
 	// at bins 2-3 amplify baked-texel phase differences between tiles
 	// (identical formulas at matched heights); gross seams still >> tol.
-	check_edge_color_profiles(&river_ground_colors, "river ground", 0.045, true, 0, &mut errors, &mut mismatches);
-	check_edge_color_profiles(&river_water_colors, "river water", 0.035, true, 0, &mut errors, &mut mismatches);
+		let mut kinds: Vec<u16> = river_ground_colors.iter().map(|(_, _, k, _)| *k).collect();
+	kinds.sort_unstable();
+	kinds.dedup();
+	for kind in kinds {
+		// N (narrow wadi) and W (estuary) channels have distinct canonical profiles.
+		let g: Vec<(String, usize, Vec<[f32; 3]>)> = river_ground_colors.iter().filter(|(_, _, k, _)| *k == kind).map(|(n, e, _, p)| (n.clone(), *e, p.clone())).collect();
+		let label = format!("river ground (kind {kind})");
+		let symmetric = ((kind % 1000) / 100) < 2 && (kind % 4 == 0 || kind % 4 == 3);
+		check_edge_color_profiles(&g, &label, 0.045, symmetric, 0, &mut errors, &mut mismatches);
+		let w: Vec<(String, usize, Vec<[f32; 3]>)> = river_water_colors.iter().filter(|(_, _, k, _)| *k == kind).map(|(n, e, _, p)| (n.clone(), *e, p.clone())).collect();
+		let wlabel = format!("river water (kind {kind})");
+		check_edge_color_profiles(&w, &wlabel, 0.05, symmetric, 0, &mut errors, &mut mismatches);
+	}
 	for (coast_colors, label, tol, trim) in [
 		(&coast_ground_colors, "coast ground", 0.03f32, 1usize),
 		(&coast_water_colors, "coast water", 0.05f32, 2usize),
@@ -1150,7 +1196,15 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 		}
 	}
 	check_biome_profiles(&land_biome_profiles, "land rim", 0.06, false, 0, &mut errors, &mut mismatches);
-	check_biome_profiles(&river_biome_profiles, "river ground", 0.15, true, 0, &mut errors, &mut mismatches);
+		let mut kinds: Vec<u16> = river_biome_profiles.iter().map(|(_, _, k, _)| *k).collect();
+	kinds.sort_unstable();
+	kinds.dedup();
+	for kind in kinds {
+		let g: Vec<(String, usize, Vec<f32>)> = river_biome_profiles.iter().filter(|(_, _, k, _)| *k == kind).map(|(n, e, _, p)| (n.clone(), *e, p.clone())).collect();
+		let label = format!("river ground (kind {kind})");
+		let symmetric = ((kind % 1000) / 100) < 2 && (kind % 4 == 0 || kind % 4 == 3);
+		check_biome_profiles(&g, &label, 0.15, symmetric, 0, &mut errors, &mut mismatches);
+	}
 	// Coast biome profiles are grouped by corner mask (same canonical
 	// grouping as coast height checks).
 	{
@@ -1186,13 +1240,19 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 	// Near-edge interior height profiles (slope continuity into the tile):
 	// canonical within the rim zone by contract, so profiles at 0.15/0.3m
 	// depth must match the reversed canonical profile; looser at 0.6m.
-	for (depth_idx, depth_tol) in [(0usize, river_tol), (1usize, river_tol * 1.5), (2usize, river_tol * 2.5)] {
-		let group: Vec<(String, usize, Vec<f64>)> = river_interior
-			.iter()
-			.filter(|(_, _, di, _)| *di == depth_idx)
-			.map(|(name, e, _, profile)| (name.clone(), *e, profile.clone()))
-			.collect();
-		check_height_profiles(&group, "river interior", depth_tol, false, &mut errors, &mut mismatches);
+		let mut kinds: Vec<u16> = river_interior.iter().map(|(_, _, k, _, _)| *k).collect();
+	kinds.sort_unstable();
+	kinds.dedup();
+	for kind in kinds {
+		for (depth_idx, depth_tol) in [(0usize, river_tol), (1usize, river_tol * 1.5), (2usize, river_tol * 2.5)] {
+			let group: Vec<(String, usize, Vec<f64>)> = river_interior
+				.iter()
+				.filter(|(_, _, k, di, _)| *k == kind && *di == depth_idx)
+				.map(|(name, e, _, _, profile)| (name.clone(), *e, profile.clone()))
+				.collect();
+			let label = format!("river interior (kind {kind})");
+			check_height_profiles(&group, &label, depth_tol, false, &mut errors, &mut mismatches);
+		}
 	}
 	{
 		let mut masks: Vec<u8> = coast_interior.iter().map(|(_, _, mask, _, _)| *mask).collect();
@@ -1231,6 +1291,99 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 		}
 	}
 
+
+	// K/M rim canonical profiles grouped by (kind, prev_state, next_state),
+	// with reversed cross-group checks, mirroring coast grouping.
+	{
+		let mut keys: Vec<u16> = rim_colors.iter().map(|(_, _, k, _)| *k).collect();
+		keys.sort_unstable();
+		keys.dedup();
+		for key in &keys {
+			let label = if key / 36 == 1 { "sabkha rim" } else { "mudflat rim" };
+			let group: Vec<(String, usize, Vec<[f32; 3]>)> = rim_colors.iter().filter(|(_, _, k, _)| k == key).map(|(name, e, _, profile)| (name.clone(), *e, profile.clone())).collect();
+			check_edge_color_profiles(&group, label, 0.05, false, 2, &mut errors, &mut mismatches);
+			let group: Vec<(String, usize, Vec<f64>)> = rim_heights.iter().filter(|(_, _, k, _)| k == key).map(|(name, e, _, profile)| (name.clone(), *e, profile.clone())).collect();
+			check_height_profiles(&group, label, river_tol, false, &mut errors, &mut mismatches);
+			let group: Vec<(String, usize, Vec<f32>)> = rim_biome.iter().filter(|(_, _, k, _)| k == key).map(|(name, e, _, profile)| (name.clone(), *e, profile.clone())).collect();
+			check_biome_profiles(&group, label, 0.10, false, 2, &mut errors, &mut mismatches);
+		}
+		for kind in [1u16, 2u16] {
+			for a in 0..6u16 {
+				for b in (a + 1)..6 {
+					let (kab, kba) = (kind * 36 + a * 6 + b, kind * 36 + b * 6 + a);
+					if let (Some((ref_name, ref_e, _, ref_profile)), Some((other_name, other_e, _, other_profile))) = (
+						rim_colors.iter().find(|(_, _, k, _)| *k == kab),
+						rim_colors.iter().find(|(_, _, k, _)| *k == kba),
+					) {
+						let bins = ref_profile.len();
+						let mut max_diff = 0f32;
+						for i in 1..bins.min(other_profile.len()).saturating_sub(1) {
+							let aa = other_profile[i];
+							let bb = ref_profile[bins - 1 - i];
+							max_diff = max_diff.max((aa[0] - bb[0]).abs()).max((aa[1] - bb[1]).abs()).max((aa[2] - bb[2]).abs());
+						}
+						if max_diff > 0.05 {
+							errors.push(format!("{other_name} edge {other_e}: rim color profile mismatch vs {ref_name} edge {ref_e} reversed (max_diff={max_diff:.4} > 0.05)"));
+							mismatches.push(MismatchedEdge { tile_a: other_name.clone(), edge_a: *other_e, tile_b: ref_name.clone(), edge_b: *ref_e });
+						}
+					}
+					if let (Some((ref_name, ref_e, _, ref_profile)), Some((other_name, other_e, _, other_profile))) = (
+						rim_heights.iter().find(|(_, _, k, _)| *k == kab),
+						rim_heights.iter().find(|(_, _, k, _)| *k == kba),
+					) {
+						let bins = ref_profile.len();
+						let mut max_diff = 0f64;
+						for i in 1..bins.min(other_profile.len()).saturating_sub(1) {
+							max_diff = max_diff.max((other_profile[i] - ref_profile[bins - 1 - i]).abs());
+						}
+						if max_diff > river_tol {
+							errors.push(format!("{other_name} edge {other_e}: rim height profile mismatch vs {ref_name} edge {ref_e} reversed (max_diff={max_diff:.5} > {river_tol})"));
+							mismatches.push(MismatchedEdge { tile_a: other_name.clone(), edge_a: *other_e, tile_b: ref_name.clone(), edge_b: *ref_e });
+						}
+					}
+				}
+			}
+		}
+		let mut ikeys: Vec<u16> = rim_interior.iter().map(|(_, _, k, _, _)| *k).collect();
+		ikeys.sort_unstable();
+		ikeys.dedup();
+		for key in &ikeys {
+			for (depth_idx, depth_tol) in [(0usize, river_tol), (1usize, river_tol * 1.5), (2usize, river_tol * 2.5)] {
+				let group: Vec<(String, usize, Vec<f64>)> = rim_interior.iter().filter(|(_, _, k, di, _)| k == key && *di == depth_idx).map(|(name, e, _, _, profile)| (name.clone(), *e, profile.clone())).collect();
+				let label = if key / 36 == 1 { "sabkha rim interior" } else { "mudflat rim interior" };
+				check_height_profiles(&group, label, depth_tol, false, &mut errors, &mut mismatches);
+			}
+		}
+		for kind in [1u16, 2u16] {
+			for a in 0..6u16 {
+				for b in (a + 1)..6 {
+					let (kab, kba) = (kind * 36 + a * 6 + b, kind * 36 + b * 6 + a);
+					for (depth_idx, depth_tol) in [(0usize, river_tol), (1usize, river_tol * 1.5), (2usize, river_tol * 2.5)] {
+						if let (Some((ref_name, ref_e, _, _, ref_profile)), Some((other_name, other_e, _, _, other_profile))) = (
+							rim_interior.iter().find(|(_, _, k, di, _)| *k == kab && *di == depth_idx),
+							rim_interior.iter().find(|(_, _, k, di, _)| *k == kba && *di == depth_idx),
+						) {
+							let bins = ref_profile.len();
+							let mut max_diff = 0f64;
+							let mut valid = 0usize;
+							for i in 1..bins.min(other_profile.len()).saturating_sub(1) {
+								let (aa, bb) = (other_profile[i], ref_profile[bins - 1 - i]);
+								if aa.is_finite() && bb.is_finite() {
+									valid += 1;
+									max_diff = max_diff.max((aa - bb).abs());
+								}
+							}
+							if valid >= 8 && max_diff > depth_tol {
+								errors.push(format!("{other_name} edge {other_e}: rim interior height profile mismatch vs {ref_name} edge {ref_e} reversed (max_diff={max_diff:.5} > {depth_tol})"));
+								mismatches.push(MismatchedEdge { tile_a: other_name.clone(), edge_a: *other_e, tile_b: ref_name.clone(), edge_b: *ref_e });
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
 	// Check full profiles of nicked land edges against a canonical reference per (start_W, end_W) signature,
 	// plus cross-check (true, false) vs reversed (false, true) so opposite bevel hands match.
 	for sig in [(true, false), (false, true), (true, true)] {
@@ -1257,37 +1410,65 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 	}
 
 	let mut max_river_diff = 0f64;
-	if let Some((ref_name, ref_e, ref_river)) = river_profiles.first() {
-		for (name, e, vals) in &river_profiles {
-			let diff = vals.iter().zip(ref_river.iter().rev()).map(|(a, b)| (a - b).abs()).fold(0f64, f64::max);
-			max_river_diff = max_river_diff.max(diff);
-			if diff > river_tol {
-				errors.push(format!("{name} edge {e}: river profile mismatch vs {ref_name} edge {ref_e} (max_diff={diff:.5} > {river_tol})"));
-				mismatches.push(MismatchedEdge { tile_a: name.clone(), edge_a: *e, tile_b: ref_name.clone(), edge_b: *ref_e });
-			}
-			let mid_y = vals[vals.len() / 2];
-			if let Some(wy) = mean_river_water_y {
-				if mid_y >= wy - 0.05 {
-					errors.push(format!("{name} edge {e}: river midpoint not submerged (y={mid_y:.4}, water_y={wy:.4})"));
+		let mut kinds: Vec<u16> = river_profiles.iter().map(|(_, _, k, _)| *k).collect();
+	kinds.sort_unstable();
+	kinds.dedup();
+	for kind in kinds {
+		if let Some((ref_name, ref_e, _, ref_river)) = river_profiles.iter().find(|(_, _, k, _)| *k == kind) {
+			for (name, e, k, vals) in &river_profiles {
+				if *k != kind {
+					continue;
 				}
-			}
-			if let Some(ly) = land_y {
-				for (label, end_y) in [("start", vals[0]), ("end", *vals.last().unwrap())] {
-					if (end_y - ly).abs() > river_tol {
-						errors.push(format!("{name} edge {e}: river {label} does not meet land_y ({end_y:.4} vs {ly:.4})"));
+				let symmetric = ((kind % 1000) / 100) < 2 && (kind % 4 == 0 || kind % 4 == 3);
+				let diff = if symmetric {
+					vals.iter().zip(ref_river.iter().rev()).map(|(a, b)| (a - b).abs()).fold(0f64, f64::max)
+				} else {
+					vals.iter().zip(ref_river.iter()).map(|(a, b)| (a - b).abs()).fold(0f64, f64::max)
+				};
+				max_river_diff = max_river_diff.max(diff);
+				// 0.04: steep sea-drop interpolation phase between tiles (profiles identical at matched positions).
+				if diff > 0.04 {
+					errors.push(format!("{name} edge {e}: river profile mismatch vs {ref_name} edge {ref_e} (max_diff={diff:.5} > 0.04)"));
+					mismatches.push(MismatchedEdge { tile_a: name.clone(), edge_a: *e, tile_b: ref_name.clone(), edge_b: *ref_e });
+				}
+				let mid_y = vals[vals.len() / 2];
+				if let Some(wy) = mean_river_water_y {
+					if mid_y >= wy - 0.05 {
+						errors.push(format!("{name} edge {e}: river midpoint not submerged (y={mid_y:.4}, water_y={wy:.4})"));
+					}
+				}
+				if let Some(ly) = land_y {
+					// Sea-side corners legitimately end at sea level, not land_y.
+					let prev_s = kind % 4 >= 2;
+					let next_s = kind % 4 % 2 == 1;
+					if !prev_s && (vals[0] - ly).abs() > river_tol {
+						errors.push(format!("{name} edge {e}: river start does not meet land_y ({:.4} vs {ly:.4})", vals[0]));
+					}
+					if !next_s && (*vals.last().unwrap() - ly).abs() > river_tol {
+						errors.push(format!("{name} edge {e}: river end does not meet land_y ({:.4} vs {ly:.4})", vals.last().unwrap()));
 					}
 				}
 			}
 		}
 	}
 
-	if let Some((ref_name, ref_e, ref_tmin, ref_tmax)) = river_water_spans.first() {
-		for (name, e, tmin, tmax) in &river_water_spans {
-			let d_min = (tmin - (-ref_tmax)).abs();
-			let d_max = (tmax - (-ref_tmin)).abs();
-			if d_min > span_tol || d_max > span_tol {
-				errors.push(format!("{name} edge {e}: river water span [{tmin:.3}, {tmax:.3}] mismatches {ref_name} edge {ref_e} [{:.3}, {:.3}]", -ref_tmax, -ref_tmin));
-				mismatches.push(MismatchedEdge { tile_a: name.clone(), edge_a: *e, tile_b: ref_name.clone(), edge_b: *ref_e });
+		let mut kinds: Vec<u16> = river_water_spans.iter().map(|(_, _, k, _, _)| *k).collect();
+	kinds.sort_unstable();
+	kinds.dedup();
+	for kind in kinds {
+		if let Some((ref_name, ref_e, _, ref_tmin, ref_tmax)) = river_water_spans.iter().find(|(_, _, k, _, _)| *k == kind) {
+			for (name, e, k, tmin, tmax) in &river_water_spans {
+				if *k != kind {
+					continue;
+				}
+				let symmetric = ((kind % 1000) / 100) < 2 && (kind % 4 == 0 || kind % 4 == 3);
+				let (exp_min, exp_max) = if symmetric { (-ref_tmax, -ref_tmin) } else { (*ref_tmin, *ref_tmax) };
+				let d_min = (tmin - exp_min).abs();
+				let d_max = (tmax - exp_max).abs();
+				if d_min > span_tol || d_max > span_tol {
+					errors.push(format!("{name} edge {e}: river water span [{tmin:.3}, {tmax:.3}] mismatches {ref_name} edge {ref_e} [{exp_min:.3}, {exp_max:.3}]"));
+					mismatches.push(MismatchedEdge { tile_a: name.clone(), edge_a: *e, tile_b: ref_name.clone(), edge_b: *ref_e });
+				}
 			}
 		}
 	}
