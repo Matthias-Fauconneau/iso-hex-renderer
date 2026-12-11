@@ -739,6 +739,7 @@ fn mud_shoulder_height_mirror(seed: u64, x: f64, z: f64, mud_mask: u8, style: u8
 	let (dep_out0, dep_out1, dip, amp) = match style {
 		1 => (2.1, 3.5, 0.050, 2.4),
 		2 => (3.1, 4.9, 0.015, 1.4),
+		3 => (2.3, 4.8, 0.065, 3.4),
 		_ => (2.6, 4.2, 0.030, 1.8),
 	};
 	let (wob_d1, _) = ulam_worley_2d(seed + 91, (x * 0.30 + 2.0) as f32, (z * 0.30 - 1.0) as f32);
@@ -1489,28 +1490,22 @@ impl ProceduralWorld {
 			if edge_mask == 0 && vert_mask == 0 {
 				let lvl = self.relief_level(q, r);
 				if lvl == 0 {
-					// Mud-shoulder tile: land hexes adjacent to estuary/mouth
-					// tiles share the codesigned mudflat rim profile. Not
-					// applied everywhere: a low-frequency world patch field
-					// gates shoulder reaches so swales appear in stretches
-					// (outside patches the dry land rim is a small accepted
-					// step against the mud rim).
-					let (wx, wz) = hex_center_f64(q, r);
-					let patch01 = (fbm2(wx * 0.035 + 5.1, wz * 0.035 - 2.7, self.params.seed ^ 0x5348_4F55, 3) * 0.5 + 0.5).clamp(0., 1.);
-					if patch01 >= 0.40 {
-						let mut shoulder_mask = 0u8;
-						for (dir, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
-							let nc = (q + dq, r + dr);
-							if self.estuary_tiles.contains(&nc) || self.mouth_tiles.contains(&nc) {
-								shoulder_mask |= 1 << dir;
-							}
+					// Mud-shoulder tile: every land hex adjacent to an
+					// estuary/mouth tile (no patch gating; regularity is
+					// broken by style rolls, wobbled contours, and biome
+					// tint variation instead).
+					let mut shoulder_mask = 0u8;
+					for (dir, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
+						let nc = (q + dq, r + dr);
+						if self.estuary_tiles.contains(&nc) || self.mouth_tiles.contains(&nc) {
+							shoulder_mask |= 1 << dir;
 						}
-						if shoulder_mask != 0 {
-							let style_roll = ((h >> 16) % 100) as u8;
-							if let Some(res) = resolve_shoulder_variant(shoulder_mask, style_roll) {
-								self.resolved_tiles.insert((q, r), res);
-								return res;
-							}
+					}
+					if shoulder_mask != 0 {
+						let style_roll = ((h >> 16) % 100) as u8;
+						if let Some(res) = resolve_shoulder_variant(shoulder_mask, style_roll) {
+							self.resolved_tiles.insert((q, r), res);
+							return res;
 						}
 					}
 				}
