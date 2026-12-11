@@ -78,6 +78,10 @@ pub struct AppConfig {
 	/// Use unoptimized assets/source meshes for the 3D renderer
 	#[arg(long = "3d-source")]
 	pub source_3d: bool,
+
+	/// Skip the color attachment clear (interactive only; headless clears magenta for hole detection).
+	#[arg(skip)]
+	pub skip_clear: bool,
 }
 
 impl Default for AppConfig {
@@ -98,6 +102,7 @@ impl Default for AppConfig {
 			scatter_accum_tile_px: 64.,
 			close_3d_tile_px: 1024.,
 			source_3d: false,
+			skip_clear: false,
 		}
 	}
 }

@@ -136,13 +136,13 @@ impl App {
 		let use_source_3d = self.use_source_3d();
 		match effective_mode {
 			RendererMode::Mesh3d if use_source_3d && self.source_3d_renderer.is_none() => {
-				self.source_3d_renderer = Some(Mesh3dRenderer::new_source(context, commands, Path::new("assets"))?);
+				self.source_3d_renderer = Some(Mesh3dRenderer::new_source(context, commands, Path::new("assets"), self.skip_clear)?);
 			},
 			RendererMode::Mesh3d if !use_source_3d && self.mesh3d_renderer.is_none() => {
-				self.mesh3d_renderer = Some(Mesh3dRenderer::new(context, commands, Path::new("assets"))?);
+				self.mesh3d_renderer = Some(Mesh3dRenderer::new(context, commands, Path::new("assets"), self.skip_clear)?);
 			},
 			RendererMode::Impostor3d if self.impostor_renderer.is_none() => {
-				self.impostor_renderer = Some(Mesh3dRenderer::new_impostors(context, commands, Path::new("assets"))?);
+				self.impostor_renderer = Some(Mesh3dRenderer::new_impostors(context, commands, Path::new("assets"), self.skip_clear)?);
 			},
 			_ => {},
 		}
@@ -238,7 +238,7 @@ impl App {
 
 	fn paint_scatter(&mut self, context: &Context, commands: &mut Commands, target: Arc<ImageView>, frame: &FrameParams) -> Result {
 		if self.impostor_renderer.is_none() {
-			self.impostor_renderer = Some(Mesh3dRenderer::new_impostors(context, commands, Path::new("assets"))?);
+			self.impostor_renderer = Some(Mesh3dRenderer::new_impostors(context, commands, Path::new("assets"), self.skip_clear)?);
 		}
 		let sqrt3 = 3f32.sqrt();
 		let row_dy = frame.tile_px * (sqrt3 * 0.5) * frame.sin;

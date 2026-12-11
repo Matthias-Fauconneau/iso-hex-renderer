@@ -130,6 +130,7 @@ pub struct App {
 	/// Wall-clock ms spent in `HexRenderer::new` and initial world generation, for `--profile`.
 	pub load_renderer_ms: f64,
 	pub load_world_ms: f64,
+	skip_clear: bool,
 }
 
 impl App {
@@ -137,10 +138,10 @@ impl App {
 		let props = context.device.physical_device().properties();
 		println!("Using GPU: {} ({:?})", props.device_name, props.device_type);
 		let t_renderer = std::time::Instant::now();
-		let renderer = HexRenderer::new(context, commands, Path::new("assets/baked"))?;
-		let mesh3d_renderer = if cfg.renderer_mode == RendererMode::Mesh3d && !cfg.source_3d { Some(Mesh3dRenderer::new(context, commands, Path::new("assets"))?) } else { None };
-		let source_3d_renderer = if cfg.renderer_mode == RendererMode::Mesh3d && cfg.source_3d { Some(Mesh3dRenderer::new_source(context, commands, Path::new("assets"))?) } else { None };
-		let impostor_renderer = if matches!(cfg.renderer_mode, RendererMode::Impostor3d | RendererMode::Scatter) { Some(Mesh3dRenderer::new_impostors(context, commands, Path::new("assets"))?) } else { None };
+		let renderer = HexRenderer::new(context, commands, Path::new("assets/baked"), cfg.skip_clear)?;
+		let mesh3d_renderer = if cfg.renderer_mode == RendererMode::Mesh3d && !cfg.source_3d { Some(Mesh3dRenderer::new(context, commands, Path::new("assets"), cfg.skip_clear)?) } else { None };
+		let source_3d_renderer = if cfg.renderer_mode == RendererMode::Mesh3d && cfg.source_3d { Some(Mesh3dRenderer::new_source(context, commands, Path::new("assets"), cfg.skip_clear)?) } else { None };
+		let impostor_renderer = if matches!(cfg.renderer_mode, RendererMode::Impostor3d | RendererMode::Scatter) { Some(Mesh3dRenderer::new_impostors(context, commands, Path::new("assets"), cfg.skip_clear)?) } else { None };
 		let load_renderer_ms = t_renderer.elapsed().as_secs_f64() * 1000.;
 		let t_world = std::time::Instant::now();
 		let world_params_path = PathBuf::from(DEFAULT_WORLD_PARAMS_PATH);
@@ -213,6 +214,7 @@ impl App {
 			lighting_mode: cfg.lighting_mode,
 			load_renderer_ms,
 			load_world_ms,
+			skip_clear: cfg.skip_clear,
 		})
 	}
 

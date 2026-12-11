@@ -24,7 +24,7 @@ use vulkano::{
 };
 
 use crate::world::GroundDecal;
-use super::{MAX_SHADOW_MAP_SIZE, MIN_SHADOW_MAP_SIZE, TILE_VARIANT_DIRS, snap_shadow_bounds};
+use super::{BACKGROUND_CLEAR, MAX_SHADOW_MAP_SIZE, MIN_SHADOW_MAP_SIZE, TILE_VARIANT_DIRS, snap_shadow_bounds};
 
 shader!(mesh3d);
 /// `.glb` tiles have center-to-side = 6.0 (width = 12.0), while world hex width is sqrt(3).
@@ -173,6 +173,7 @@ pub struct Mesh3dRenderer {
 	merged_ib: Option<Subbuffer<[u32]>>,
 	mat_ds: Option<Arc<DescriptorSet>>,
 	variants: Vec<Option<Mesh3dVariant>>,
+	skip_clear: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -591,13 +592,13 @@ fn load_glb_variant(
 }
 
 impl Mesh3dRenderer {
-	pub fn new(context: &Context, commands: &mut Commands, asset_root: &Path) -> Result<Self> { Self::new_from_subdir(context, commands, asset_root, "3d") }
+	pub fn new(context: &Context, commands: &mut Commands, asset_root: &Path, skip_clear: bool) -> Result<Self> { Self::new_from_subdir(context, commands, asset_root, "3d", skip_clear) }
 
-	pub fn new_source(context: &Context, commands: &mut Commands, asset_root: &Path) -> Result<Self> { Self::new_from_subdir(context, commands, asset_root, "source") }
+	pub fn new_source(context: &Context, commands: &mut Commands, asset_root: &Path, skip_clear: bool) -> Result<Self> { Self::new_from_subdir(context, commands, asset_root, "source", skip_clear) }
 
-	pub fn new_impostors(context: &Context, commands: &mut Commands, asset_root: &Path) -> Result<Self> { Self::new_from_subdir(context, commands, asset_root, "impostors") }
+	pub fn new_impostors(context: &Context, commands: &mut Commands, asset_root: &Path, skip_clear: bool) -> Result<Self> { Self::new_from_subdir(context, commands, asset_root, "impostors", skip_clear) }
 
-	pub fn new_from_subdir(context: &Context, commands: &mut Commands, asset_root: &Path, subdir: &str) -> Result<Self> {
+	pub fn new_from_subdir(context: &Context, commands: &mut Commands, asset_root: &Path, subdir: &str, skip_clear: bool) -> Result<Self> {
 		let device = &context.device;
 		let module = mesh3d::Shader::load(device)?;
 
@@ -690,6 +691,7 @@ impl Mesh3dRenderer {
 			merged_ib: None,
 			mat_ds: None,
 			variants,
+			skip_clear,
 		})
 	}
 
@@ -956,9 +958,9 @@ impl Mesh3dRenderer {
 		commands
 			.begin_rendering(RenderingInfo {
 				color_attachments: vec![Some(RenderingAttachmentInfo {
-					load_op: AttachmentLoadOp::Clear,
+					load_op: if self.skip_clear { AttachmentLoadOp::DontCare } else { AttachmentLoadOp::Clear },
 					store_op: AttachmentStoreOp::Store,
-					clear_value: Some([0.04f32, 0.06, 0.08, 1.].into()),
+					clear_value: if self.skip_clear { None } else { Some(BACKGROUND_CLEAR.into()) },
 					..RenderingAttachmentInfo::new(target)
 				})],
 				depth_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Clear, store_op: AttachmentStoreOp::Store, clear_value: Some(1f32.into()), ..RenderingAttachmentInfo::new(depth_view.clone()) }),

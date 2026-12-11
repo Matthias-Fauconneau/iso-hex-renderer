@@ -361,8 +361,8 @@ fn check_no_holes_3d(bin_path: &Path, args: &E2eArgs, name: &str, cli_flags: &st
 		for x in x0..x1 {
 			let p = img.get_pixel(x, y);
 			let (r, g, b) = (p[0], p[1], p[2]);
-			// Background clear color is linear [0.04, 0.06, 0.08] (~[56, 69, 80] sRGB).
-			if (r as i32 - 56).abs() <= 6 && (g as i32 - 69).abs() <= 6 && (b as i32 - 80).abs() <= 6 {
+			// Background clear color is sRGB #FF00FF (magenta), a hue no asset uses.
+			if (r as i32 - 255).abs() <= 6 && g as i32 <= 6 && (b as i32 - 255).abs() <= 6 {
 				hole_pixels += 1;
 				if first_hole.is_none() {
 					first_hole = Some((x, y, [r, g, b]));

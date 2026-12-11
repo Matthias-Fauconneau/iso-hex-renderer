@@ -31,6 +31,9 @@ use crate::world::{GroundDecal, generate_mangrove_mud_decal_rgba, generate_seagr
 pub const MIN_SHADOW_MAP_SIZE: u32 = 256;
 pub const MAX_SHADOW_MAP_SIZE: u32 = 4096;
 pub const SHADOW_FORMAT: Format = Format::R16G16_UNORM;
+/// Background clear color shared by every render path. Linear `[1, 0, 1]` maps
+/// to sRGB #FF00FF (magenta), a hue no baked asset uses, so holes are unambiguous.
+pub const BACKGROUND_CLEAR: [f32; 4] = [1., 0., 1., 1.];
 include!(concat!(env!("OUT_DIR"), "/bindless.rs"));
 
 /// Fails early if the device cannot bind `MAX_BINDLESS_TEXTURES` sampled images (the array size is fixed at shader compile time in `build.rs`).
@@ -632,6 +635,7 @@ pub struct HexRenderer {
 	foliage_points_buf: RefCell<Option<Subbuffer<[u32]>>>,
 	foliage_buf_dirty: std::cell::Cell<bool>,
 	asset_root: PathBuf,
+	skip_clear: bool,
 	textures: Vec<Arc<ImageView>>,
 	slot_tracker: TextureSlotTracker,
 	biome_map_tex_id: u32,
@@ -802,7 +806,7 @@ fn create_set_layouts(device: &Arc<Device>, include_shadow_buffer: bool) -> Resu
 }
 
 impl HexRenderer {
-	pub fn new(context: &Context, commands: &mut Commands, asset_root: &Path) -> Result<Self> {
+	pub fn new(context: &Context, commands: &mut Commands, asset_root: &Path, skip_clear: bool) -> Result<Self> {
 		let device = &context.device;
 		check_bindless_limits(device)?;
 
@@ -1109,6 +1113,7 @@ impl HexRenderer {
 			foliage_points_buf: RefCell::new(None),
 			foliage_buf_dirty: std::cell::Cell::new(true),
 			asset_root: asset_root.to_path_buf(),
+			skip_clear,
 			slot_tracker: TextureSlotTracker::new(textures.len(), MAX_BINDLESS_TEXTURES as usize),
 			textures,
 			biome_map_tex_id,
@@ -1462,9 +1467,9 @@ impl HexRenderer {
 		commands
 			.begin_rendering(RenderingInfo {
 				color_attachments: vec![Some(RenderingAttachmentInfo {
-					load_op: AttachmentLoadOp::Clear,
+					load_op: if self.skip_clear { AttachmentLoadOp::DontCare } else { AttachmentLoadOp::Clear },
 					store_op: AttachmentStoreOp::Store,
-					clear_value: Some([0.04f32, 0.06, 0.08, 1.].into()),
+					clear_value: if self.skip_clear { None } else { Some(BACKGROUND_CLEAR.into()) },
 					..RenderingAttachmentInfo::new(target)
 				})],
 				depth_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Clear, store_op: AttachmentStoreOp::Store, clear_value: Some(1f32.into()), ..RenderingAttachmentInfo::new(depth_view.clone()) }),
@@ -1836,13 +1841,13 @@ impl HexRenderer {
 			&[],
 		)?;
 
-		let resolve_load_op = if impostor_depth.is_some() { AttachmentLoadOp::Load } else { AttachmentLoadOp::Clear };
+		let resolve_load_op = if impostor_depth.is_some() { AttachmentLoadOp::Load } else if self.skip_clear { AttachmentLoadOp::DontCare } else { AttachmentLoadOp::Clear };
 		commands
 			.begin_rendering(RenderingInfo {
 				color_attachments: vec![Some(RenderingAttachmentInfo {
 					load_op: resolve_load_op,
 					store_op: AttachmentStoreOp::Store,
-					clear_value: if impostor_depth.is_none() { Some([0.04f32, 0.06, 0.08, 1.].into()) } else { None },
+					clear_value: if impostor_depth.is_none() && !self.skip_clear { Some(BACKGROUND_CLEAR.into()) } else { None },
 					..RenderingAttachmentInfo::new(target)
 				})],
 				..default()

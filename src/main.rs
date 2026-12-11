@@ -64,12 +64,17 @@ fn main() -> Result {
 			}
 		})?;
 		watcher.watch(&watch_dir, RecursiveMode::NonRecursive)?;
+		// Interactive frames are fully repainted, so skip the color clear instead of
+		// spending bandwidth on a background nobody sees. Headless keeps the magenta
+		// clear so hole detection is unambiguous.
+		let mut app_cfg = cfg.app.clone();
+		app_cfg.skip_clear = true;
 		run_with_trigger_and_gpu(
 			wakeup,
 			"iso-hex-renderer",
 			cfg.app.renderer_mode.preferred_gpu(),
 			Box::new(move |context, commands| {
-				let app = App::new(context, commands, &cfg.app)?;
+				let app = App::new(context, commands, &app_cfg)?;
 				Ok(Box::new(app))
 			}),
 		)
