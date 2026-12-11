@@ -475,7 +475,7 @@ fn river_ground_top(seed: int, edge_mask: int, apothem: float, style: int) -> Su
         b_final = lerp(base_b, 0.27, fringe);
 
         submerged_mask = smoothstep(RIVER_WATER_Y + 0.06, RIVER_WATER_Y - 0.08, y);
-        feature_mask = clamp(max_f(max_f(fringe * 1.25, submerged_mask), max_f(outer_mud * 0.8, max_f(smoothstep(0.05, 0.85, mud_amt), pool_amt * 1.2))), 0.0, 1.0);
+        feature_mask = clamp(max_f(max_f(fringe * 1.25, submerged_mask), max_f(outer_mud * 0.8, max_f(0.82 * smoothstep(0.05, 0.85, mud_amt), pool_amt * 1.2))), 0.0, 1.0);
         bw = 1.0 - feature_mask;
         (
             position: (x: x, y: y, z: z),
@@ -886,7 +886,7 @@ fn river_mouth_ground_top(seed: int, water_mask: int, vert_mask: int, apothem: f
         b_final = lerp(b_final, 0.20, bar * 0.75);
 
         submerged_mask = smoothstep(lerp(0.20, 0.02, coast_t), lerp(0.06, -0.06, coast_t), y);
-        feature_mask = clamp(max_f(max_f(fringe * lerp(1.25, 1.35, coast_t), submerged_mask), max_f(spit * 0.9, max_f(smoothstep(0.05, 0.85, mud_amt), pool_amt * 1.2))), 0.0, 1.0);
+        feature_mask = clamp(max_f(max_f(fringe * lerp(1.25, 1.35, coast_t), submerged_mask), max_f(spit * 0.9, max_f(0.82 * smoothstep(0.05, 0.85, mud_amt), pool_amt * 1.2))), 0.0, 1.0);
         bw = 1.0 - feature_mask;
         (
             position: (x: x, y: y, z: z),
@@ -1137,7 +1137,7 @@ fn estuary_ground_top(seed: int, edge_mask: int, apothem: float) -> Surface {
         b_final = lerp(b_final, 0.27, fringe);
 
         submerged_mask = smoothstep(RIVER_WATER_Y + 0.06, RIVER_WATER_Y - 0.08, y);
-        feature_mask = clamp(max_f(max_f(fringe * 1.25, submerged_mask), max_f(outer_mud * 0.8, max_f(smoothstep(0.05, 0.85, mud_amt), pool_amt * 1.2))), 0.0, 1.0);
+        feature_mask = clamp(max_f(max_f(fringe * 1.25, submerged_mask), max_f(outer_mud * 0.8, max_f(0.82 * smoothstep(0.05, 0.85, mud_amt), pool_amt * 1.2))), 0.0, 1.0);
         bw = 1.0 - feature_mask;
         (
             position: (x: x, y: y, z: z),
@@ -1323,10 +1323,10 @@ fn mud_shoulder_depress(seed: int, x: float, z: float, mud_mask: int, apothem: f
 //   style 2: dep out (3.1, 4.9), dip 0.015, mud band (2.2, 3.6), amp 2.0, freq 0.50
 fn mud_shoulder_height(seed: int, x: float, z: float, mud_mask: int, style: int, apothem: float) -> float {
     base = dual_blob_height_variant(seed, x, z, 0, 0, apothem, 0);
-    dep_out0 = if style == 1 { 2.1 } else if style == 2 { 3.1 } else { 2.6 };
-    dep_out1 = if style == 1 { 3.5 } else if style == 2 { 4.9 } else { 4.2 };
-    dip = if style == 1 { 0.050 } else if style == 2 { 0.015 } else { 0.030 };
-    amp = if style == 1 { 2.4 } else if style == 2 { 1.4 } else { 1.8 };
+    dep_out0 = if style == 1 { 2.1 } else if style == 2 { 3.1 } else if style == 3 { 2.3 } else { 2.6 };
+    dep_out1 = if style == 1 { 3.5 } else if style == 2 { 4.9 } else if style == 3 { 4.8 } else { 4.2 };
+    dip = if style == 1 { 0.050 } else if style == 2 { 0.015 } else if style == 3 { 0.065 } else { 0.030 };
+    amp = if style == 1 { 2.4 } else if style == 2 { 1.4 } else if style == 3 { 3.4 } else { 1.8 };
     dep = mud_shoulder_depress(seed, x, z, mud_mask, apothem, dep_out0, dep_out1, amp);
     mud_patch = worley(seed + 61, x * 0.55 + 4.0, z * 0.55 - 2.0);
     // Pool dips vanish at the rim so the shared edge is exactly the
@@ -1386,7 +1386,7 @@ fn mud_shoulder_ground_top(seed: int, mud_mask: int, style: int, apothem: float)
         b_final = lerp(b_final, 0.27, fringe);
 
         submerged_mask = smoothstep(RIVER_WATER_Y + 0.06, RIVER_WATER_Y - 0.08, y);
-        feature_mask = clamp(max_f(max_f(fringe * 1.25, submerged_mask), max_f(smoothstep(0.05, 0.85, mud_amt), pool_amt * 1.2)), 0.0, 1.0);
+        feature_mask = clamp(max_f(max_f(fringe * 1.25, submerged_mask), max_f(0.82 * smoothstep(0.05, 0.85, mud_amt), pool_amt * 1.2)), 0.0, 1.0);
         bw = 1.0 - feature_mask;
         (
             position: (x: x, y: y, z: z),
