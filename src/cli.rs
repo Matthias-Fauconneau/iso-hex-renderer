@@ -127,6 +127,14 @@ pub struct CliConfig {
 	#[arg(long, value_name = "DIR")]
 	pub export_decals: Option<PathBuf>,
 
+	/// Export world-space maps (variant, classification, biome channels + cells.csv) into DIR and exit
+	#[arg(long, value_name = "DIR")]
+	pub export_world_map: Option<PathBuf>,
+
+	/// Hex radius for --export-world-map
+	#[arg(long, default_value_t = 32)]
+	pub world_map_radius: i32,
+
 	#[command(flatten)]
 	pub app: AppConfig,
 

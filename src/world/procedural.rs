@@ -611,6 +611,22 @@ fn bob_height_mirror(seed: u64, x: f64, z: f64, states: [u8; 6], bow: f64, apoth
 	y
 }
 
+/// One row of `--export-world-map` data: resolved tile, classification
+/// (see `ProceduralWorld::classify_hex`), and biome factors at the centre.
+#[derive(Debug, Clone)]
+pub struct WorldMapCell {
+	pub q: i32,
+	pub r: i32,
+	pub variant_index: usize,
+	pub yaw_index: usize,
+	pub classification: u8,
+	pub world_x: f32,
+	pub world_z: f32,
+	pub savanna: f32,
+	pub shelf: f32,
+	pub mud: f32,
+}
+
 /// Infinite, deterministic procedural mangrove world that generates hexes just-in-time
 /// as the camera pans or zooms out.
 pub struct ProceduralWorld {
@@ -667,6 +683,55 @@ impl ProceduralWorld {
 	pub fn params(&self) -> &ProceduralParams { &self.params }
 
 	pub fn cells(&self) -> &[HexCell] { &self.cells }
+
+	/// Per-hex classification code for the world-map export:
+	/// 0 land, 1 water, 2 estuary, 3 mouth, 4 river channel, 5 mudzone, 6 sabkha.
+	pub fn classify_hex(&mut self, q: i32, r: i32) -> u8 {
+		if self.is_water(q, r) {
+			1
+		} else if self.estuary_tiles.contains(&(q, r)) {
+			2
+		} else if self.mouth_tiles.contains(&(q, r)) {
+			3
+		} else if self.resolved_river_mask(q, r) != 0 {
+			4
+		} else if self.is_mudzone_hex(q, r) {
+			5
+		} else if self.is_sabkha_hex(q, r) {
+			6
+		} else {
+			0
+		}
+	}
+
+	/// Snapshot of resolved cells with classification and biome factors at
+	/// hex centres, for `--export-world-map` (scripts/trace_tile.py companion).
+	pub fn world_map_data(&mut self) -> Vec<WorldMapCell> {
+		let cells: Vec<(i32, i32, usize, usize, f32, f32)> = self
+			.cells
+			.iter()
+			.map(|c| (c.q, c.r, c.variant_index, c.yaw_index, c.world_pos[0], c.world_pos[2]))
+			.collect();
+		cells
+			.into_iter()
+			.map(|(q, r, variant_index, yaw_index, wx, wz)| {
+				let classification = self.classify_hex(q, r);
+				let field = self.sample_water_field(wx as f64, wz as f64);
+				WorldMapCell {
+					q,
+					r,
+					variant_index,
+					yaw_index,
+					classification,
+					world_x: wx,
+					world_z: wz,
+					savanna: self.biome_savanna_factor_from_field(wx as f64, wz as f64, field),
+					shelf: self.coastal_shelf_factor_from_field(wx as f64, wz as f64, field),
+					mud: self.mud_factor_from_field(wx as f64, wz as f64, field),
+				}
+			})
+			.collect()
+	}
 
 	/// Shared terrain elevation and channel factor `(elev, chan_factor)` for both `Strait` and `Archipelago`.
 	fn sample_water_field(&self, x: f64, z: f64) -> (f64, f64) {

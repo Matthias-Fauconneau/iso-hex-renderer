@@ -16,7 +16,7 @@ use app::App;
 use cli::CliConfig;
 use headless::run_headless;
 use world::{
-	DEFAULT_WORLD_PARAMS_PATH, DEFAULT_WORLD_RADIUS, build_river_grid, generate_mangrove_mud_decal_rgba, generate_seagrass_decal_rgba, generate_swale_decal_rgba, generate_turf_algae_decal_rgba, print_used_tiles,
+	DEFAULT_WORLD_PARAMS_PATH, DEFAULT_WORLD_RADIUS, ProceduralParams, ProceduralWorld, build_river_grid, export_world_map, generate_mangrove_mud_decal_rgba, generate_seagrass_decal_rgba, generate_swale_decal_rgba, generate_turf_algae_decal_rgba, print_used_tiles,
 };
 
 fn main() -> Result {
@@ -25,6 +25,20 @@ fn main() -> Result {
 	if cfg.list_tiles {
 		let cells = build_river_grid(DEFAULT_WORLD_RADIUS);
 		print_used_tiles(&cells);
+		return Ok(());
+	}
+
+	if let Some(ref out_dir) = cfg.export_world_map {
+		std::fs::create_dir_all(out_dir)?;
+		let mut params = ProceduralParams::load_or_default(Path::new(DEFAULT_WORLD_PARAMS_PATH));
+		if let Some(layout) = cfg.app.world_layout {
+			params.layout = layout;
+		}
+		let mut world = ProceduralWorld::with_params_and_align(params, 0.0);
+		world.extend_radius(cfg.world_map_radius);
+		let data = world.world_map_data();
+		export_world_map(&data, out_dir)?;
+		println!("Exported world map ({} cells, radius {}) to {}", data.len(), cfg.world_map_radius, out_dir.display());
 		return Ok(());
 	}
 
