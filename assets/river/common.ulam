@@ -1300,13 +1300,21 @@ fn mud_shoulder_depress(x: float, z: float, mud_mask: int, apothem: float, out0:
     max_f(max_f(d0, d1), max_f(max_f(d2, d3), max_f(d4, d5)))
 }
 
-fn mud_shoulder_height(seed: int, x: float, z: float, mud_mask: int, apothem: float) -> float {
+// Shoulder styles vary only interior swale width/depth and mud
+// boundary noise (rim profile stays canonical for every style):
+//   style 0: dep out (2.6, 4.2), dip 0.030, mud band (1.7, 2.9), amp 2.4, freq 0.32
+//   style 1: dep out (2.1, 3.5), dip 0.050, mud band (1.3, 2.3), amp 3.0, freq 0.22
+//   style 2: dep out (3.1, 4.9), dip 0.015, mud band (2.2, 3.6), amp 2.0, freq 0.50
+fn mud_shoulder_height(seed: int, x: float, z: float, mud_mask: int, style: int, apothem: float) -> float {
     base = dual_blob_height_variant(seed, x, z, 0, 0, apothem, 0);
-    dep = mud_shoulder_depress(x, z, mud_mask, apothem, 2.6, 4.2);
+    dep_out0 = if style == 1 { 2.1 } else if style == 2 { 3.1 } else { 2.6 };
+    dep_out1 = if style == 1 { 3.5 } else if style == 2 { 4.9 } else { 4.2 };
+    dip = if style == 1 { 0.050 } else if style == 2 { 0.015 } else { 0.030 };
+    dep = mud_shoulder_depress(x, z, mud_mask, apothem, dep_out0, dep_out1);
     mud_patch = worley(seed + 61, x * 0.55 + 4.0, z * 0.55 - 2.0);
     // Pool dips vanish at the rim so the shared edge is exactly the
     // canonical plateau (same window as estuary/mouth rim height).
-    plateau_y = MUD_RIM_PLATEAU - 0.030 * smoothstep(0.40, 0.90, mud_patch.d1) * (1.0 - mud_rim_w(x, z, mud_mask, apothem));
+    plateau_y = MUD_RIM_PLATEAU - dip * smoothstep(0.40, 0.90, mud_patch.d1) * (1.0 - mud_rim_w(x, z, mud_mask, apothem));
     lerp(base, plateau_y, dep)
 }
 
@@ -1314,36 +1322,40 @@ fn mud_shoulder_height(seed: int, x: float, z: float, mud_mask: int, apothem: fl
 // only across the canonical dry crest), with a noise-broken landward
 // boundary so the mud strip edge is organic rather than a straight
 // offset of the hex edge.
-fn mud_shoulder_edge_mud(x: float, z: float, e: int, apothem: float, n1: float, n2: float) -> float {
+fn mud_shoulder_edge_mud(x: float, z: float, e: int, apothem: float, n1: float, n2: float, amp: float, band0: float, band1: float) -> float {
     n = edge_normal(e);
     t = edge_tangent(e);
     s = x * n.x + z * n.z;
     u = x * t.x + z * t.z;
     d_in = apothem - s;
-    d_mud = d_in + n1 * 2.4 + n2 * 0.55;
-    mud_edge_along(u) * (1.0 - smoothstep(1.7, 2.9, d_mud))
+    d_mud = d_in + n1 * amp + n2 * 0.55;
+    mud_edge_along(u) * (1.0 - smoothstep(band0, band1, d_mud))
 }
 
-fn mud_shoulder_mud_window(seed: int, x: float, z: float, mud_mask: int, apothem: float) -> float {
-    w1 = worley(seed + 77, x * 0.32 + 1.3, z * 0.32 - 3.1);
+fn mud_shoulder_mud_window(seed: int, x: float, z: float, mud_mask: int, style: int, apothem: float) -> float {
+    freq = if style == 1 { 0.22 } else if style == 2 { 0.50 } else { 0.32 };
+    amp = if style == 1 { 3.0 } else if style == 2 { 2.0 } else { 2.4 };
+    band0 = if style == 1 { 1.3 } else if style == 2 { 2.2 } else { 1.7 };
+    band1 = if style == 1 { 2.3 } else if style == 2 { 3.6 } else { 2.9 };
+    w1 = worley(seed + 77, x * freq + 1.3, z * freq - 3.1);
     w2 = worley(seed + 78, x * 1.30 - 2.2, z * 1.30 + 0.6);
     n1 = w1.d1 - 0.5;
     n2 = w2.d1 - 0.5;
-    d0 = if has_bit(mud_mask, 0) { mud_shoulder_edge_mud(x, z, 0, apothem, n1, n2) } else { 0.0 };
-    d1 = if has_bit(mud_mask, 1) { mud_shoulder_edge_mud(x, z, 1, apothem, n1, n2) } else { 0.0 };
-    d2 = if has_bit(mud_mask, 2) { mud_shoulder_edge_mud(x, z, 2, apothem, n1, n2) } else { 0.0 };
-    d3 = if has_bit(mud_mask, 3) { mud_shoulder_edge_mud(x, z, 3, apothem, n1, n2) } else { 0.0 };
-    d4 = if has_bit(mud_mask, 4) { mud_shoulder_edge_mud(x, z, 4, apothem, n1, n2) } else { 0.0 };
-    d5 = if has_bit(mud_mask, 5) { mud_shoulder_edge_mud(x, z, 5, apothem, n1, n2) } else { 0.0 };
+    d0 = if has_bit(mud_mask, 0) { mud_shoulder_edge_mud(x, z, 0, apothem, n1, n2, amp, band0, band1) } else { 0.0 };
+    d1 = if has_bit(mud_mask, 1) { mud_shoulder_edge_mud(x, z, 1, apothem, n1, n2, amp, band0, band1) } else { 0.0 };
+    d2 = if has_bit(mud_mask, 2) { mud_shoulder_edge_mud(x, z, 2, apothem, n1, n2, amp, band0, band1) } else { 0.0 };
+    d3 = if has_bit(mud_mask, 3) { mud_shoulder_edge_mud(x, z, 3, apothem, n1, n2, amp, band0, band1) } else { 0.0 };
+    d4 = if has_bit(mud_mask, 4) { mud_shoulder_edge_mud(x, z, 4, apothem, n1, n2, amp, band0, band1) } else { 0.0 };
+    d5 = if has_bit(mud_mask, 5) { mud_shoulder_edge_mud(x, z, 5, apothem, n1, n2, amp, band0, band1) } else { 0.0 };
     max_f(max_f(d0, d1), max_f(max_f(d2, d3), max_f(d4, d5)))
 }
 
-fn mud_shoulder_ground_top(seed: int, mud_mask: int, apothem: float) -> Surface {
+fn mud_shoulder_ground_top(seed: int, mud_mask: int, style: int, apothem: float) -> Surface {
     gridmesh(res_u: 56, res_v: 56, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
         p = uv_to_hex(u, v, apothem);
         x = p.x;
         z = p.z;
-        y = mud_shoulder_height(seed, x, z, mud_mask, apothem);
+        y = mud_shoulder_height(seed, x, z, mud_mask, style, apothem);
         hn = hex_norm(x, z, apothem);
         rim_blend = smoothstep(0.55, 0.88, hn);
 
@@ -1373,7 +1385,7 @@ fn mud_shoulder_ground_top(seed: int, mud_mask: int, apothem: float) -> Surface 
 
         wy = RIVER_WATER_Y;
         mud_patch = worley(seed + 61, x * 0.55 + 4.0, z * 0.55 - 2.0);
-        mud_window = mud_shoulder_mud_window(seed, x, z, mud_mask, apothem);
+        mud_window = mud_shoulder_mud_window(seed, x, z, mud_mask, style, apothem);
         mud_amt = mud_window * 0.95 * (0.55 + 0.45 * smoothstep(0.25, 0.55, mud_patch.d1));
         r_final = lerp(r_final, 0.085, mud_amt * 0.90);
         g_final = lerp(g_final, 0.072, mud_amt * 0.90);
@@ -1402,12 +1414,12 @@ fn mud_shoulder_ground_top(seed: int, mud_mask: int, apothem: float) -> Surface 
     }) |> material(roughness: 0.86, metallic: 0.0, name: "receiver_ground")
 }
 
-fn build_mud_shoulder_tile(seed: int, mud_mask: int) -> Surface {
-    tile_seed = seed + mud_mask * 193 + 701;
+fn build_mud_shoulder_tile(seed: int, mud_mask: int, style: int) -> Surface {
+    tile_seed = seed + mud_mask * 193 + 701 + style * 791;
     apothem = APOTHEM;
     golden = 2.39996323;
 
-    ground = mud_shoulder_ground_top(seed: tile_seed, mud_mask: mud_mask, apothem: apothem);
+    ground = mud_shoulder_ground_top(seed: tile_seed, mud_mask: mud_mask, style: style, apothem: apothem);
 
     max_r = apothem * 0.95;
 
@@ -1418,7 +1430,7 @@ fn build_mud_shoulder_tile(seed: int, mud_mask: int) -> Surface {
         px = cos(ang) * dist;
         pz = sin(ang) * dist;
         hn = hex_norm(px, pz, apothem);
-        py = mud_shoulder_height(tile_seed, px, pz, mud_mask, apothem);
+        py = mud_shoulder_height(tile_seed, px, pz, mud_mask, style, apothem);
         patch = worley(tile_seed + 163, px * 0.34 - 0.9, pz * 0.34 + 2.1);
         if hn < 0.97 && py >= RIVER_WATER_Y + 0.07 && patch.d1 < 0.60 {
             yaw = rand(tile_seed, i, 161, 0) * 2.0 * pi;
@@ -1436,7 +1448,7 @@ fn build_mud_shoulder_tile(seed: int, mud_mask: int) -> Surface {
         px = cos(ang) * dist;
         pz = sin(ang) * dist;
         hn = hex_norm(px, pz, apothem);
-        py = mud_shoulder_height(tile_seed, px, pz, mud_mask, apothem);
+        py = mud_shoulder_height(tile_seed, px, pz, mud_mask, style, apothem);
         if hn < 0.97 && py >= GROUND_Y - 0.05 {
             yaw = rand(tile_seed, i, 222, 0) * 2.0 * pi;
             tus = tussock_savanna(seed: tile_seed, idx: i);
@@ -1453,7 +1465,7 @@ fn build_mud_shoulder_tile(seed: int, mud_mask: int) -> Surface {
         px = cos(ang) * dist;
         pz = sin(ang) * dist;
         hn = hex_norm(px, pz, apothem);
-        py = mud_shoulder_height(tile_seed, px, pz, mud_mask, apothem);
+        py = mud_shoulder_height(tile_seed, px, pz, mud_mask, style, apothem);
         patch = worley(tile_seed + 133, px * 0.30 + 0.7, pz * 0.30 - 1.1);
         if hn < 0.97 && py >= GROUND_Y - 0.06 && patch.d1 < 0.52 {
             yaw = rand(tile_seed, i, 131, 0) * 2.0 * pi;

@@ -1,0 +1,3 @@
+#!/usr/bin/env -S ulam ../dualblob/common.ulam common.ulam mud_shoulder_06_single_b.ulam
+// Mud shoulder 6: single mud edge, style 1 (narrow deep swale).
+fn main(seed: int) -> Surface = build_mud_shoulder_tile(seed: seed, mud_mask: 1, style: 1);

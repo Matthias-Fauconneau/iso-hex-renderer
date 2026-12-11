@@ -1,3 +1,3 @@
 #!/usr/bin/env -S ulam ../dualblob/common.ulam common.ulam mud_shoulder_03_opposite_pair.ulam
 // Mud shoulder mud_shoulder_03_opposite_pair: channel-facing land edge mask 9 (canonical at yaw 0).
-fn main(seed: int) -> Surface = build_mud_shoulder_tile(seed: seed, mud_mask: 9);
+fn main(seed: int) -> Surface = build_mud_shoulder_tile(seed: seed, mud_mask: 9, style: 0);
