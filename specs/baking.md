@@ -51,14 +51,14 @@ Non-tile feature overlays follow the same layout under a `features/` subdirector
 
 ## 5. Baker Invocation (`scripts/bake.fish` & `src/bin/baker.rs`)
 
-Always use `./scripts/bake.fish <assets/3d/tile.glb>` (which uses `target/release/baker` by default; pass `--baker` to override or `-n` for dry-run):
+Always use `./scripts/bake.fish <assets/3d/tile.glb>` (which uses `target/release/baker` by default; pass `--baker` to override, `--changed` to skip tiles newer than their inputs, or `--all` to rebuild every tile and feature):
 
 - **Views**: 6 orthographic camera yaws `0, 60, 120, 180, 240, 300` at `pitch = 45°`, `--resolution 512`, `--scale "1/2/6"` (plus `--tight-fit` for `features/` inputs).
 - **Prefitted render targets (`compute_ortho_fit`)**: Targets are prefitted before rendering (not post-cropped) at `[fit.width * ss, fit.height * ss]` (`ss = 1` for view passes, `ss = 2` for `sun_caster`) with a matching ortho frustum and integer `center_offset_px`. Non-`--tight-fit` passes pad to at least `±nom_half` (`±6.0` world units), expand only for overhanging geometry, and apply a `1e-3` px rounding tolerance before `.floor()` / `.ceil()` so rotation float rounding at `60°/120°/240°/300°` keeps non-overhanging tiles cleanly `512×512`.
 - **Lights (intra-tile shadows)**: 6 world-relative sun directions `0..300` at `sun_elev = 77°` (`90 - 13`, or `45°` for `debug_tile`). Each direction renders a `2048×2048` (`SHADOW_MAP_SIZE`) `D32_SFLOAT` light depth map; `{yaw}_shadow_{sun_rel}.ktx2` (`RenderMode::Shadow`) then renders directly at `fit.width × fit.height` (`512×512` nominal, `ss = 1`) sampling that light depth map (not 2K→512 downscaled).
 - **Sun-caster pass (`--sun-out`)**: `--sun-view 0,<sun_elev>` at `--sun-resolution 1024` across all 6 `sun_rel` tile rotations (`0..5`).
 - **Foliage pass (`--mode foliage`)**: Enabled automatically when `assets/impostors/<tile>.glb` (or `assets/impostors/features/<name>.glb`) exists, passing `--impostor <IMPOSTOR.GLB>`.
-- **Per-variant `height_scale` fit**: `--fit-world-y` derives the world-Y headroom from the model's maximum vertex Y (converted from `.glb` metres to engine units via `sqrt(3) * ortho_scale`) and writes it to `assets/baked/<tile>/height_scale` (`--height-scale-out`), so `height.ktx2` / `sun_caster.ktx2` are encoded with the tallest point just below `1.0` instead of a fixed `2.0`.
+- **Per-variant `height_scale` fit**: `--fit-world-y` (paired with `--height-scale-out <file>`) sets `height_scale = max(vertex_y_glb) * sqrt(3) * ortho_scale` plus a `1e-4` clamp margin, converting `.glb` metres to engine world-Y units, and writes it to `assets/baked/<tile>/height_scale`. `height.ktx2` / `sun_caster.ktx2` then encode `world_y_engine / height_scale` so the tallest point maps just below `1.0`. Because the step of an 8-bit channel is `height_scale / 255` engine units (1 engine unit ≈ 6.93 `.glb` m), the quantization step in `.glb` metres drops from ~54 mm at the old fixed `2.0` to ~0.12 mm (water), ~5.4 mm (land), and ~10 mm (slopes). Fitting is per variant, so editing geometry only requires rebaking that variant; `assets/baked/` is generated and git-ignored. `--world-y-scale` remains an explicit manual override and conflicts with `--fit-world-y`.
 - **Compression & mipmaps**: `--zstd` (Zstandard supercompression), `--mipmap --mipmap-count 7` for view passes:
   - `Albedo`: alpha-weighted 2×2 box RGB in linear space with coverage-preserving alpha scaling (7 mip levels).
   - `Normals` & `Shadow`: alpha-weighted 2×2 box (7 mip levels).
@@ -75,6 +75,7 @@ Always use `./scripts/bake.fish <assets/3d/tile.glb>` (which uses `target/releas
 | :--- | :--- | :--- |
 | `pitch` | Camera pitch in degrees (`45`) | Asserted uniform across all variants at runtime |
 | `sun_elev` | Sun elevation in degrees (`77`, or `45` for `debug_tile`) | Asserted uniform across variants and matching runtime sun |
+| `height_scale` | World-Y headroom in engine units used to encode/decode `height.ktx2` / `sun_caster.ktx2` (fitted per variant) | Asserted finite and `> 0` per variant; the shared `shadow_buffer` normalizes by the max across variants |
 | `{yaw}_meta.json` | `width`, `height`, `base_resolution`, `center_offset_px` | Used for orthographic sprite quad sizing/offsetting |
 | `sun_meta_{0..5}.json` | Same fields for each `sun_rel` (`sun_meta.json` is `sun_rel = 0` alias) | Used for sun-caster quad sizing/offsetting |
 
