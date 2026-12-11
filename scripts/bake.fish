@@ -1,5 +1,12 @@
 #!/usr/bin/env fish
-argparse 'a/all' 'f/features' 'c/changed' 'baker=' -- $argv; or exit $status
+argparse 'a/all' 'f/features' 'c/changed' 'q/quick' 'skip-assert' 'baker=' -- $argv; or exit $status
+# --quick: UltraFast KTX2 encode (iteration bakes). NOTE: .baked stamps do
+# not distinguish quick vs normal encodes — delete stamps (or touch the
+# baker) to force a normal-quality rebake afterwards.
+set -l quick_args
+if set -q _flag_quick[1]
+    set quick_args --quick-encode
+end
 
 set -l self_script (realpath (status -f))
 set -l root (realpath (dirname $self_script)/..)
@@ -104,13 +111,15 @@ function _is_up_to_date -a glb impostor_glb target baker_bin --no-scope-shadowin
     return 0
 end
 
-if not set -q _flag_features[1]
+if not set -q _flag_features[1]; and not set -q _flag_skip_assert[1]
+    set -l _assert_t0 (date +%s)
     set -l asset_tools_bin $root/target/release/asset-tools
     if test -x $asset_tools_bin
         run $asset_tools_bin assert-seamless $assets/3d
     else
         run cargo run --quiet --manifest-path $root/tools/Cargo.toml -- assert-seamless $assets/3d
     end
+    echo "assert-seamless 3d "(math (date +%s) - $_assert_t0)"s"
 end
 
 set -l view_args
@@ -122,6 +131,7 @@ set -l total (count $inputs)
 set -l idx 0
 set -l baked_count 0
 set -l skipped_count 0
+set -l bake_seconds 0
 
 for input in $inputs
     set idx (math $idx + 1)
@@ -159,6 +169,7 @@ for input in $inputs
     rm -f -- $target/.baked
 
     set baked_count (math $baked_count + 1)
+    set -l _tile_t0 (date +%s)
     echo "[$idx/$total] Baking $name..."
 
     # Right-handed world (+X East, +Y Up, +Z South): yaw=0 places camera/light at +Z (South), yaw=180 at -Z (North).
@@ -192,7 +203,7 @@ for input in $inputs
 
     run $baker_bin $glb --ortho $view_args $light_args \
         --mode albedo --mode normals --mode world-y --mode shadow --mode biome-mask $extra_modes \
-        $extra_args $fit_args \
+        $extra_args $fit_args $quick_args \
         --output $base.ktx2 --scale "1/2/$scale" --fit-world-y --height-scale-out $target/height_scale --resolution $res \
         --zstd --mipmap --mipmap-count 7 --mipmap-filter lanczos3 \
         --sun-view $sun --sun-resolution 1024 --sun-out $target
@@ -221,9 +232,12 @@ for input in $inputs
 
     touch $target/.baked
     rm -rf -- $tile_tmp
+    set -l _tile_secs (math (date +%s) - $_tile_t0)
+    set bake_seconds (math $bake_seconds + $_tile_secs)
+    echo "  baked $name in $_tile_secs"s
 end
 
 if test $total -gt 1
-    echo "Done: $baked_count baked, $skipped_count skipped."
+    echo "Done: $baked_count baked, $skipped_count skipped, $bake_seconds seconds baking."
 end
 

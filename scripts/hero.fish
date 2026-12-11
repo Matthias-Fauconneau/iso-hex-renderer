@@ -1,11 +1,15 @@
 #!/usr/bin/env fish
 # Single-tile rebuild: compile named tiles, then align -> assert -> optimize -> bake.
 # Unchanged tiles are skipped by optimize-3d (mtime) and bake --changed.
-# Usage: ./scripts/hero.fish [--skip-bake] [--render] <tile>...
+# Usage: ./scripts/hero.fish [--skip-bake] [--render] [--force] [--quick] <tile>...
 #   <tile> is a variant name (bab_08, db_03_half_plane, ...) or a .ulam path.
 #   --render additionally renders the worlds/mangrove.json preset wide to
 #   ~/.local/share/opencode/media/hero-<timestamp>.png (world.json restored).
-argparse 's/skip-bake' 'r/render' -- $argv; or exit $status
+argparse 's/skip-bake' 'r/render' 'f/force' 'q/quick' 'skip-assert' -- $argv; or exit $status
+set -l quick_args
+if set -q _flag_quick[1]
+    set quick_args --quick
+end
 
 set -l root (realpath (dirname (status filename))/..)
 cd $root; or exit 1
@@ -16,26 +20,81 @@ if not count $argv[1]
 end
 
 set -l names
+set -l jobs_cmds
 for input in $argv
     set -l name (string replace -r '\.(ulam|glb)$' '' (basename $input))
     set -a names $name
-    set -l t0 (date +%s)
+    set -l entry
+    set -l commons assets/dualblob/common.ulam
     if test -f assets/river/$name.ulam
-        ./ulam/target/release/ulam assets/dualblob/common.ulam assets/river/common.ulam assets/river/$name.ulam -o assets/source/$name.glb; or exit $status
+        set entry assets/river/$name.ulam
+        set -a commons assets/river/common.ulam
     else if test -f assets/dualblob/$name.ulam
-        ./ulam/target/release/ulam assets/dualblob/common.ulam assets/dualblob/$name.ulam -o assets/source/$name.glb; or exit $status
+        set entry assets/dualblob/$name.ulam
     else
         echo "Error: no assets/river/$name.ulam or assets/dualblob/$name.ulam" >&2
         exit 1
     end
-    echo "compiled $name in "(math (date +%s) - $t0)"s"
+    # Skip compile when the GLB is at least as new as the entry and both
+    # commons (e.g. tiles already rebuilt by an earlier hero subset run).
+    set -l up_to_date 0
+    if not set -q _flag_force[1]; and test -f assets/source/$name.glb
+        set -l glb_mtime (path mtime -- assets/source/$name.glb)
+        set up_to_date 1
+        for f in $entry $commons
+            if test $glb_mtime -lt (path mtime -- $f)
+                set up_to_date 0
+            end
+        end
+    end
+    if test $up_to_date -eq 1
+        echo "compile skipped (up to date) $name"
+        continue
+    end
+    set -a jobs_cmds "$name|$entry|"(string join "," $commons)
+end
+
+# Parallel compile (ulam compiles are independent single-threaded jobs;
+# batches of 8 measured ~6x faster than sequential on this machine).
+if test (count $jobs_cmds[1]) -gt 0
+    set -l t0 (date +%s)
+    set -l batch 0
+    for job in $jobs_cmds
+        set -l parts (string split "|" $job)
+        set -l jname $parts[1]
+        set -l jentry $parts[2]
+        set -l jcommons (string split , $parts[3])
+        ./ulam/target/release/ulam $jcommons $jentry -o assets/source/$jname.glb > /tmp/opencode/hero_ulam_$jname.log 2>&1 &
+        set batch (math $batch + 1)
+        if test $batch -ge 8
+            wait
+            set batch 0
+        end
+    end
+    wait
+    set -l failed 0
+    for job in $jobs_cmds
+        set -l parts (string split "|" $job)
+        if not test -f assets/source/$parts[1].glb
+            echo "Error: compile failed for $parts[1] (see /tmp/opencode/hero_ulam_$parts[1].log)" >&2
+            set failed 1
+        end
+    end
+    test $failed -eq 0; or exit 1
+    echo "compiled "(count $jobs_cmds)" tiles in "(math (date +%s) - $t0)"s (parallel x8)"
 end
 
 set -l t0 (date +%s)
 ./target/release/asset-tools align; or exit $status
 echo "align "(math (date +%s) - $t0)"s"
 
-./target/release/asset-tools assert-seamless assets/source; or exit $status
+if set -q _flag_skip_assert[1]
+    echo "assert-seamless source SKIPPED (--skip-assert)"
+else
+    set -l _assert_t0 (date +%s)
+    ./target/release/asset-tools assert-seamless assets/source; or exit $status
+    echo "assert-seamless source "(math (date +%s) - $_assert_t0)"s"
+end
 
 set -l t0 (date +%s)
 ./target/release/asset-tools optimize-3d; or exit $status
@@ -48,7 +107,11 @@ if not set -q _flag_skip_bake[1]
         set -a glbs assets/3d/$name.glb
     end
     set -l t0 (date +%s)
-    ./scripts/bake.fish --changed $glbs; or exit $status
+    set -l skip_assert_args
+    if set -q _flag_skip_assert[1]
+        set skip_assert_args --skip-assert
+    end
+    ./scripts/bake.fish --changed $quick_args $skip_assert_args $glbs; or exit $status
     echo "bake "(math (date +%s) - $t0)"s"
 end
 
