@@ -175,7 +175,9 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     return pow(clamped, vec3<f32>(1.0 / 2.2));
 }
 
-fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight: f32) -> vec3<f32> {
+const WATER_LEVEL: f32 = 0.49 * sqrt(3.0) / 12.0;
+
+fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight: f32, world_y: f32) -> vec3<f32> {
     if (biome_weight <= 0.001) {
         return albedo_rgb;
     }
@@ -188,7 +190,7 @@ fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight:
     // World-space mud channel (B): tint follows river-network distance,
     // independent of tile edges; gated by biome_weight so features/beds keep albedo.
     let mud_t = textureSampleLevel(textures[u.biome_map_tex_id], linear_sampler, biome_uv, 0.0).b;
-    let mud_w = mud_t * clamp(biome_weight * 2.5, 0.0, 1.0) * 0.6;
+    let mud_w = mud_t * clamp(biome_weight * 2.5, 0.0, 1.0) * 0.7 * smoothstep(WATER_LEVEL - 0.01, WATER_LEVEL + 0.015, world_y);
     return mix(shaded_rgb, vec3<f32>(0.085, 0.072, 0.058), mud_w);
 }
 
@@ -202,7 +204,7 @@ fn shade_projected_texel(p: ProjectedTexel) -> vec3<f32> {
     // Feature variants (index >= FEATURE_VARIANT_START = 151) keep their baked albedo.
     var base_rgb = p.albedo.rgb;
     if ((tile.variant_yaw >> 8u) < 151u) {
-        base_rgb = apply_biome_shading(base_rgb, unrot_xz, biome_weight);
+        base_rgb = apply_biome_shading(base_rgb, unrot_xz, biome_weight, tile.world_pos.y + p.local_y);
     }
     var lit_rgb = base_rgb;
     if (u.lighting_mode != 0u) {

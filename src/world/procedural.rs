@@ -956,9 +956,9 @@ impl ProceduralWorld {
 		}
 		let thr = self.params.water_elev_threshold;
 		let elev = field.0;
-		let gate = smoothstep_f64(thr - 0.35, thr - 0.05, elev) * (1. - smoothstep_f64(thr + 0.30, thr + 0.60, elev));
+		let gate = smoothstep_f64(thr - 0.35, thr - 0.05, elev) * (1. - smoothstep_f64(thr + 0.18, thr + 0.42, elev));
 		let n = (fbm2(x * 0.33 + 7.7, z * 0.33 - 3.9, self.params.seed ^ 0xB10E, 2) * 0.5 + 0.5).clamp(0., 1.);
-		let mud = (1. - smoothstep_f64(0.1, 0.25, d2min.sqrt())) * gate * (0.65 + 0.35 * n);
+		let mud = (1. - smoothstep_f64(0.15, 0.55, d2min.sqrt())) * gate * (0.45 + 0.55 * n);
 		// Bed factor: below-waterline proximity to any river segment, so
 		// river/sea beds tint via the biome map (bw can stay 1.0 there).
 		let bed_gate = 1. - smoothstep_f64(thr - 0.30, thr + 0.02, elev);
@@ -968,10 +968,14 @@ impl ProceduralWorld {
 
 	fn rebuild_mud_segments(&mut self) {
 		self.mud_segments.clear();
+		// Via rim midpoints: tint bands follow the actual Bezier endpoints
+		// (tilted crossings) instead of centre-to-centre chords.
 		let push_seg = |segs: &mut Vec<(f64, f64, f64, f64)>, a: (i32, i32), b: (i32, i32)| {
 			let (ax, az) = hex_center_f64(a.0, a.1);
 			let (bx, bz) = hex_center_f64(b.0, b.1);
-			segs.push((ax, az, bx, bz));
+			let (mx, mz) = ((ax + bx) * 0.5, (az + bz) * 0.5);
+			segs.push((ax, az, mx, mz));
+			segs.push((mx, mz, bx, bz));
 		};
 		// All river tiles (estuary subset included): bank mud tint and the
 		// below-waterline bed factor follow the whole river network.
