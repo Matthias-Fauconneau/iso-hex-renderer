@@ -496,7 +496,7 @@ fn bob_ch_ws_mirror(st: u8) -> f64 {
 	if st == 3 { 1.0 } else { 1.8 }
 }
 
-fn bob_channel_y_mirror(x: f64, z: f64, states: [u8; 6], apothem: f64) -> f64 {
+fn bob_channel_y_mirror(x: f64, z: f64, states: [u8; 6], apothem: f64, bow: f64) -> f64 {
 	let ch: Vec<usize> = (0..6).filter(|&e| states[e] == 3 || states[e] == 4).collect();
 	if ch.len() == 2 {
 		let (ea, eb) = (ch[0], ch[1]);
@@ -509,11 +509,15 @@ fn bob_channel_y_mirror(x: f64, z: f64, states: [u8; 6], apothem: f64) -> f64 {
 		let tl = apothem * 0.72;
 		let p1 = (p0.0 - uax * tl, p0.1 - uaz * tl);
 		let p2 = (p3.0 - ubx * tl, p3.1 - ubz * tl);
+		let (chx, chz) = (p3.0 - p0.0, p3.1 - p0.1);
+		let clen = (chx * chx + chz * chz).sqrt();
+		let (perpx, perpz) = (-chz / clen, chx / clen);
 		let bez = |t: f64| {
 			let mt = 1. - t;
+			let off = bow * (std::f64::consts::PI * t).sin().powi(2);
 			(
-				mt * mt * mt * p0.0 + 3. * mt * mt * t * p1.0 + 3. * mt * t * t * p2.0 + t * t * t * p3.0,
-				mt * mt * mt * p0.1 + 3. * mt * mt * t * p1.1 + 3. * mt * t * t * p2.1 + t * t * t * p3.1,
+				mt * mt * mt * p0.0 + 3. * mt * mt * t * p1.0 + 3. * mt * t * t * p2.0 + t * t * t * p3.0 + perpx * off,
+				mt * mt * mt * p0.1 + 3. * mt * mt * t * p1.1 + 3. * mt * t * t * p2.1 + t * t * t * p3.1 + perpz * off,
 			)
 		};
 		let mut best = (f64::INFINITY, 0f64);
@@ -577,17 +581,18 @@ fn bob_carve_w_mirror(x: f64, z: f64, states: [u8; 6], apothem: f64) -> f64 {
 }
 
 /// Mirror of `bob_height` in `assets/river/common.ulam`.
-fn bob_height_mirror(seed: u64, x: f64, z: f64, states: [u8; 6], apothem: f64) -> f64 {
+fn bob_height_mirror(seed: u64, x: f64, z: f64, states: [u8; 6], bow: f64, apothem: f64) -> f64 {
 	let mut y = dual_blob_height(seed, x, z, bob_s_mask_mirror(states), bob_v_mask_mirror(states), apothem);
 	let interior = (0..6).map(|e| bob_level_mirror(states[e])).fold(f64::INFINITY, f64::min);
-	let hn = hex_norm(x, z, apothem);
-	let iw = 1. - smoothstep_f64(0.78, 0.92, hn);
+	let d_close = apothem - (0..6).map(|e| { let (nx, nz) = river_edge_normal(e); x * nx + z * nz }).fold(f64::NEG_INFINITY, f64::max);
+	// Mirror of common.ulam: fade completes before rim-field fade (1.2-2.2).
+	let iw = smoothstep_f64(0.3, 1.0, d_close);
 	let interior_f = if iw <= 0. { 999. } else { lerp(GLB_GROUND_Y, interior, iw) };
 	y = y.min(interior_f);
 	for e in 0..6 {
 		y = y.min(bob_rim_field_mirror(x, z, e, states, apothem));
 	}
-	let mut y = y.min(lerp(GLB_GROUND_Y, bob_channel_y_mirror(x, z, states, apothem), bob_carve_w_mirror(x, z, states, apothem)));
+	let mut y = y.min(lerp(GLB_GROUND_Y, bob_channel_y_mirror(x, z, states, apothem, bow), bob_carve_w_mirror(x, z, states, apothem)));
 	for e in 0..6 {
 		let st = states[e];
 		if st == 1 || st == 2 {
@@ -599,7 +604,7 @@ fn bob_height_mirror(seed: u64, x: f64, z: f64, states: [u8; 6], apothem: f64) -
 			let lev_next = bob_level_mirror(states[(e + 1) % 6]);
 			let corner = if u < 0. { lev.max(lev_prev) } else { lev.max(lev_next) };
 			let target = lerp(lev, corner, smoothstep_f64(2.2, 3.3, u.abs()));
-			let ow = smoothstep_f64(0.78, 0.92, hn) * (1. - smoothstep_f64(2.2, 3.3, u.abs()));
+			let ow = smoothstep_f64(0.78, 0.92, hex_norm(x, z, apothem)) * (1. - smoothstep_f64(2.2, 3.3, u.abs()));
 			y = lerp(y, target, ow);
 		}
 	}
@@ -1399,7 +1404,8 @@ impl ProceduralWorld {
 				if mudzone && n_mud { 2 } else if mudzone || n_mud || sabkha || n_sab { 1 } else { 0 }
 			};
 		}
-		if let Some(res) = resolve_bab_variant(states) {
+		let roll = (hash_2d(q, r, self.params.seed ^ 0xBAB5) % 100) as u8;
+		if let Some(res) = resolve_bab_variant(states, roll) {
 			return Some(res);
 		}
 		// Hard zones (channel/estuary/mouth/mudzone) always resolve (tiered
@@ -1593,7 +1599,7 @@ impl ProceduralWorld {
 	}
 
 	fn bab_surface_glb_y(&self, q: i32, r: i32, variant_index: usize, yaw_index: usize, wx: f64, wz: f64) -> f64 {
-		let canon = CANONICAL_BAB_SPECS[variant_index - BAB_VARIANT_START].1;
+		let (_, canon, bow) = CANONICAL_BAB_SPECS[variant_index - BAB_VARIANT_START];
 		// 47 is ulam's default `seed`; bab tile_seed = seed + s0*31 + s1*37 + s2*41 + s3*43 + s4*47 + s5*53 + 1103.
 		let tile_seed = 47
 			+ canon[0] as u64 * 31
@@ -1604,7 +1610,7 @@ impl ProceduralWorld {
 			+ canon[5] as u64 * 53
 			+ 1103;
 		let (lx, lz) = tile_local_glb(q, r, yaw_index, wx, wz);
-		bob_height_mirror(tile_seed, lx, lz, canon, GLB_APOTHEM)
+		bob_height_mirror(tile_seed, lx, lz, canon, bow as f64, GLB_APOTHEM)
 	}
 
 	fn valid_mangrove_candidate(&mut self, gx: i32, gz: i32) -> Option<(f64, f64, u64, f64)> {
@@ -2099,7 +2105,7 @@ mod tests {
 
 		let mangroves: Vec<&HexCell> = world.cells().iter().filter(|c| (MANGROVE_FEATURE_START..MANGROVE_FEATURE_START + MANGROVE_FEATURE_COUNT).contains(&c.variant_index)).collect();
 		assert!(!mangroves.is_empty(), "expected mangrove trees in procedural world");
-		let bab_has = |v: usize, st: u8| (71..=130).contains(&v) && CANONICAL_BAB_SPECS[v - 71].1.iter().any(|&x| x == st);
+		let bab_has = |v: usize, st: u8| (71..=134).contains(&v) && CANONICAL_BAB_SPECS[v - 71].1.iter().any(|&x| x == st);
 		let mouth_mangroves = mangroves.iter().filter(|c| bab_has(terrain[&(c.q, c.r)], 4) && bab_has(terrain[&(c.q, c.r)], 5)).count();
 		assert!(mouth_mangroves > 0, "expected mangrove features on river-mouth mud banks (mouth={mouth_mangroves}, total={})", mangroves.len());
 		let river_mangroves = mangroves.iter().filter(|c| bab_has(terrain[&(c.q, c.r)], 4) && !bab_has(terrain[&(c.q, c.r)], 5)).count();
@@ -2110,7 +2116,7 @@ mod tests {
 		let min_mangrove_d2 = (world.params().mangrove_min_dist as f32 - 1e-4).powi(2);
 		for (i, a) in mangroves.iter().enumerate() {
 			let v = terrain[&(a.q, a.r)];
-			assert!((2..=70).contains(&v) || (71..=130).contains(&v), "mangrove on non-shoreline hex ({}, {}) variant {}", a.q, a.r, v);
+			assert!((2..=70).contains(&v) || (71..=134).contains(&v), "mangrove on non-shoreline hex ({}, {}) variant {}", a.q, a.r, v);
 			assert_eq!(world_to_nearest_hex(a.world_pos[0] as f64, a.world_pos[2] as f64), (a.q, a.r), "mangrove world_pos does not map to owning hex ({}, {})", a.q, a.r);
 			for b in &mangroves[i + 1..] {
 				let dx = a.world_pos[0] - b.world_pos[0];
@@ -2126,11 +2132,11 @@ mod tests {
 		// bab_20 open estuary water (engine states [4,4,4,2,4,4]): center sits on the W bed.
 		let states20 = [4u8, 4, 4, 2, 4, 4];
 		let seed20 = 47 + 4 * 31 + 4 * 37 + 4 * 41 + 2 * 43 + 4 * 47 + 4 * 53 + 1103;
-		let y = bob_height_mirror(seed20, 0.0, 0.0, states20, GLB_APOTHEM);
+		let y = bob_height_mirror(seed20, 0.0, 0.0, states20, 0.0, GLB_APOTHEM);
 		assert!((y - (-0.18)).abs() < 0.03, "open water bed {y} != -0.18");
 		// bab_04 all-M interior sits at mudflat level.
 		let seed4 = 47 + 2 * (31 + 37 + 41 + 43 + 47 + 53) + 1103;
-		let y4 = bob_height_mirror(seed4, 0.0, 0.0, [2, 2, 2, 2, 2, 2], GLB_APOTHEM);
+		let y4 = bob_height_mirror(seed4, 0.0, 0.0, [2, 2, 2, 2, 2, 2], 0.0, GLB_APOTHEM);
 		assert!(y4 > 0.04 && y4 < 0.22, "mudflat interior {y4}");
 	}
 
@@ -2244,8 +2250,8 @@ mod tests {
 
 		assert_eq!(validate_connectivity(world.cells()), Ok(()));
 
-		let is_inland_river = |v: usize| (71..=130).contains(&v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && !tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
-		let is_mouth = |v: usize| (71..=130).contains(&v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
+		let is_inland_river = |v: usize| (71..=134).contains(&v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && !tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
+		let is_mouth = |v: usize| (71..=134).contains(&v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
 
 		let terrain: HashMap<(i32, i32), HexCell> = world.cells().iter().filter(|c| c.variant_index < FEATURE_VARIANT_START).map(|c| ((c.q, c.r), c.clone())).collect();
 
@@ -2319,8 +2325,8 @@ mod tests {
 			let mut world = ProceduralWorld::with_params(params);
 			world.extend_radius(30);
 
-			let is_inland_river = |v: usize| (71..=130).contains(&v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && !tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
-			let is_mouth = |v: usize| (71..=130).contains(&v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
+			let is_inland_river = |v: usize| (71..=134).contains(&v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && !tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
+			let is_mouth = |v: usize| (71..=134).contains(&v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
 			let terrain: HashMap<(i32, i32), HexCell> = world.cells().iter().filter(|c| c.variant_index < FEATURE_VARIANT_START).map(|c| ((c.q, c.r), c.clone())).collect();
 
 			for (&coord, cell) in &terrain {

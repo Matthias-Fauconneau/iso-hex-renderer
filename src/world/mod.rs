@@ -222,67 +222,71 @@ pub fn resolve_dual_blob_variant(edge_mask: u8, vert_mask: u8, full_land_pick: u
 
 /// Canonical `(variant_index, engine-order edge states)` for Bab-el-Mandeb
 /// tiles at yaw = 0 (states: 0=L, 1=K, 2=M, 3=N, 4=W, 5=S in engine e0..e5 order).
-pub const CANONICAL_BAB_SPECS: [(usize, [u8; 6]); BAB_VARIANT_COUNT] = [
-	(71, [4, 2, 0, 3, 2, 2]), // bab_01 spec MWMLNM
-	(72, [2, 2, 4, 3, 2, 0]), // bab_02 spec LMMWNM
-	(73, [4, 2, 2, 3, 2, 2]), // bab_03 spec MWMMNM
-	(74, [4, 2, 2, 3, 1, 1]), // bab_25 spec KWMMNK
-	(75, [1, 3, 2, 2, 4, 1]), // bab_25m spec KKNMMW
-	(76, [4, 4, 2, 3, 2, 2]), // bab_31 spec MWWMNM
-	(77, [2, 2, 2, 2, 2, 2]), // bab_04 spec MMMMMM
-	(78, [4, 2, 1, 3, 2, 2]), // bab_05 spec MWMKNM
-	(79, [4, 4, 0, 3, 2, 2]), // bab_06 spec MWWLNM
-	(80, [2, 2, 4, 3, 2, 1]), // bab_23 spec KMMWNM
-	(81, [1, 1, 2, 2, 2, 1]), // bab_07 spec KKKMMM
-	(82, [2, 2, 2, 1, 1, 1]), // bab_07m spec KMMMKK
-	(83, [1, 1, 1, 2, 0, 2]), // bab_08 spec MKKKML
-	(84, [0, 0, 2, 2, 2, 0]), // bab_09 spec LLLMMM
-	(85, [0, 2, 2, 2, 2, 0]), // bab_10 spec LLMMMM
-	(86, [2, 2, 2, 2, 0, 0]), // bab_10m spec LMMMML
-	(87, [2, 2, 1, 2, 2, 1]), // bab_19 spec KMMKMM
-	(88, [2, 2, 1, 2, 2, 1]), // bab_19m spec KMMKMM
-	(89, [2, 0, 2, 2, 0, 0]), // bab_27 spec LMLMML
-	(90, [2, 1, 1, 0, 0, 2]), // bab_30 spec MMKKLL
-	(91, [0, 2, 2, 1, 0, 1]), // bab_32 spec KLMMKL
-	(92, [4, 2, 0, 4, 2, 2]), // bab_11 spec MWMLWM
-	(93, [2, 4, 0, 2, 4, 2]), // bab_11m spec MMWLMW
-	(94, [2, 2, 4, 4, 2, 0]), // bab_12 spec LMMWWM
-	(95, [2, 4, 4, 2, 2, 0]), // bab_12m spec LMWWMM
-	(96, [2, 4, 4, 0, 2, 2]), // bab_13 spec MMWWLM
-	(97, [4, 2, 2, 3, 2, 2]), // bab_14 spec MWMMNM
-	(98, [4, 2, 4, 2, 4, 4]), // bab_15 spec WWMWMW
-	(99, [4, 4, 4, 2, 4, 4]), // bab_20 spec WWWWMW
-	(100, [4, 2, 4, 4, 4, 4]), // bab_20m spec WWMWWW
-	(101, [0, 2, 5, 4, 2, 0]), // bab_22 spec LLMSWM
-	(102, [2, 4, 5, 2, 0, 0]), // bab_22m spec LMWSML
-	(103, [2, 4, 4, 2, 4, 4]), // bab_26 spec WMWWMW
-	(104, [4, 2, 4, 4, 2, 4]), // bab_26m spec WWMWWM
-	(105, [4, 5, 5, 2, 1, 2]), // bab_16 spec MWSSMK
-	(106, [1, 2, 5, 5, 4, 2]), // bab_16m spec MKMSSW
-	(107, [2, 5, 5, 2, 0, 2]), // bab_17 spec MMSSML
-	(108, [2, 5, 5, 2, 2, 1]), // bab_18 spec KMSSMM
-	(109, [2, 2, 5, 5, 2, 1]), // bab_18m spec KMMSSM
-	(110, [5, 5, 0, 0, 2, 2]), // bab_21 spec MSSLLM
-	(111, [2, 0, 0, 5, 5, 2]), // bab_21m spec MMLLSS
-	(112, [4, 5, 5, 4, 2, 2]), // bab_24 spec MWSSWM
-	(113, [2, 4, 5, 5, 4, 2]), // bab_24m spec MMWSSW
-	(114, [5, 5, 2, 2, 0, 0]), // bab_28 spec LSSMML
-	(115, [5, 5, 4, 2, 2, 1]), // bab_33 spec KSSWMM
-	(116, [2, 2, 4, 5, 5, 1]), // bab_33m spec KMMWSS
-	(117, [5, 2, 0, 5, 2, 0]), // bab_34 spec LSMLSM
-	(118, [2, 5, 0, 2, 5, 0]), // bab_34m spec LMSLMS
-	(119, [0, 2, 5, 2, 0, 4]), // bab_35 spec WLMSML
-	(120, [2, 2, 2, 3, 2, 2]), // bab_36 single N (engine e3)
-	(121, [2, 2, 2, 4, 2, 2]), // bab_37 single W (engine e3)
-	(122, [3, 3, 3, 2, 2, 2]), // bab_38 triple N (engine e0,e1,e2)
-	(123, [5, 5, 2, 4, 2, 2]), // bab_39 bay mouth pair-sea (engine e0,e1=S; e3=W)
-	(124, [5, 5, 2, 4, 2, 5]), // bab_40 bay mouth triple-sea (engine e0,e1,e5=S; e3=W)
-	(125, [4, 2, 4, 2, 2, 2]), // bab_41 120deg estuary bend (engine e0,e2=W)
-	(126, [3, 2, 3, 2, 2, 2]), // bab_42 120deg wadi bend (engine e0,e2=N)
-	(127, [2, 2, 5, 2, 2, 2]), // bab_43 single-sea mudflat coast (engine e2=S)
-	(128, [1, 1, 5, 1, 1, 1]), // bab_44 single-sea sabkha coast (engine e2=S)
-	(129, [3, 2, 3, 2, 3, 2]), // bab_45 alternating triple confluence (engine e0,e2,e4=N)
-	(130, [2, 2, 5, 5, 5, 2]), // bab_46 triple-sea mudflat bay corner (engine e2,e3,e4=S)
+pub const CANONICAL_BAB_SPECS: [(usize, [u8; 6], f32); BAB_VARIANT_COUNT] = [
+	(71, [4, 2, 0, 3, 2, 2], 0.0), // bab_01 spec MWMLNM
+	(72, [2, 2, 4, 3, 2, 0], 0.0), // bab_02 spec LMMWNM
+	(73, [4, 2, 2, 3, 2, 2], 0.0), // bab_03 spec MWMMNM
+	(74, [4, 2, 2, 3, 1, 1], 0.0), // bab_25 spec KWMMNK
+	(75, [1, 3, 2, 2, 4, 1], 0.0), // bab_25m spec KKNMMW
+	(76, [4, 4, 2, 3, 2, 2], 0.0), // bab_31 spec MWWMNM
+	(77, [2, 2, 2, 2, 2, 2], 0.0), // bab_04 spec MMMMMM
+	(78, [4, 2, 1, 3, 2, 2], 0.0), // bab_05 spec MWMKNM
+	(79, [4, 4, 0, 3, 2, 2], 0.0), // bab_06 spec MWWLNM
+	(80, [2, 2, 4, 3, 2, 1], 0.0), // bab_23 spec KMMWNM
+	(81, [1, 1, 2, 2, 2, 1], 0.0), // bab_07 spec KKKMMM
+	(82, [2, 2, 2, 1, 1, 1], 0.0), // bab_07m spec KMMMKK
+	(83, [1, 1, 1, 2, 0, 2], 0.0), // bab_08 spec MKKKML
+	(84, [0, 0, 2, 2, 2, 0], 0.0), // bab_09 spec LLLMMM
+	(85, [0, 2, 2, 2, 2, 0], 0.0), // bab_10 spec LLMMMM
+	(86, [2, 2, 2, 2, 0, 0], 0.0), // bab_10m spec LMMMML
+	(87, [2, 2, 1, 2, 2, 1], 0.0), // bab_19 spec KMMKMM
+	(88, [2, 2, 1, 2, 2, 1], 0.0), // bab_19m spec KMMKMM
+	(89, [2, 0, 2, 2, 0, 0], 0.0), // bab_27 spec LMLMML
+	(90, [2, 1, 1, 0, 0, 2], 0.0), // bab_30 spec MMKKLL
+	(91, [0, 2, 2, 1, 0, 1], 0.0), // bab_32 spec KLMMKL
+	(92, [4, 2, 0, 4, 2, 2], 0.0), // bab_11 spec MWMLWM
+	(93, [2, 4, 0, 2, 4, 2], 0.0), // bab_11m spec MMWLMW
+	(94, [2, 2, 4, 4, 2, 0], 0.0), // bab_12 spec LMMWWM
+	(95, [2, 4, 4, 2, 2, 0], 0.0), // bab_12m spec LMWWMM
+	(96, [2, 4, 4, 0, 2, 2], 0.0), // bab_13 spec MMWWLM
+	(97, [4, 2, 2, 3, 2, 2], 0.0), // bab_14 spec MWMMNM
+	(98, [4, 2, 4, 2, 4, 4], 0.0), // bab_15 spec WWMWMW
+	(99, [4, 4, 4, 2, 4, 4], 0.0), // bab_20 spec WWWWMW
+	(100, [4, 2, 4, 4, 4, 4], 0.0), // bab_20m spec WWMWWW
+	(101, [0, 2, 5, 4, 2, 0], 0.0), // bab_22 spec LLMSWM
+	(102, [2, 4, 5, 2, 0, 0], 0.0), // bab_22m spec LMWSML
+	(103, [2, 4, 4, 2, 4, 4], 0.0), // bab_26 spec WMWWMW
+	(104, [4, 2, 4, 4, 2, 4], 0.0), // bab_26m spec WWMWWM
+	(105, [4, 5, 5, 2, 1, 2], 0.0), // bab_16 spec MWSSMK
+	(106, [1, 2, 5, 5, 4, 2], 0.0), // bab_16m spec MKMSSW
+	(107, [2, 5, 5, 2, 0, 2], 0.0), // bab_17 spec MMSSML
+	(108, [2, 5, 5, 2, 2, 1], 0.0), // bab_18 spec KMSSMM
+	(109, [2, 2, 5, 5, 2, 1], 0.0), // bab_18m spec KMMSSM
+	(110, [5, 5, 0, 0, 2, 2], 0.0), // bab_21 spec MSSLLM
+	(111, [2, 0, 0, 5, 5, 2], 0.0), // bab_21m spec MMLLSS
+	(112, [4, 5, 5, 4, 2, 2], 0.0), // bab_24 spec MWSSWM
+	(113, [2, 4, 5, 5, 4, 2], 0.0), // bab_24m spec MMWSSW
+	(114, [5, 5, 2, 2, 0, 0], 0.0), // bab_28 spec LSSMML
+	(115, [5, 5, 4, 2, 2, 1], 0.0), // bab_33 spec KSSWMM
+	(116, [2, 2, 4, 5, 5, 1], 0.0), // bab_33m spec KMMWSS
+	(117, [5, 2, 0, 5, 2, 0], 0.0), // bab_34 spec LSMLSM
+	(118, [2, 5, 0, 2, 5, 0], 0.0), // bab_34m spec LMSLMS
+	(119, [0, 2, 5, 2, 0, 4], 0.0), // bab_35 spec WLMSML
+	(120, [2, 2, 2, 3, 2, 2], 0.0), // bab_36 single N (engine e3)
+	(121, [2, 2, 2, 4, 2, 2], 0.0), // bab_37 single W (engine e3)
+	(122, [3, 3, 3, 2, 2, 2], 0.0), // bab_38 triple N (engine e0,e1,e2)
+	(123, [5, 5, 2, 4, 2, 2], 0.0), // bab_39 bay mouth pair-sea (engine e0,e1=S; e3=W)
+	(124, [5, 5, 2, 4, 2, 5], 0.0), // bab_40 bay mouth triple-sea (engine e0,e1,e5=S; e3=W)
+	(125, [4, 2, 4, 2, 2, 2], 0.0), // bab_41 120deg estuary bend (engine e0,e2=W)
+	(126, [3, 2, 3, 2, 2, 2], 0.0), // bab_42 120deg wadi bend (engine e0,e2=N)
+	(127, [2, 2, 5, 2, 2, 2], 0.0), // bab_43 single-sea mudflat coast (engine e2=S)
+	(128, [1, 1, 5, 1, 1, 1], 0.0), // bab_44 single-sea sabkha coast (engine e2=S)
+	(129, [3, 2, 3, 2, 3, 2], 0.0), // bab_45 alternating triple confluence (engine e0,e2,e4=N)
+	(130, [2, 2, 5, 5, 5, 2], 0.0), // bab_46 triple-sea mudflat bay corner (engine e2,e3,e4=S)
+	(131, [4, 2, 0, 3, 2, 2], 1.2), // bab_47 straight estuary pair, bowed +
+	(132, [4, 2, 0, 3, 2, 2], -1.2), // bab_48 straight estuary pair, bowed -
+	(133, [4, 2, 2, 3, 2, 2], 1.2), // bab_49 straight wadi pair, bowed +
+	(134, [4, 2, 2, 3, 2, 2], -1.2), // bab_50 straight wadi pair, bowed -
 ];
 
 /// Rotate canonical bab edge states by `yaw` steps (state at canonical edge e lands at e+yaw).
@@ -295,15 +299,20 @@ pub fn bab_rotate_states(canon: [u8; 6], yaw: usize) -> [u8; 6] {
 }
 
 /// Exact dihedral match of derived edge states against the bab table.
-pub fn resolve_bab_variant(states: [u8; 6]) -> Option<(usize, usize)> {
-	for &(variant_index, canon) in &CANONICAL_BAB_SPECS {
+pub fn resolve_bab_variant(states: [u8; 6], roll: u8) -> Option<(usize, usize)> {
+	let mut matches: Vec<(usize, usize)> = Vec::new();
+	for &(variant_index, canon, _) in &CANONICAL_BAB_SPECS {
 		for yaw_index in 0..6 {
 			if bab_rotate_states(canon, yaw_index) == states {
-				return Some((variant_index, yaw_index));
+				matches.push((variant_index, yaw_index));
 			}
 		}
 	}
-	None
+	if matches.is_empty() {
+		None
+	} else {
+		Some(matches[roll as usize % matches.len()])
+	}
 }
 
 fn bab_state_cost(a: u8, b: u8) -> u32 {
@@ -341,7 +350,7 @@ pub fn resolve_bab_fallback(states: [u8; 6]) -> (usize, usize) {
 	let (target_s, target_c) = (s_mask(&states), c_mask(&states));
 	let mut best: Option<(usize, usize, u32)> = None;
 	for tier in 0..3 {
-		for &(variant_index, canon) in &CANONICAL_BAB_SPECS {
+		for &(variant_index, canon, _) in &CANONICAL_BAB_SPECS {
 			for yaw_index in 0..6 {
 				let r = bab_rotate_states(canon, yaw_index);
 				let ok = (tier == 0 && s_mask(&r) == target_s && c_mask(&r) == target_c)
@@ -386,7 +395,7 @@ pub fn resolve_bab_tier0(states: [u8; 6]) -> Option<(usize, usize)> {
 	};
 	let (target_s, target_c) = (s_mask(&states), c_mask(&states));
 	let mut best: Option<(usize, usize, u32)> = None;
-	for &(variant_index, canon) in &CANONICAL_BAB_SPECS {
+	for &(variant_index, canon, _) in &CANONICAL_BAB_SPECS {
 		for yaw_index in 0..6 {
 			let r = bab_rotate_states(canon, yaw_index);
 			if s_mask(&r) == target_s && c_mask(&r) == target_c {
@@ -403,7 +412,7 @@ pub fn resolve_bab_tier0(states: [u8; 6]) -> Option<(usize, usize)> {
 /// Whether some bab archetype (any yaw) has a W channel at `river_dir` and sea mask == `water_mask`
 /// (mouth-candidate test for river growth).
 pub fn bab_mouth_candidate(water_mask: u8, river_dir: usize) -> bool {
-	for &(_, canon) in &CANONICAL_BAB_SPECS {
+	for &(_, canon, _) in &CANONICAL_BAB_SPECS {
 		for yaw_index in 0..6 {
 			let r = bab_rotate_states(canon, yaw_index);
 			if r[river_dir] == 4 {
@@ -424,18 +433,18 @@ pub fn bab_mouth_candidate(water_mask: u8, river_dir: usize) -> bool {
 
 /// Canonical `(low_edge_mask, low_vert_mask)` pairs at yaw = 0 for `slope_01..slope_12`.
 pub const CANONICAL_SLOPE_SPECS: [(u8, u8); SLOPE_VARIANT_COUNT] = [
-	(7, 39),  // 135: slope_01_half_plane
-	(3, 35),  // 136: slope_02_concave_bay
-	(15, 47), // 137: slope_03_convex_ridge
-	(1, 33),  // 138: slope_04_low_pocket
-	(5, 39),  // 139: slope_05_bend120
-	(36, 54), // 140: slope_06_double_bends
-	(52, 62), // 141: slope_07_bifurcation_left
-	(44, 62), // 142: slope_08_dogleg_right
-	(42, 63), // 143: slope_09_birdsfoot
-	(54, 63), // 144: slope_10_straight_channel
-	(58, 63), // 145: slope_11_dogleg_left
-	(55, 63), // 146: slope_12_high_tongue
+	(7, 39),  // 139: slope_01_half_plane
+	(3, 35),  // 140: slope_02_concave_bay
+	(15, 47), // 141: slope_03_convex_ridge
+	(1, 33),  // 142: slope_04_low_pocket
+	(5, 39),  // 143: slope_05_bend120
+	(36, 54), // 144: slope_06_double_bends
+	(52, 62), // 145: slope_07_bifurcation_left
+	(44, 62), // 146: slope_08_dogleg_right
+	(42, 63), // 147: slope_09_birdsfoot
+	(54, 63), // 148: slope_10_straight_channel
+	(58, 63), // 149: slope_11_dogleg_left
+	(55, 63), // 150: slope_12_high_tongue
 ];
 
 /// Resolve a slope `(low_edge_mask, low_vert_mask)` pair to `(variant_index, yaw_index)`.
