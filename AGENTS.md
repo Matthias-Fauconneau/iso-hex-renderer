@@ -27,6 +27,7 @@
 - **No Skirt Workarounds**: Hex tiles must be seamless by connecting their edges directly—never add side/bottom skirts to hide seam gaps (exposing gaps to the hole detector is preferred).
 - **Hero-Tile Iteration**: When refining a tile family (e.g. `coast_*`, `mouth_*`, `tile_*`), iterate on a single representative hero tile first—compiling and **visually inspecting** it directly with `glbviewer` (without baking) to ensure it meets the visual goals before generalizing to family constraints and batch-compiling/baking the full family.
 - **Incremental Gallery Monitoring**: When batch-compiling a tile family, run `./scripts/gallery.py --watch` alongside the build so the contact-sheet gallery updates incrementally as tiles finish.
+- **Quick Iteration Bakes**: All iteration/visual-check bakes use quick encode (`hero.fish --quick` / `bake.fish --quick`, ~3× faster, slightly lower BC7 quality). Normal-quality bake is for final production only, on explicit user instruction — never run it speculatively (note `.baked` stamps don't distinguish quick vs normal; touch the baker binary or delete stamps to force a normal rebake).
 - **Standard Asset Progression** (see `specs/baking.md`):
   1. Compile procedural `.glb` assets from `ulam/`.
   2. Normalize bounds via `asset-tools -- align` so global ground minimum height is standardized at zero.
