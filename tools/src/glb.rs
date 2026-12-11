@@ -190,6 +190,27 @@ impl GlbDoc {
 		Ok(Some(img.to_rgb8()))
 	}
 
+	pub fn read_material_occlusion_png(&self, mat_idx: usize) -> Result<Option<image::RgbImage>, String> {
+		let Some(mat) = self.json.get("materials").and_then(|v| v.as_array()).and_then(|m| m.get(mat_idx)) else {
+			return Ok(None);
+		};
+		let Some(tex_idx) = mat.get("occlusionTexture").and_then(|t| t.get("index")).and_then(|i| i.as_u64()) else {
+			return Ok(None);
+		};
+		let Some(img_idx) = self.json.get("textures").and_then(|v| v.as_array()).and_then(|t| t.get(tex_idx as usize)).and_then(|t| t.get("source")).and_then(|s| s.as_u64()) else {
+			return Ok(None);
+		};
+		let Some(bv_idx) = self.json.get("images").and_then(|v| v.as_array()).and_then(|imgs| imgs.get(img_idx as usize)).and_then(|img| img.get("bufferView")).and_then(|b| b.as_u64()) else {
+			return Ok(None);
+		};
+		let bvs = self.json["bufferViews"].as_array().ok_or("missing bufferViews")?;
+		let bv = &bvs[bv_idx as usize];
+		let off = bv.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+		let len = bv.get("byteLength").and_then(|v| v.as_u64()).ok_or("missing bufferView byteLength")? as usize;
+		let img = image::load_from_memory(&self.bin[off..off + len]).map_err(|e| format!("failed to decode occlusionTexture: {e}"))?;
+		Ok(Some(img.to_rgb8()))
+	}
+
 	pub fn read_vec3_f32(&self, acc_idx: usize) -> Result<Vec<[f32; 3]>, String> {
 		let accessors = self.json["accessors"].as_array().ok_or("missing accessors")?;
 		let bvs = self.json["bufferViews"].as_array().ok_or("missing bufferViews")?;

@@ -232,7 +232,36 @@ struct ReceiverMesh {
 	water: Vec<Tri>,
 	ground_verts: Vec<([f64; 3], [f32; 3])>,
 	water_verts: Vec<([f64; 3], [f32; 3])>,
+	/// Per-vertex biome weights for receiver_ground prims (TEXCOORD_1.x or
+	/// occlusion texture), in primitive order. Empty when unavailable.
+	ground_biome_verts: Vec<([f64; 3], f32)>,
 	skirt_verts: Vec<[f64; 3]>,
+}
+
+/// Per-vertex biome weights for one primitive: TEXCOORD_1.x if present,
+/// else the occlusion texture sampled at TEXCOORD_0 (nearest texel).
+fn read_prim_biome_weights(doc: &GlbDoc, prim: &serde_json::Value) -> Result<Option<Vec<f32>>, String> {
+	let attrs = prim.get("attributes");
+	if let Some(tc1_acc) = attrs.and_then(|a| a.get("TEXCOORD_1")).and_then(|v| v.as_u64()) {
+		let coords = doc.read_vec2_f32(tc1_acc as usize)?;
+		return Ok(Some(coords.into_iter().map(|v| v[0].clamp(0.0, 1.0)).collect()));
+	}
+	if let Some(mat_idx) = prim.get("material").and_then(|v| v.as_u64()) {
+		if let Some(img) = doc.read_material_occlusion_png(mat_idx as usize)? {
+			if let Some(uv_acc) = attrs.and_then(|a| a.get("TEXCOORD_0")).and_then(|v| v.as_u64()) {
+				let uvs = doc.read_vec2_f32(uv_acc as usize)?;
+				let (w, h) = img.dimensions();
+				let mut out = Vec::with_capacity(uvs.len());
+				for [u, v] in uvs {
+					let px = (u.clamp(0., 1.) * (w - 1) as f32).round() as u32;
+					let py = (v.clamp(0., 1.) * (h - 1) as f32).round() as u32;
+					out.push(img.get_pixel(px, py).0[0] as f32 / 255.0);
+				}
+				return Ok(Some(out));
+			}
+		}
+	}
+	Ok(None)
 }
 
 fn linear_to_srgb(c: f32) -> f32 {
@@ -274,6 +303,7 @@ fn load_receiver_mesh(path: &Path) -> Result<ReceiverMesh, String> {
 	let mut ground = Vec::new();
 	let mut water = Vec::new();
 	let mut ground_verts = Vec::new();
+	let mut ground_biome_verts = Vec::new();
 	let mut water_verts = Vec::new();
 	let mut skirt_verts = Vec::new();
 
@@ -306,6 +336,13 @@ fn load_receiver_mesh(path: &Path) -> Result<ReceiverMesh, String> {
 					}
 				}
 			}
+			if kind == 0 {
+				if let Some(biome) = read_prim_biome_weights(&doc, prim)? {
+					for (v, b) in verts.iter().zip(biome.iter()) {
+						ground_biome_verts.push(([v[0] as f64, v[1] as f64, v[2] as f64], *b));
+					}
+				}
+			}
 			let target = if kind == 0 { &mut ground } else { &mut water };
 			let idxs = if let Some(idx_acc) = prim.get("indices").and_then(|v| v.as_u64()) { doc.read_indices(idx_acc as usize)? } else { (0..verts.len() as u32).collect() };
 			for tri in idxs.chunks_exact(3) {
@@ -316,7 +353,7 @@ fn load_receiver_mesh(path: &Path) -> Result<ReceiverMesh, String> {
 			}
 		}
 	}
-	Ok(ReceiverMesh { ground, water, ground_verts, water_verts, skirt_verts })
+	Ok(ReceiverMesh { ground, water, ground_verts, water_verts, ground_biome_verts, skirt_verts })
 }
 
 fn extract_edge_segments(tris: &[Tri], edge_idx: usize, boundary_eps: f64) -> Vec<(f64, f64, f64, f64)> {
@@ -367,28 +404,81 @@ fn sample_profile(segs: &[(f64, f64, f64, f64)], h_inner: f64) -> Option<Vec<f64
 	Some(ys)
 }
 
-fn sample_edge_color(verts: &[([f64; 3], [f32; 3])], e: usize, max_t: f64) -> Option<[f32; 3]> {
+/// Number of along-edge bins for color/biome profiles. Profiles (not
+/// central averages) catch local steps near edge midpoints/corners that a
+/// single averaged sample dilutes away.
+const PROFILE_BINS: usize = 13;
+
+fn sample_edge_color_profile(verts: &[([f64; 3], [f32; 3])], e: usize, bins: usize) -> Vec<[f32; 3]> {
+	let (nx, nz, tx, tz) = edge_vector(e);
+	let hl = half_len();
+	let bin_w = 2.0 * hl / bins as f64;
+	// Single pass: collect rim verts once with their along-edge coordinate.
+	let rim: Vec<(f64, [f32; 3])> = verts
+		.iter()
+		.filter_map(|(pos, col)| {
+			let d = (pos[0] * nx + pos[2] * nz - APOTHEM).abs();
+			if d <= 0.06 { Some((pos[0] * tx + pos[2] * tz, *col)) } else { None }
+		})
+		.collect();
+	(0..bins)
+		.map(|bin| {
+			let tc = -hl + (bin as f64 + 0.5) * bin_w;
+			let (mut sr, mut sg, mut sb, mut cnt) = (0f64, 0f64, 0f64, 0usize);
+			for &(t, col) in &rim {
+				if (t - tc).abs() <= bin_w * 0.6 {
+					sr += col[0] as f64;
+					sg += col[1] as f64;
+					sb += col[2] as f64;
+					cnt += 1;
+				}
+			}
+			if cnt > 0 {
+				let inv = 1.0 / cnt as f64;
+				return [(sr * inv) as f32, (sg * inv) as f32, (sb * inv) as f32];
+			}
+			rim.iter()
+				.min_by(|a, b| (a.0 - tc).abs().partial_cmp(&(b.0 - tc).abs()).unwrap_or(std::cmp::Ordering::Equal))
+				.map(|(_, col)| *col)
+				.or_else(|| verts.first().map(|(_, col)| *col))
+				.unwrap_or([0.0, 0.0, 0.0])
+		})
+		.collect()
+}
+
+fn sample_biome_profile(verts: &[([f64; 3], f32)], e: usize, bins: usize) -> Vec<f32> {
 	if verts.is_empty() {
-		return None;
+		return vec![f32::NAN; bins];
 	}
 	let (nx, nz, tx, tz) = edge_vector(e);
-	let (mut sr, mut sg, mut sb, mut cnt) = (0f64, 0f64, 0f64, 0usize);
-	for &(pos, col) in verts {
-		let d = (pos[0] * nx + pos[2] * nz - APOTHEM).abs();
-		let t = (pos[0] * tx + pos[2] * tz).abs();
-		if d <= 0.03 && t <= max_t {
-			sr += col[0] as f64;
-			sg += col[1] as f64;
-			sb += col[2] as f64;
-			cnt += 1;
-		}
-	}
-	if cnt == 0 {
-		None
-	} else {
-		let inv = 1. / cnt as f64;
-		Some([(sr * inv) as f32, (sg * inv) as f32, (sb * inv) as f32])
-	}
+	let hl = half_len();
+	let bin_w = 2.0 * hl / bins as f64;
+	let rim: Vec<(f64, f32)> = verts
+		.iter()
+		.filter_map(|(pos, biome)| {
+			let d = (pos[0] * nx + pos[2] * nz - APOTHEM).abs();
+			if d <= 0.06 { Some((pos[0] * tx + pos[2] * tz, *biome)) } else { None }
+		})
+		.collect();
+	(0..bins)
+		.map(|bin| {
+			let tc = -hl + (bin as f64 + 0.5) * bin_w;
+			let (mut sum, mut cnt) = (0f64, 0usize);
+			for &(t, biome) in &rim {
+				if (t - tc).abs() <= bin_w * 0.6 {
+					sum += biome as f64;
+					cnt += 1;
+				}
+			}
+			if cnt > 0 {
+				return (sum / cnt as f64) as f32;
+			}
+			rim.iter()
+				.min_by(|a, b| (a.0 - tc).abs().partial_cmp(&(b.0 - tc).abs()).unwrap_or(std::cmp::Ordering::Equal))
+				.map(|(_, biome)| *biome)
+				.unwrap_or(f32::NAN)
+		})
+		.collect()
 }
 
 #[derive(Clone, Eq, PartialEq, Hash)]
@@ -399,17 +489,189 @@ struct MismatchedEdge {
 	edge_b: usize,
 }
 
-fn check_edge_colors(colors: &[(String, usize, [f32; 3])], label: &str, tol: f32, errors: &mut Vec<String>, mismatches: &mut Vec<MismatchedEdge>) {
-	let Some((ref_name, ref_e, ref_col)) = colors.first() else {
+fn check_edge_color_profiles(
+	profiles: &[(String, usize, Vec<[f32; 3]>)],
+	label: &str,
+	tol: f32,
+	reverse: bool,
+	trim_bins: usize,
+	errors: &mut Vec<String>,
+	mismatches: &mut Vec<MismatchedEdge>,
+) {
+	let Some((ref_name, ref_e, ref_profile)) = profiles.first() else {
 		return;
 	};
-	for (name, e, col) in colors {
-		let diff = (col[0] - ref_col[0]).abs().max((col[1] - ref_col[1]).abs()).max((col[2] - ref_col[2]).abs());
-		if diff > tol {
-			errors.push(format!("{name} edge {e}: {label} color mismatch vs {ref_name} edge {ref_e} (max_diff={diff:.4} > {tol})"));
+	let bins = ref_profile.len();
+	for (name, e, profile) in profiles {
+		let mut max_diff = 0f32;
+		let mut max_bin = 0usize;
+		// Corner bins (trimmed for nick class) sit in the bevel transition
+		// where adjacent-edge context legitimately varies the rim color.
+		let range = if bins >= 2 * trim_bins + 4 { trim_bins..bins - trim_bins } else { 0..bins };
+		for i in range {
+			let a = profile[i];
+			let b = if reverse { ref_profile[bins - 1 - i] } else { ref_profile[i] };
+			let diff = (a[0] - b[0]).abs().max((a[1] - b[1]).abs()).max((a[2] - b[2]).abs());
+			if diff > max_diff {
+				max_diff = diff;
+				max_bin = i;
+			}
+		}
+		if max_diff > tol {
+			errors.push(format!(
+				"{name} edge {e}: {label} color profile mismatch vs {ref_name} edge {ref_e} (max_diff={max_diff:.4} at bin {max_bin} > {tol})"
+			));
 			mismatches.push(MismatchedEdge { tile_a: name.clone(), edge_a: *e, tile_b: ref_name.clone(), edge_b: *ref_e });
 		}
 	}
+}
+
+fn check_biome_profiles(
+	profiles: &[(String, usize, Vec<f32>)],
+	label: &str,
+	tol: f32,
+	reverse: bool,
+	trim_bins: usize,
+	errors: &mut Vec<String>,
+	mismatches: &mut Vec<MismatchedEdge>,
+) {
+	let Some((ref_name, ref_e, ref_profile)) = profiles.first() else {
+		return;
+	};
+	let bins = ref_profile.len();
+	for (name, e, profile) in profiles {
+		let mut max_diff = 0f32;
+		let mut max_bin = 0usize;
+		let mut valid = 0usize;
+		let range = if bins >= 2 * trim_bins + 4 { trim_bins..bins - trim_bins } else { 0..bins };
+		for i in range {
+			if i >= profile.len() {
+				break;
+			}
+			let (a, b) = (profile[i], if reverse { ref_profile[bins - 1 - i] } else { ref_profile[i] });
+			if a.is_nan() || b.is_nan() {
+				continue;
+			}
+			valid += 1;
+			let diff = (a - b).abs();
+			if diff > max_diff {
+				max_diff = diff;
+				max_bin = i;
+			}
+		}
+		if valid >= 4 && max_diff > tol {
+			errors.push(format!(
+				"{name} edge {e}: {label} biome profile mismatch vs {ref_name} edge {ref_e} (max_diff={max_diff:.4} at bin {max_bin} > {tol})"
+			));
+			mismatches.push(MismatchedEdge { tile_a: name.clone(), edge_a: *e, tile_b: ref_name.clone(), edge_b: *ref_e });
+		}
+	}
+}
+
+/// Compares near-edge interior height profiles against the first profile
+/// (reversed). Samples with NaN (outside the mesh) are skipped pairwise;
+/// profiles with too few common samples are not judged.
+fn check_height_profiles(
+	profiles: &[(String, usize, Vec<f64>)],
+	label: &str,
+	tol: f64,
+	reverse: bool,
+	errors: &mut Vec<String>,
+	mismatches: &mut Vec<MismatchedEdge>,
+) {
+	let Some((ref_name, ref_e, ref_profile)) = profiles.first() else {
+		return;
+	};
+	let bins = ref_profile.len();
+	for (name, e, profile) in profiles {
+		let mut max_diff = 0f64;
+		let mut max_idx = 0usize;
+		let mut valid = 0usize;
+		for i in 0..bins.min(profile.len()) {
+			let (a, b) = (profile[i], if reverse { ref_profile[bins - 1 - i] } else { ref_profile[i] });
+			if !a.is_finite() || !b.is_finite() {
+				continue;
+			}
+			valid += 1;
+			let diff = (a - b).abs();
+			if diff > max_diff {
+				max_diff = diff;
+				max_idx = i;
+			}
+		}
+		if valid >= 8 && max_diff > tol {
+			errors.push(format!(
+				"{name} edge {e}: {label} height profile mismatch vs {ref_name} edge {ref_e} (max_diff={max_diff:.5} at sample {max_idx} > {tol})"
+			));
+			mismatches.push(MismatchedEdge { tile_a: name.clone(), edge_a: *e, tile_b: ref_name.clone(), edge_b: *ref_e });
+		}
+	}
+}
+
+/// Uniform XZ grid over ground triangles for fast interior height sampling.
+/// Fixed 16x16 buckets over [-8, 8]^2 with 1m cells (hex apothem is 6).
+struct TriGrid {
+	buckets: Vec<Vec<usize>>,
+}
+
+const TRI_GRID_N: usize = 16;
+const TRI_GRID_MIN: f64 = -8.0;
+
+fn build_tri_grid(tris: &[Tri]) -> TriGrid {
+	let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); TRI_GRID_N * TRI_GRID_N];
+	let cell_index = |v: f64| -> usize {
+		let idx = ((v - TRI_GRID_MIN).floor() as i32).clamp(0, TRI_GRID_N as i32 - 1);
+		idx as usize
+	};
+	for (idx, tri) in tris.iter().enumerate() {
+		let min_x = tri.iter().map(|v| v[0]).fold(f64::INFINITY, f64::min);
+		let max_x = tri.iter().map(|v| v[0]).fold(f64::NEG_INFINITY, f64::max);
+		let min_z = tri.iter().map(|v| v[2]).fold(f64::INFINITY, f64::min);
+		let max_z = tri.iter().map(|v| v[2]).fold(f64::NEG_INFINITY, f64::max);
+		for gx in cell_index(min_x)..=cell_index(max_x) {
+			for gz in cell_index(min_z)..=cell_index(max_z) {
+				buckets[gx * TRI_GRID_N + gz].push(idx);
+			}
+		}
+	}
+	TriGrid { buckets }
+}
+
+fn sample_height_at(grid: &TriGrid, tris: &[Tri], x: f64, z: f64) -> Option<f64> {
+	let gx = ((x - TRI_GRID_MIN).floor() as i32).clamp(0, TRI_GRID_N as i32 - 1) as usize;
+	let gz = ((z - TRI_GRID_MIN).floor() as i32).clamp(0, TRI_GRID_N as i32 - 1) as usize;
+	let mut best: Option<f64> = None;
+	for &idx in &grid.buckets[gx * TRI_GRID_N + gz] {
+		let tri = &tris[idx];
+		let (ax, az) = (tri[0][0], tri[0][2]);
+		let (bx, bz) = (tri[1][0], tri[1][2]);
+		let (cx, cz) = (tri[2][0], tri[2][2]);
+		let denom = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+		if denom.abs() <= 1e-12 {
+			continue;
+		}
+		let w0 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / denom;
+		let w1 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / denom;
+		let w2 = 1.0 - w0 - w1;
+		if w0 >= -1e-6 && w1 >= -1e-6 && w2 >= -1e-6 {
+			let y = w0 * tri[0][1] + w1 * tri[1][1] + w2 * tri[2][1];
+			best = Some(best.map_or(y, |b| b.max(y)));
+		}
+	}
+	best
+}
+
+fn sample_interior_profile(grid: &TriGrid, tris: &[Tri], e: usize, depth: f64, samples: usize) -> Vec<f64> {
+	let (nx, nz, tx, tz) = edge_vector(e);
+	let h_inner = half_len() - EDGE_MARGIN;
+	(0..samples)
+		.map(|k| {
+			let s = -h_inner + (2.0 * h_inner) * (k as f64) / ((samples - 1) as f64);
+			let x = nx * (APOTHEM - depth) + tx * s;
+			let z = nz * (APOTHEM - depth) + tz * s;
+			sample_height_at(grid, tris, x, z).unwrap_or(f64::NAN)
+		})
+		.collect()
 }
 
 fn point_in_tri_xz(px: f64, pz: f64, tri: &Tri, eps: f64) -> bool {
@@ -520,6 +782,9 @@ fn render_mismatched_edges(mismatches: &[MismatchedEdge], tile_paths: &std::coll
 		if !seen.insert(key) {
 			continue;
 		}
+		if rendered.len() >= 8 {
+			break;
+		}
 		let (Some(path_a), Some(path_b)) = (tile_paths.get(&m.tile_a), tile_paths.get(&m.tile_b)) else {
 			continue;
 		};
@@ -572,12 +837,17 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 	let mut river_water_ys: Vec<f64> = Vec::new();
 	let mut water_edges = 0usize;
 	let mut skirt_checks: Vec<(String, Vec<[f64; 3]>)> = Vec::new();
-	let mut land_edge_colors: Vec<(String, usize, [f32; 3])> = Vec::new();
-	let mut nick_land_edge_colors: Vec<(String, usize, [f32; 3])> = Vec::new();
-	let mut river_ground_colors: Vec<(String, usize, [f32; 3])> = Vec::new();
-	let mut river_water_colors: Vec<(String, usize, [f32; 3])> = Vec::new();
-	let mut coast_ground_colors: Vec<(String, usize, [f32; 3])> = Vec::new();
-	let mut coast_water_colors: Vec<(String, usize, [f32; 3])> = Vec::new();
+	let mut land_edge_colors: Vec<(String, usize, Vec<[f32; 3]>)> = Vec::new();
+	let mut nick_land_edge_colors: Vec<(String, usize, (bool, bool, bool), Vec<[f32; 3]>)> = Vec::new();
+	let mut river_ground_colors: Vec<(String, usize, Vec<[f32; 3]>)> = Vec::new();
+	let mut river_water_colors: Vec<(String, usize, Vec<[f32; 3]>)> = Vec::new();
+	let mut coast_ground_colors: Vec<(String, usize, u8, Vec<[f32; 3]>)> = Vec::new();
+	let mut coast_water_colors: Vec<(String, usize, u8, Vec<[f32; 3]>)> = Vec::new();
+	let mut land_biome_profiles: Vec<(String, usize, Vec<f32>)> = Vec::new();
+	let mut river_biome_profiles: Vec<(String, usize, Vec<f32>)> = Vec::new();
+	let mut coast_biome_profiles: Vec<(String, usize, u8, Vec<f32>)> = Vec::new();
+	let mut river_interior: Vec<(String, usize, usize, Vec<f64>)> = Vec::new();
+	let mut coast_interior: Vec<(String, usize, u8, usize, Vec<f64>)> = Vec::new();
 
 	let mut meshes = Vec::with_capacity(specs.len());
 	for spec in &specs {
@@ -608,9 +878,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 					};
 					water_edges += 1;
 					water_ys.extend(w_prof);
-					if let Some(col) = sample_edge_color(&mesh.water_verts, e, 0.6) {
-						coast_water_colors.push((name.clone(), e, col));
-					}
+
 				}
 				check_interior_coverage(&w_tris, "receiver_water", &name, EDGE_MARGIN, &mut errors);
 			}
@@ -621,6 +889,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 			continue;
 		}
 		check_interior_coverage(&g_tris, "receiver_ground", &name, EDGE_MARGIN, &mut errors);
+		let tri_grid = build_tri_grid(&g_tris);
 
 		for e in 0..6 {
 			let g_segs = extract_edge_segments(&g_tris, e, boundary_eps);
@@ -650,21 +919,21 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 				let start_w = ((spec.vert_mask >> ((e + 5) % 6)) & 1) != 0;
 				let end_w = ((spec.vert_mask >> e) & 1) != 0;
 				nick_land_profiles.push((name.clone(), e, (start_w, end_w), g_vals));
-				if let Some(col) = sample_edge_color(&mesh.ground_verts, e, 1.5) {
-					nick_land_edge_colors.push((name.clone(), e, col));
-				}
+				nick_land_edge_colors.push((name.clone(), e, (start_w, end_w, matches!(spec.family, Family::Mouth)), sample_edge_color_profile(&mesh.ground_verts, e, PROFILE_BINS)));
 			} else if !is_river && !is_coast_water {
 				land_profiles.push((name.clone(), e, g_vals));
-				if let Some(col) = sample_edge_color(&mesh.ground_verts, e, h_inner) {
-					land_edge_colors.push((name.clone(), e, col));
-				}
+				land_edge_colors.push((name.clone(), e, sample_edge_color_profile(&mesh.ground_verts, e, PROFILE_BINS)));
+				land_biome_profiles.push((name.clone(), e, sample_biome_profile(&mesh.ground_biome_verts, e, PROFILE_BINS)));
 				if !w_segs.is_empty() {
 					errors.push(format!("{name} edge {e}: unexpected receiver_water on land edge"));
 				}
 			} else if is_river {
 				river_profiles.push((name.clone(), e, g_vals));
-				if let Some(col) = sample_edge_color(&mesh.ground_verts, e, 0.8) {
-					river_ground_colors.push((name.clone(), e, col));
+				river_ground_colors.push((name.clone(), e, sample_edge_color_profile(&mesh.ground_verts, e, PROFILE_BINS)));
+				river_biome_profiles.push((name.clone(), e, sample_biome_profile(&mesh.ground_biome_verts, e, PROFILE_BINS)));
+				for (depth_idx, depth) in [0.15f64, 0.3, 0.6].iter().enumerate() {
+					let profile = sample_interior_profile(&tri_grid, &g_tris, e, *depth, 17);
+					river_interior.push((name.clone(), e, depth_idx, profile));
 				}
 				if has_any_water {
 					if w_segs.is_empty() {
@@ -677,12 +946,19 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 							river_water_ys.push(ya);
 							river_water_ys.push(yb);
 						}
-						if let Some(col) = sample_edge_color(&mesh.water_verts, e, 0.6) {
-							river_water_colors.push((name.clone(), e, col));
-						}
+						river_water_colors.push((name.clone(), e, sample_edge_color_profile(&mesh.water_verts, e, PROFILE_BINS)));
 					}
 				}
 			} else if is_coast_water {
+				// Canonical grouping for coast color/biome/interior profiles:
+				// only the prev/next corner water pattern determines the rim
+				// contract (mouth 63-style masks would lump unlike edges).
+				let (prev_w, next_w) = if matches!(spec.family, Family::DualBlob) {
+					(((spec.water_mask >> ((e + 5) % 6)) & 1) != 0, ((spec.water_mask >> e) & 1) != 0)
+				} else {
+					(((spec.vert_mask >> ((e + 5) % 6)) & 1) != 0, ((spec.vert_mask >> e) & 1) != 0)
+				};
+				let corner_key = (prev_w as u8) | ((next_w as u8) << 1);
 				let corner_mask = if matches!(spec.family, Family::DualBlob) {
 					// Encode corner water bits into the same edge-corner convention used below
 					let prev_w = ((spec.water_mask >> ((e + 5) % 6)) & 1) != 0;
@@ -709,11 +985,12 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 							water_ys.push(ya);
 							water_ys.push(yb);
 						}
-						if let Some(col) = sample_edge_color(&mesh.ground_verts, e, 0.6) {
-							coast_ground_colors.push((name.clone(), e, col));
-						}
-						if let Some(col) = sample_edge_color(&mesh.water_verts, e, 0.6) {
-							coast_water_colors.push((name.clone(), e, col));
+						coast_ground_colors.push((name.clone(), e, corner_key, sample_edge_color_profile(&mesh.ground_verts, e, PROFILE_BINS)));
+						coast_water_colors.push((name.clone(), e, corner_key, sample_edge_color_profile(&mesh.water_verts, e, PROFILE_BINS)));
+						coast_biome_profiles.push((name.clone(), e, corner_key, sample_biome_profile(&mesh.ground_biome_verts, e, PROFILE_BINS)));
+						for (depth_idx, depth) in [0.15f64, 0.3, 0.6].iter().enumerate() {
+							let profile = sample_interior_profile(&tri_grid, &g_tris, e, *depth, 17);
+							coast_interior.push((name.clone(), e, corner_key, depth_idx, profile));
 						}
 					}
 				}
@@ -785,12 +1062,152 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 		}
 	}
 
-	check_edge_colors(&land_edge_colors, "land rim", 0.03, &mut errors, &mut mismatches);
-	check_edge_colors(&nick_land_edge_colors, "nicked land rim", 0.03, &mut errors, &mut mismatches);
-	check_edge_colors(&river_ground_colors, "river ground", 0.03, &mut errors, &mut mismatches);
-	check_edge_colors(&river_water_colors, "river water", 0.035, &mut errors, &mut mismatches);
-	check_edge_colors(&coast_ground_colors, "coast ground", 0.03, &mut errors, &mut mismatches);
-	check_edge_colors(&coast_water_colors, "coast water", 0.035, &mut errors, &mut mismatches);
+	check_edge_color_profiles(&land_edge_colors, "land rim", 0.03, false, 0, &mut errors, &mut mismatches);
+	// Nicked-land rim colors are canonical per (start_W, end_W) signature,
+	// mirroring the nicked height profile grouping below.
+	for sig in [(true, false, false), (false, true, false), (true, true, false), (true, false, true), (false, true, true), (true, true, true)] {
+		let group: Vec<(String, usize, Vec<[f32; 3]>)> = nick_land_edge_colors
+			.iter()
+			.filter(|(_, _, s, _)| *s == sig)
+			.map(|(name, e, _, profile)| (name.clone(), *e, profile.clone()))
+			.collect();
+		check_edge_color_profiles(&group, "nicked land rim", 0.06, false, 1, &mut errors, &mut mismatches);
+	}
+	// Cross-signature reversed checks, per family (mouth nick edges legitimately
+	// differ from dualblob nick edges in fringe amplitude, so never mix families).
+	for is_mouth in [false, true] {
+		if let (Some((ref_name, ref_e, _, ref_profile)), Some((other_name, other_e, _, other_profile))) = (
+			nick_land_edge_colors.iter().find(|(_, _, s, _)| *s == (true, false, is_mouth)),
+			nick_land_edge_colors.iter().find(|(_, _, s, _)| *s == (false, true, is_mouth)),
+		) {
+		let bins = ref_profile.len();
+		let mut max_diff = 0f32;
+		for i in 1..bins.min(other_profile.len()).saturating_sub(1) {
+			let a = other_profile[i];
+			let b = ref_profile[bins - 1 - i];
+			max_diff = max_diff.max((a[0] - b[0]).abs()).max((a[1] - b[1]).abs()).max((a[2] - b[2]).abs());
+		}
+			if max_diff > 0.06 {
+				errors.push(format!("{other_name} edge {other_e}: nicked land rim color profile mismatch vs {ref_name} edge {ref_e} reversed (max_diff={max_diff:.4} > 0.06)"));
+				mismatches.push(MismatchedEdge { tile_a: other_name.clone(), edge_a: *other_e, tile_b: ref_name.clone(), edge_b: *ref_e });
+			}
+		}
+	}
+	check_edge_color_profiles(&river_ground_colors, "river ground", 0.03, true, 0, &mut errors, &mut mismatches);
+	check_edge_color_profiles(&river_water_colors, "river water", 0.035, true, 0, &mut errors, &mut mismatches);
+	for (coast_colors, label, tol, trim) in [
+		(&coast_ground_colors, "coast ground", 0.03f32, 1usize),
+		(&coast_water_colors, "coast water", 0.05f32, 2usize),
+	] {
+		let mut keys: Vec<u8> = coast_colors.iter().map(|(_, _, key, _)| *key).collect();
+		keys.sort_unstable();
+		keys.dedup();
+		for key in keys {
+			let group: Vec<(String, usize, Vec<[f32; 3]>)> = coast_colors
+				.iter()
+				.filter(|(_, _, k, _)| *k == key)
+				.map(|(name, e, _, profile)| (name.clone(), *e, profile.clone()))
+				.collect();
+			check_edge_color_profiles(&group, label, tol, false, trim, &mut errors, &mut mismatches);
+		}
+		// Cross-check (prev=T,next=F) vs reversed (prev=F,next=T) firsts.
+		let first_tf = coast_colors.iter().find(|(_, _, k, _)| *k == 1);
+		let first_ft = coast_colors.iter().find(|(_, _, k, _)| *k == 2);
+		if let (Some((ref_name, ref_e, _, ref_profile)), Some((other_name, other_e, _, other_profile))) = (first_tf, first_ft) {
+			let bins = ref_profile.len();
+			let mut max_diff = 0f32;
+			for i in 1..bins.min(other_profile.len()).saturating_sub(1) {
+				let a = other_profile[i];
+				let b = ref_profile[bins - 1 - i];
+				max_diff = max_diff.max((a[0] - b[0]).abs()).max((a[1] - b[1]).abs()).max((a[2] - b[2]).abs());
+			}
+			if max_diff > tol {
+				errors.push(format!("{other_name} edge {other_e}: {label} color profile mismatch vs {ref_name} edge {ref_e} reversed (max_diff={max_diff:.4} > {tol})"));
+				mismatches.push(MismatchedEdge { tile_a: other_name.clone(), edge_a: *other_e, tile_b: ref_name.clone(), edge_b: *ref_e });
+			}
+		}
+	}
+	check_biome_profiles(&land_biome_profiles, "land rim", 0.06, false, 0, &mut errors, &mut mismatches);
+	check_biome_profiles(&river_biome_profiles, "river ground", 0.10, true, 0, &mut errors, &mut mismatches);
+	// Coast biome profiles are grouped by corner mask (same canonical
+	// grouping as coast height checks).
+	{
+		let mut masks: Vec<u8> = coast_biome_profiles.iter().map(|(_, _, mask, _)| *mask).collect();
+		masks.sort_unstable();
+		masks.dedup();
+		for mask in masks {
+			let group: Vec<(String, usize, Vec<f32>)> = coast_biome_profiles
+				.iter()
+				.filter(|(_, _, m, _)| *m == mask)
+				.map(|(name, e, _, profile)| (name.clone(), *e, profile.clone()))
+				.collect();
+			check_biome_profiles(&group, "coast ground", 0.10, false, 1, &mut errors, &mut mismatches);
+		}
+		if let (Some((ref_name, ref_e, _, ref_profile)), Some((other_name, other_e, _, other_profile))) = (
+			coast_biome_profiles.iter().find(|(_, _, k, _)| *k == 1),
+			coast_biome_profiles.iter().find(|(_, _, k, _)| *k == 2),
+		) {
+			let bins = ref_profile.len();
+			let mut max_diff = 0f32;
+			for i in 1..bins.min(other_profile.len()).saturating_sub(1) {
+				let (a, b) = (other_profile[i], ref_profile[bins - 1 - i]);
+				if !a.is_nan() && !b.is_nan() {
+					max_diff = max_diff.max((a - b).abs());
+				}
+			}
+			if max_diff > 0.10 {
+				errors.push(format!("{other_name} edge {other_e}: coast ground biome profile mismatch vs {ref_name} edge {ref_e} reversed (max_diff={max_diff:.4} > 0.10)"));
+				mismatches.push(MismatchedEdge { tile_a: other_name.clone(), edge_a: *other_e, tile_b: ref_name.clone(), edge_b: *ref_e });
+			}
+		}
+	}
+	// Near-edge interior height profiles (slope continuity into the tile):
+	// canonical within the rim zone by contract, so profiles at 0.15/0.3m
+	// depth must match the reversed canonical profile; looser at 0.6m.
+	for (depth_idx, depth_tol) in [(0usize, river_tol), (1usize, river_tol * 1.5), (2usize, river_tol * 2.5)] {
+		let group: Vec<(String, usize, Vec<f64>)> = river_interior
+			.iter()
+			.filter(|(_, _, di, _)| *di == depth_idx)
+			.map(|(name, e, _, profile)| (name.clone(), *e, profile.clone()))
+			.collect();
+		check_height_profiles(&group, "river interior", depth_tol, false, &mut errors, &mut mismatches);
+	}
+	{
+		let mut masks: Vec<u8> = coast_interior.iter().map(|(_, _, mask, _, _)| *mask).collect();
+		masks.sort_unstable();
+		masks.dedup();
+		for mask in masks {
+			for (depth_idx, depth_tol) in [(0usize, river_tol), (1usize, river_tol * 1.5), (2usize, river_tol * 2.5)] {
+				let group: Vec<(String, usize, Vec<f64>)> = coast_interior
+					.iter()
+					.filter(|(_, _, m, di, _)| *m == mask && *di == depth_idx)
+					.map(|(name, e, _, _, profile)| (name.clone(), *e, profile.clone()))
+					.collect();
+				check_height_profiles(&group, "coast interior", depth_tol, false, &mut errors, &mut mismatches);
+			}
+		}
+		for (depth_idx, depth_tol) in [(0usize, river_tol), (1usize, river_tol * 1.5), (2usize, river_tol * 2.5)] {
+			if let (Some((ref_name, ref_e, _, _, ref_profile)), Some((other_name, other_e, _, _, other_profile))) = (
+				coast_interior.iter().find(|(_, _, k, di, _)| *k == 1 && *di == depth_idx),
+				coast_interior.iter().find(|(_, _, k, di, _)| *k == 2 && *di == depth_idx),
+			) {
+				let bins = ref_profile.len();
+				let mut max_diff = 0f64;
+				let mut valid = 0usize;
+				for i in 1..bins.min(other_profile.len()).saturating_sub(1) {
+					let (a, b) = (other_profile[i], ref_profile[bins - 1 - i]);
+					if a.is_finite() && b.is_finite() {
+						valid += 1;
+						max_diff = max_diff.max((a - b).abs());
+					}
+				}
+				if valid >= 8 && max_diff > depth_tol {
+					errors.push(format!("{other_name} edge {other_e}: coast interior height profile mismatch vs {ref_name} edge {ref_e} reversed (max_diff={max_diff:.5} > {depth_tol})"));
+					mismatches.push(MismatchedEdge { tile_a: other_name.clone(), edge_a: *other_e, tile_b: ref_name.clone(), edge_b: *ref_e });
+				}
+			}
+		}
+	}
 
 	// Check full profiles of nicked land edges against a canonical reference per (start_W, end_W) signature,
 	// plus cross-check (true, false) vs reversed (false, true) so opposite bevel hands match.
