@@ -56,6 +56,14 @@ After enabling the 2-pass `smooth_water_step` filter in [procedural.rs](../src/w
 
 ---
 
+## 5b. Estuary Approach Tiles (`estuary_01`–`estuary_03`)
+
+- **Tiles**: `estuary_01_straight`, `estuary_02_bend120`, `estuary_03_bend60`
+- **Why grouped together**: Wide mudflat-channel approach tiles placed on the last one-to-two degree-2 river tiles upstream of every mouth (`estuary_tiles` marks in `ensure_landmass_rivers`). Flow-free flare (`1 + 0.7·(1-hn)²`, canonical at every rim crossing) plus the mudflat plateau widen the muddy reach toward the mouth while sharing the exact canonical river-edge profile with inland rivers and the mouth entry. Mangrove features spawn on their mud banks at boosted survival (mirrored `estuary_height`).
+- **Usage**: **Active** (variant indices 80–82, inserted before the full-land extras).
+
+---
+
 ## 6. Complex Channel & Non-Contiguous Water Variants (`*_bevel_all`)
 
 ![Complex Channel Variants](gallery/gallery_complex_channels.png)
