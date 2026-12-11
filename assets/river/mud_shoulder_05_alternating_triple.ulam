@@ -1,3 +1,0 @@
-#!/usr/bin/env -S ulam ../dualblob/common.ulam common.ulam mud_shoulder_05_alternating_triple.ulam
-// Mud shoulder mud_shoulder_05_alternating_triple: channel-facing land edge mask 21 (canonical at yaw 0).
-fn main(seed: int) -> Surface = build_mud_shoulder_tile(seed: seed, mud_mask: 21, style: 0);
