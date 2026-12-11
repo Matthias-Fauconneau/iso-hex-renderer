@@ -64,6 +64,7 @@ if test (count $jobs_cmds[1]) -gt 0
         set -l jname $parts[1]
         set -l jentry $parts[2]
         set -l jcommons (string split , $parts[3])
+        rm -f assets/source/$jname.glb
         ./ulam/target/release/ulam $jcommons $jentry -o assets/source/$jname.glb > /tmp/opencode/hero_ulam_$jname.log 2>&1 &
         set batch (math $batch + 1)
         if test $batch -ge 8

@@ -498,8 +498,20 @@ fn bob_ch_ws_mirror(st: u8) -> f64 {
 
 fn bob_channel_y_mirror(x: f64, z: f64, states: [u8; 6], apothem: f64, bow: f64) -> f64 {
 	let ch: Vec<usize> = (0..6).filter(|&e| states[e] == 3 || states[e] == 4).collect();
-	if ch.len() == 2 {
-		let (ea, eb) = (ch[0], ch[1]);
+	// Mouth: single channel pairs to nearest sea crossing (bed/ws via
+	// states[eb]=5 fall into the W else-branches, matching ulam stb=4).
+	let sea_eb = if ch.len() == 1 {
+		(0..6)
+			.filter(|&e| states[e] == 5)
+			.min_by_key(|&e| {
+				let d = (e as i32 - ch[0] as i32).abs();
+				d.min(6 - d)
+			})
+	} else {
+		None
+	};
+	if ch.len() == 2 || sea_eb.is_some() {
+		let (ea, eb) = if ch.len() == 2 { (ch[0], ch[1]) } else { (ch[0], sea_eb.unwrap()) };
 		let (nax, naz) = river_edge_normal(ea);
 		let (nbx, nbz) = river_edge_normal(eb);
 		let p0 = (nax * apothem, naz * apothem);
