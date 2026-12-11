@@ -23,6 +23,8 @@ const GLB_APOTHEM: f64 = 6.;
 const GLB_GROUND_Y: f64 = 0.28;
 const GLB_BED_Y: f64 = -0.36;
 const GLB_RIVER_BED_Y: f64 = -0.18;
+const GLB_RIVER_WATER_Y: f64 = 0.14;
+const GLB_WATER_Y: f64 = -0.03;
 /// Canonical river crossing tilt (rad), mirroring `RIVER_CROSS_TILT` in `assets/river/common.ulam`.
 const RIVER_CROSS_TILT: f64 = 0.18;
 
@@ -581,7 +583,18 @@ fn river_mouth_height(seed: u64, x: f64, z: f64, water_mask: u8, vert_mask: u8, 
 	let y_coast = dual_blob_height(seed, x, z, water_mask, vert_mask, apothem);
 	let river_lock = dual_land_lock(x, z, 8, 0, apothem);
 	let y_river_locked = lerp(GLB_GROUND_Y, y_river, river_lock);
-	y_river_locked.min(y_coast)
+	let y_combined = y_river_locked.min(y_coast);
+	// Mudflat plateau (mirrors river_mouth_height step 4 in common.ulam).
+	let hn = hex_norm(x, z, apothem);
+	let rim_t = smoothstep_f64(0.70, 0.95, hn);
+	let wy = lerp(GLB_RIVER_WATER_Y, GLB_WATER_Y, smoothstep_f64(-apothem * 0.80, -apothem * 0.05, x));
+	let mud_zone = smoothstep_f64(wy + 0.02, wy + 0.10, y_combined) * (1. - smoothstep_f64(wy + 0.16, wy + 0.30, y_combined));
+	let coast_side = smoothstep_f64(-apothem * 0.25, apothem * 0.35, x);
+	let channel_protect = smoothstep_f64(0.6, 1.8, d_river);
+	let (mud_d1, _) = ulam_worley_2d(seed + 61, (x * 0.55 + 4.0) as f32, (z * 0.55 - 2.0) as f32);
+	let plateau_y = wy + 0.045 - 0.055 * smoothstep_f64(0.55, 0.75, mud_d1 as f64);
+	let blend = mud_zone * (1. - rim_t) * coast_side * channel_protect * 0.85;
+	lerp(y_combined, plateau_y, blend)
 }
 
 fn river_seg_closest(px: f64, pz: f64, ax: f64, az: f64, bx: f64, bz: f64, ta: f64, tb: f64) -> (f64, f64) {
