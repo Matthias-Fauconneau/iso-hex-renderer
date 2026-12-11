@@ -596,6 +596,7 @@ fn river_mouth_height(seed: u64, x: f64, z: f64, water_mask: u8, vert_mask: u8, 
 	let plateau_y = wy + 0.045 - 0.055 * smoothstep_f64(0.55, 0.75, mud_d1 as f64);
 	let blend = mud_zone * (1. - rim_t) * coast_side * channel_protect * river_lock * 0.85;
 	let y1 = lerp(y_combined, plateau_y, blend);
+	let y1 = y1 - mud_creek_mirror(x, z, 63 - 8 - water_mask, seed, apothem) * 0.08 * blend;
 	let coast_scale = smoothstep_f64(0.2, 1.8, mud_coast_dist_mirror(x, z, water_mask, vert_mask, apothem));
 	mud_rim_apply_mirror(y1, x, z, 63 - 8 - water_mask, apothem, coast_scale)
 }
@@ -733,16 +734,37 @@ fn mud_coast_dist_mirror(x: f64, z: f64, water_mask: u8, vert_mask: u8, apothem:
 	de_min.min(dv_min).max(0.)
 }
 
+/// Mirror of `mud_creek` in `assets/river/common.ulam`.
+fn mud_creek_mirror(x: f64, z: f64, mask: u8, seed: u64, apothem: f64) -> f64 {
+	let mut best = 0f64;
+	for e in 0..6 {
+		if (mask >> e) & 1 != 0 {
+			let (nx, nz) = river_edge_normal(e);
+			let (tx, tz) = (-nz, nx);
+			let d_in = apothem - (x * nx + z * nz);
+			let u = x * tx + z * tz;
+			let center = 1.6 * (d_in * 0.85 + e as f64 * 2.3 + (seed % 13) as f64).sin();
+			let dist = (u - center).abs();
+			let m = smoothstep_f64(0.95, 0.30, dist) * smoothstep_f64(0.2, 1.6, d_in) * (1. - smoothstep_f64(3.2, 4.6, d_in));
+			best = best.max(m);
+		}
+	}
+	best
+}
+
 /// Mirror of `mud_shoulder_height` in `assets/river/common.ulam`.
 fn mud_shoulder_height_mirror(seed: u64, x: f64, z: f64, mud_mask: u8, style: u8, apothem: f64) -> f64 {
 	let base = dual_blob_height(seed, x, z, 0, 0, apothem);
 	let (dep_out0, dep_out1, dip, amp) = match style {
-		1 => (2.1, 3.5, 0.050, 2.4),
-		2 => (3.1, 4.9, 0.015, 1.4),
-		3 => (2.3, 4.8, 0.065, 3.4),
-		_ => (2.6, 4.2, 0.030, 1.8),
+		1 => (2.1, 3.5, 0.050, 4.8),
+		2 => (3.1, 4.9, 0.015, 2.8),
+		3 => (2.3, 4.8, 0.065, 6.0),
+		_ => (2.6, 4.2, 0.030, 3.6),
 	};
-	let (wob_d1, _) = ulam_worley_2d(seed + 91, (x * 0.30 + 2.0) as f32, (z * 0.30 - 1.0) as f32);
+	let (wob_d1, _) = ulam_worley_2d(seed + 91, (x * 0.18 + 2.0) as f32, (z * 0.18 - 1.0) as f32);
+	let shift = (wob_d1 as f64 - 0.5) * amp;
+	let o0w = (dep_out0 + shift).max(0.8);
+	let o1w = (dep_out1 + shift).max(o0w + 0.7);
 	let mut dep = 0f64;
 	for e in 0..6 {
 		if (mud_mask >> e) & 1 != 0 {
@@ -750,14 +772,13 @@ fn mud_shoulder_height_mirror(seed: u64, x: f64, z: f64, mud_mask: u8, style: u8
 			let (tx, tz) = (-nz, nx);
 			let d_in = apothem - (x * nx + z * nz);
 			let u = x * tx + z * tz;
-			let d_eff = d_in + (wob_d1 as f64 - 0.5) * amp;
-			let w = mud_edge_along(u) * (1. - smoothstep_f64(dep_out0, dep_out1, d_eff));
+			let w = mud_edge_along(u) * (1. - smoothstep_f64(o0w, o1w, d_in));
 			dep = dep.max(w);
 		}
 	}
 	let (mud_d1, _) = ulam_worley_2d(seed + 61, (x * 0.55 + 4.0) as f32, (z * 0.55 - 2.0) as f32);
 	let plateau_y = GLB_MUD_RIM_PLATEAU - dip * smoothstep_f64(0.40, 0.90, mud_d1 as f64) * (1. - mud_rim_w_mirror(x, z, mud_mask, apothem));
-	lerp(base, plateau_y, dep)
+	lerp(base, plateau_y, dep) - mud_creek_mirror(x, z, mud_mask, seed, apothem) * 0.10 * dep
 }
 
 /// Mirror of `estuary_height` in `assets/river/common.ulam`.
@@ -782,6 +803,7 @@ fn estuary_height_mirror(seed: u64, x: f64, z: f64, edge_mask: u8, apothem: f64)
 	let plateau_y = wy + 0.045 - 0.055 * smoothstep_f64(0.55, 0.75, mud_d1 as f64);
 	let blend = mud_zone * (1. - rim_t) * channel_protect * inactive_lock * 0.85;
 	let y1 = lerp(y0, plateau_y, blend);
+	let y1 = y1 - mud_creek_mirror(x, z, 63 - edge_mask, seed, apothem) * 0.08 * blend;
 	(mud_rim_apply_mirror(y1, x, z, 63 - edge_mask, apothem, 1.0), asym)
 }
 
@@ -805,7 +827,11 @@ pub struct ProceduralWorld {
 	/// Memoized water predicates per hex (pure functions of `(q, r)` and params): raw field threshold, first smoothing pass, second smoothing pass.
 	water_cache: RefCell<[HashMap<(i32, i32), bool>; 3]>,
 	/// Biome-map texels `[savanna, shelf]` keyed by `(level_x, level_z)` then lattice index; see `build_biome_map_cached`.
-	biome_cache: RefCell<HashMap<(u32, u32), HashMap<(i32, i32), [u8; 2]>>>,
+	biome_cache: RefCell<HashMap<(u32, u32, u64), HashMap<(i32, i32), [u8; 4]>>>,
+	/// World-space centerline segments (estuary/mouth reaches) driving
+	/// the biome-map mud channel; rebuilt when rivers are ensured.
+	mud_segments: Vec<(f64, f64, f64, f64)>,
+	mud_epoch: u64,
 }
 
 impl Default for ProceduralWorld {
@@ -829,6 +855,8 @@ impl ProceduralWorld {
 			cells: Vec::new(),
 			water_cache: RefCell::new(Default::default()),
 			biome_cache: RefCell::new(Default::default()),
+			mud_segments: Vec::new(),
+			mud_epoch: 0,
 		}
 	}
 
@@ -929,7 +957,7 @@ impl ProceduralWorld {
 		let span_x = (max_x - min_x).max(1.);
 		let span_z = (max_z - min_z).max(1.);
 		let world_to_biome_uv = [1. / span_x, 1. / span_z, -min_x / span_x, -min_z / span_z];
-		let mut data = vec![0u8; (size * size * 2) as usize];
+		let mut data = vec![0u8; (size * size * 4) as usize];
 		let freq = if short_wavelength { 0.45 } else { 0.055 };
 		for py in 0..size {
 			let v = (py as f64 + 0.5) / size as f64;
@@ -945,9 +973,12 @@ impl ProceduralWorld {
 					_ => (fbm2(x * freq + 3.7, z * freq - 5.1, 42, 3) * 0.5 + 0.5).clamp(0., 1.) as f32,
 				};
 				let shelf = world.zip(field).map_or(0., |(w, field)| w.coastal_shelf_factor_from_field(x, z, field));
-				let idx = ((py * size + px) * 2) as usize;
+				let mud = world.zip(field).map_or(0., |(w, field)| w.mud_factor_from_field(x, z, field));
+				let idx = ((py * size + px) * 4) as usize;
 				data[idx] = (t * 255. + 0.5).clamp(0., 255.) as u8;
 				data[idx + 1] = (shelf * 255. + 0.5).clamp(0., 255.) as u8;
+				data[idx + 2] = (mud * 255. + 0.5).clamp(0., 255.) as u8;
+				data[idx + 3] = 255;
 			}
 		}
 		(data, world_to_biome_uv)
@@ -976,23 +1007,26 @@ impl ProceduralWorld {
 		if caches.values().map(HashMap::len).sum::<usize>() > 4_000_000 {
 			caches.clear();
 		}
-		let cache = caches.entry((level_x, level_z)).or_default();
-		let mut data = vec![0u8; (size * size * 2) as usize];
+		let cache = caches.entry((level_x, level_z, self.mud_epoch)).or_default();
+		let mut data = vec![0u8; (size * size * 4) as usize];
 		for py in 0..size {
 			let iz = iz0 + py as i32;
 			let z = (f64::from(iz) + 0.5) * step_z;
 			for px in 0..size {
 				let ix = ix0 + px as i32;
-				let [t, shelf] = *cache.entry((ix, iz)).or_insert_with(|| {
+				let [t, shelf, mud, a] = *cache.entry((ix, iz)).or_insert_with(|| {
 					let x = (f64::from(ix) + 0.5) * step_x;
 					let field = self.sample_water_field(x, z);
 					let t = self.biome_savanna_factor_from_field(x, z, field);
 					let shelf = self.coastal_shelf_factor_from_field(x, z, field);
-					[(t * 255. + 0.5).clamp(0., 255.) as u8, (shelf * 255. + 0.5).clamp(0., 255.) as u8]
+					let mud = self.mud_factor_from_field(x, z, field);
+					[(t * 255. + 0.5).clamp(0., 255.) as u8, (shelf * 255. + 0.5).clamp(0., 255.) as u8, (mud * 255. + 0.5).clamp(0., 255.) as u8, 255]
 				});
-				let idx = ((py * size + px) * 2) as usize;
+				let idx = ((py * size + px) * 4) as usize;
 				data[idx] = t;
 				data[idx + 1] = shelf;
+				data[idx + 2] = mud;
+				data[idx + 3] = a;
 			}
 		}
 		let (span_x, span_z) = (f64::from(size) * step_x, f64::from(size) * step_z);
@@ -1009,6 +1043,68 @@ impl ProceduralWorld {
 		let elev_shelf = 1. - smoothstep_f64(0.06, 0.30, depth_below + warp);
 		let chan_shelf = 1. - smoothstep_f64(0.0, 0.85, chan_factor);
 		elev_shelf.max(chan_shelf).clamp(0., 1.) as f32
+	}
+
+	/// World-space mud mask in `[0, 1]`: proximity to estuary/mouth
+	/// centerline segments, gated to near-waterline elevations with a
+	/// noise breakup. Salt/mud *geometry* still comes from the tiles;
+	/// this channel only tints, following curves tiles cannot.
+	fn mud_factor_from_field(&self, x: f64, z: f64, field: (f64, f64)) -> f32 {
+		if self.mud_segments.is_empty() {
+			return 0.;
+		}
+		let mut d2min = f64::INFINITY;
+		for &(ax, az, bx, bz) in &self.mud_segments {
+			let abx = bx - ax;
+			let abz = bz - az;
+			let len2 = abx * abx + abz * abz;
+			let tt = if len2 > 1e-9 { (((x - ax) * abx + (z - az) * abz) / len2).clamp(0., 1.) } else { 0. };
+			let dx = x - (ax + abx * tt);
+			let dz = z - (az + abz * tt);
+			d2min = d2min.min(dx * dx + dz * dz);
+		}
+		let thr = self.params.water_elev_threshold;
+		let elev = field.0;
+		let gate = smoothstep_f64(thr - 0.35, thr - 0.05, elev) * (1. - smoothstep_f64(thr + 0.30, thr + 0.60, elev));
+		let n = (fbm2(x * 0.33 + 7.7, z * 0.33 - 3.9, self.params.seed ^ 0xB10E, 2) * 0.5 + 0.5).clamp(0., 1.);
+		((1. - smoothstep_f64(0.9, 2.6, d2min.sqrt())) * gate * (0.65 + 0.35 * n)).clamp(0., 1.) as f32
+	}
+
+	fn rebuild_mud_segments(&mut self) {
+		self.mud_segments.clear();
+		let push_seg = |segs: &mut Vec<(f64, f64, f64, f64)>, a: (i32, i32), b: (i32, i32)| {
+			let (ax, az) = hex_center_f64(a.0, a.1);
+			let (bx, bz) = hex_center_f64(b.0, b.1);
+			segs.push((ax, az, bx, bz));
+		};
+		for &coord in &self.estuary_tiles {
+			if let Some(&mask) = self.river_masks.get(&coord) {
+				for dir in 0..6 {
+					if (mask >> dir) & 1 != 0 {
+						push_seg(&mut self.mud_segments, coord, (coord.0 + HEX_DIRS[dir].0, coord.1 + HEX_DIRS[dir].1));
+					}
+				}
+			}
+		}
+		for &coord in &self.mouth_tiles {
+			if let Some(&mask) = self.river_masks.get(&coord) {
+				for dir in 0..6 {
+					if (mask >> dir) & 1 != 0 {
+						push_seg(&mut self.mud_segments, coord, (coord.0 + HEX_DIRS[dir].0, coord.1 + HEX_DIRS[dir].1));
+					}
+				}
+			}
+			let wm = self.water_mask(coord.0, coord.1);
+			for dir in 0..6 {
+				if (wm >> dir) & 1 != 0 {
+					let nb = (coord.0 + HEX_DIRS[dir].0, coord.1 + HEX_DIRS[dir].1);
+					let (ax, az) = hex_center_f64(coord.0, coord.1);
+					let (bx, bz) = hex_center_f64(nb.0, nb.1);
+					self.mud_segments.push((ax, az, (ax + bx) * 0.5, (az + bz) * 0.5));
+				}
+			}
+		}
+		self.mud_epoch = self.mud_epoch.wrapping_add(1);
 	}
 
 	fn is_water_at(&self, x: f64, z: f64) -> bool {
@@ -1389,6 +1485,7 @@ impl ProceduralWorld {
 			let mask = committed_rivers.get(&coord).copied().unwrap_or(0);
 			self.river_masks.insert(coord, mask);
 		}
+		self.rebuild_mud_segments();
 	}
 
 	fn resolved_river_mask(&mut self, q: i32, r: i32) -> u8 {
