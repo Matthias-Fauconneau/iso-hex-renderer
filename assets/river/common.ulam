@@ -325,9 +325,10 @@ fn bob_ground_top(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: in
         // Wet/base colours are computed below, after the proximity gates:
         // the height-driven wet ramp must not darken whole interiors.
 
+        // BEGIN TRACE GATES — scripts/trace_tile.py splices everything
+        // between these markers into debug entries. Keep the block
+        // self-contained: inputs x, z, y, wy, s0..s5, apothem, has_ch_t.
         coast_d = bob_coast_dist(x, z, bob_s_mask(s0, s1, s2, s3, s4, s5), bob_v_mask(s0, s1, s2, s3, s4, s5), apothem);
-        mud_amt = bob_mud_band(y, wy) * 0.95 * smoothstep(0.0, 2.5, coast_d);
-        mud_amt = if bob_has(s0, s1, s2, s3, s4, s5, 2) { max_f(mud_amt, smoothstep(0.04, 0.09, y) * (1.0 - smoothstep(0.11, 0.17, y)) * 0.9) } else { mud_amt };
         d_ch = min_f(bob_ch_dist(x, z, s0, s1, s2, s3, s4, s5, 3, apothem), bob_ch_dist(x, z, s0, s1, s2, s3, s4, s5, 4, apothem));
         chan_gate = 1.0 - smoothstep(5.5, 7.5, d_ch);
         sea_gate = smoothstep(0.0, 1.2, coast_d) * (1.0 - smoothstep(3.0, 5.5, coast_d));
@@ -338,7 +339,6 @@ fn bob_ground_top(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: in
         d_nonmk = if s3 != 1 && s3 != 2 { min_f(d_nonmk, apothem - (x * edge_normal(3).x + z * edge_normal(3).z)) } else { d_nonmk };
         d_nonmk = if s4 != 1 && s4 != 2 { min_f(d_nonmk, apothem - (x * edge_normal(4).x + z * edge_normal(4).z)) } else { d_nonmk };
         d_nonmk = if s5 != 1 && s5 != 2 { min_f(d_nonmk, apothem - (x * edge_normal(5).x + z * edge_normal(5).z)) } else { d_nonmk };
-        has_ch_t = bob_has(s0, s1, s2, s3, s4, s5, 3) || bob_has(s0, s1, s2, s3, s4, s5, 4);
         rim_keep = 1.0 - smoothstep(1.2, 2.6, bob_d_close(x, z, apothem));
         // Wet darkening gated like mud: full in the rim zone (canonical rim
         // colours), near channels/sea in interiors, off elsewhere so
@@ -346,25 +346,11 @@ fn bob_ground_top(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: in
         // world-space mud field supplies the dark ribbon (~one edge
         // diameter around estuary centerlines) across hex boundaries.
         wet_gate = max_f(if has_ch_t { max_f(chan_gate, sea_gate) } else { sea_gate }, rim_keep);
-        wet = (if has_ch_t { smoothstep(0.24, 0.04, y) } else { smoothstep(0.23, 0.04, y) }) * wet_gate;
-        base_r = lerp(0.34, 0.052, wet) * silt;
-        base_g = lerp(0.26, 0.045, wet) * silt;
-        base_b = lerp(0.14, 0.038, wet) * silt;
         // Channel tiles: rim zone stays ungated (canonical per-edge-class mud).
         // Channel-free tiles: mud only in the rim zone or the sea apron,
         // suppressed near non-M/K rim planes so it cannot leak through a
         // corner onto an L/S rim (canonical mud there is zero).
         mud_gate = if has_ch_t { max_f(chan_gate, sea_gate) } else { max_f(sea_gate, rim_keep) };
-        mud_amt = if has_ch_t { mud_amt * lerp(1.0, mud_gate, smoothstep(0.8, 2.2, bob_d_close(x, z, apothem))) } else { mud_amt * mud_gate * smoothstep(0.0, 1.2, d_nonmk) };
-        r_final = lerp(base_r, 0.085, mud_amt * 0.90);
-        g_final = lerp(base_g, 0.072, mud_amt * 0.90);
-        b_final = lerp(base_b, 0.058, mud_amt * 0.90);
-
-        pool_amt = mud_amt * (1.0 - smoothstep(wy - 0.06, wy + 0.20, y));
-        r_final = lerp(r_final, 0.055, pool_amt * 0.50);
-        g_final = lerp(g_final, 0.048, pool_amt * 0.50);
-        b_final = lerp(b_final, 0.040, pool_amt * 0.50);
-
         salt_prox = 0.0;
         salt_prox = if s0 == 1 { max_f(salt_prox, 1.0 - smoothstep(0.0, 1.2, apothem - (x * edge_normal(0).x + z * edge_normal(0).z))) } else { salt_prox };
         salt_prox = if s1 == 1 { max_f(salt_prox, 1.0 - smoothstep(0.0, 1.2, apothem - (x * edge_normal(1).x + z * edge_normal(1).z))) } else { salt_prox };
@@ -380,6 +366,21 @@ fn bob_ground_top(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: in
         salt_amt = smoothstep(0.08, 0.16, y) * (1.0 - smoothstep(0.22, 0.28, y)) * 0.35 * salt_prox;
         salt_amt = salt_amt;
         salt_amt = clamp(salt_amt, 0.0, 1.0);
+        wet = (if has_ch_t { smoothstep(0.24, 0.04, y) } else { smoothstep(0.23, 0.04, y) }) * wet_gate;
+        mud_amt = bob_mud_band(y, wy) * 0.95 * smoothstep(0.0, 2.5, coast_d);
+        mud_amt = if bob_has(s0, s1, s2, s3, s4, s5, 2) { max_f(mud_amt, smoothstep(0.04, 0.09, y) * (1.0 - smoothstep(0.11, 0.17, y)) * 0.9) } else { mud_amt };
+        mud_amt = if has_ch_t { mud_amt * lerp(1.0, mud_gate, smoothstep(0.8, 2.2, bob_d_close(x, z, apothem))) } else { mud_amt * mud_gate * smoothstep(0.0, 1.2, d_nonmk) };
+        pool_amt = mud_amt * (1.0 - smoothstep(wy - 0.06, wy + 0.20, y));
+        // END TRACE GATES
+        base_r = lerp(0.34, 0.052, wet) * silt;
+        base_g = lerp(0.26, 0.045, wet) * silt;
+        base_b = lerp(0.14, 0.038, wet) * silt;
+        r_final = lerp(base_r, 0.085, mud_amt * 0.90);
+        g_final = lerp(base_g, 0.072, mud_amt * 0.90);
+        b_final = lerp(base_b, 0.058, mud_amt * 0.90);
+        r_final = lerp(r_final, 0.055, pool_amt * 0.50);
+        g_final = lerp(g_final, 0.048, pool_amt * 0.50);
+        b_final = lerp(b_final, 0.040, pool_amt * 0.50);
         r_final = lerp(r_final, 0.52, salt_amt * 0.85);
         g_final = lerp(g_final, 0.48, salt_amt * 0.85);
         b_final = lerp(b_final, 0.38, salt_amt * 0.85);
@@ -390,7 +391,6 @@ fn bob_ground_top(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: in
         // biome fields (savanna + mud channels, sampled by distance to the
         // estuary network) tint mudflats smoothly across hex boundaries
         // instead of every mudzone hex reading as a dark panel.
-        rim_keep = 1.0 - smoothstep(1.2, 2.6, bob_d_close(x, z, apothem));
         feature_mask = clamp(max_f(max_f(salt_amt * 0.8, submerged_mask), max_f(0.65 * smoothstep(0.05, 0.85, mud_amt), pool_amt * 1.2)) * rim_keep, 0.0, 1.0);
         bw = 1.0 - feature_mask;
         (
