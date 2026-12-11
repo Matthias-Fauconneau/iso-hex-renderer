@@ -324,7 +324,7 @@ fn river_ground_top(seed: int, edge_mask: int, apothem: float, style: int) -> Su
 
         // Wet bank darkening near/below RIVER_WATER_Y (0.14): dark mud on the
         // outside (cut bank), pale wet sand on the inside (point bar).
-        wet = smoothstep(0.28, 0.05, y);
+        wet = smoothstep(0.28, 0.02, y);
         wet_out_r = if style == 0 { 0.070 } else { 0.038 };
         wet_out_g = if style == 0 { 0.060 } else { 0.030 };
         wet_out_b = if style == 0 { 0.040 } else { 0.021 };
@@ -671,12 +671,12 @@ fn river_mouth_ground_top(seed: int, water_mask: int, vert_mask: int, apothem: f
         silt = lerp(silt_raw, 0.90, bank_rim_pin);
 
         coast_t = smoothstep(-apothem * 0.80, -apothem * 0.05, x);
-        wet = smoothstep(lerp(0.28, 0.23, coast_t), lerp(0.05, 0.04, coast_t), y);
+        wet = smoothstep(lerp(0.28, 0.23, coast_t), lerp(0.02, 0.04, coast_t), y);
         fringe_cell = worley(seed + 43, x * 1.55 + 1.1, z * 1.55 - 0.9);
         bank_band = smoothstep(lerp(0.21, 0.08, coast_t), lerp(0.25, 0.16, coast_t), y) * (1.0 - smoothstep(lerp(0.25, 0.22, coast_t), lerp(0.29, 0.28, coast_t), y));
         // Full pale fringe only at the rim (matches db_* coast); interior mudflats
         // stay muddy instead of washing out to a white blur.
-        fringe = bank_band * lerp(smoothstep(0.24, 0.60, fringe_cell.d1), 0.35, bank_rim_pin) * lerp(0.34, 0.85, coast_t) * lerp(1.0, 0.40, coast_t * (1.0 - bank_rim_pin));
+        fringe = bank_band * lerp(smoothstep(0.24, 0.60, fringe_cell.d1), 0.35, bank_rim_pin) * lerp(0.34, 0.85, coast_t) * lerp(1.0, 0.30, coast_t * (1.0 - bank_rim_pin));
 
         bed_r = lerp(0.038, 0.050, coast_t);
         bed_g = lerp(0.030, 0.042, coast_t);
@@ -695,11 +695,17 @@ fn river_mouth_ground_top(seed: int, water_mask: int, vert_mask: int, apothem: f
         bow = river_mouth_bow(water_mask);
         spit = river_mouth_spit(x, z, apothem, bow);
         mud_patch = worley(seed + 61, x * 0.55 + 4.0, z * 0.55 - 2.0);
-        mud_band = smoothstep(wy - 0.02, wy + 0.03, y) * (1.0 - smoothstep(wy + 0.13, wy + 0.19, y));
-        mud_amt = mud_band * (0.45 + 0.50 * coast_t) * (1.0 - spit) * (0.55 + 0.45 * smoothstep(0.25, 0.55, mud_patch.d1)) * (1.0 - bank_rim_pin * 0.85);
-        r_final = lerp(r_final, 0.110, mud_amt * 0.85);
-        g_final = lerp(g_final, 0.093, mud_amt * 0.85);
-        b_final = lerp(b_final, 0.072, mud_amt * 0.85);
+        mud_band = smoothstep(wy - 0.02, wy + 0.03, y) * (1.0 - smoothstep(wy + 0.24, wy + 0.30, y));
+        mud_amt = mud_band * (0.55 + 0.45 * coast_t) * (1.0 - spit) * (0.55 + 0.45 * smoothstep(0.25, 0.55, mud_patch.d1)) * (1.0 - bank_rim_pin * 0.85);
+        r_final = lerp(r_final, 0.085, mud_amt * 0.90);
+        g_final = lerp(g_final, 0.072, mud_amt * 0.90);
+        b_final = lerp(b_final, 0.058, mud_amt * 0.90);
+
+        // Dark mud pools sitting on the flat at/below the waterline fringe.
+        pool_amt = mud_band * smoothstep(0.52, 0.72, mud_patch.d1) * (1.0 - smoothstep(wy + 0.02, wy + 0.08, y)) * (1.0 - bank_rim_pin * 0.85);
+        r_final = lerp(r_final, 0.055, pool_amt * 0.80);
+        g_final = lerp(g_final, 0.048, pool_amt * 0.80);
+        b_final = lerp(b_final, 0.040, pool_amt * 0.80);
 
         // Saturated pale sand (not white) on the mouth spits.
         r_final = lerp(r_final, 0.46, spit * 0.90);
@@ -707,7 +713,7 @@ fn river_mouth_ground_top(seed: int, water_mask: int, vert_mask: int, apothem: f
         b_final = lerp(b_final, 0.20, spit * 0.90);
 
         submerged_mask = smoothstep(lerp(0.17, 0.02, coast_t), lerp(0.10, -0.06, coast_t), y);
-        feature_mask = clamp(max_f(max_f(fringe * lerp(1.25, 1.35, coast_t), submerged_mask), max_f(spit * 0.9, mud_amt * 0.85)), 0.0, 1.0);
+        feature_mask = clamp(max_f(max_f(fringe * lerp(1.25, 1.35, coast_t), submerged_mask), max_f(spit * 0.9, max_f(mud_amt * 1.2, pool_amt * 1.2))), 0.0, 1.0);
         bw = 1.0 - feature_mask;
         (
             position: (x: x, y: y, z: z),
