@@ -58,6 +58,11 @@ pub struct AssertSeamlessArgs {
 	/// Max allowed height difference on water surfaces
 	#[arg(long, default_value_t = 0.005)]
 	pub water_tol: f64,
+
+	/// Trace one pair of tile edges and exit, e.g.
+	/// --trace-pair assets/source/bab_09.glb:2 assets/source/bab_02.glb:0
+	#[arg(long = "trace-pair", value_name = "TILE:EDGE", num_args = 2)]
+	pub trace_pair: Option<Vec<String>>,
 }
 
 #[derive(Clone, Copy)]
@@ -1524,7 +1529,100 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 	})
 }
 
+fn sample_edge_height_profile(verts: &[([f64; 3], [f32; 3])], e: usize, bins: usize) -> Vec<f32> {
+	let (nx, nz, tx, tz) = edge_vector(e);
+	let hl = half_len();
+	let bin_w = 2.0 * hl / bins as f64;
+	let rim: Vec<(f64, f64)> = verts
+		.iter()
+		.filter_map(|(pos, _)| {
+			let d = (pos[0] * nx + pos[2] * nz - APOTHEM).abs();
+			if d <= 0.06 { Some((pos[0] * tx + pos[2] * tz, pos[1])) } else { None }
+		})
+		.collect();
+	(0..bins)
+		.map(|bin| {
+			let tc = -hl + (bin as f64 + 0.5) * bin_w;
+			let (mut sum, mut cnt) = (0f64, 0usize);
+			for &(t, y) in &rim {
+				if (t - tc).abs() <= bin_w * 0.6 {
+					sum += y;
+					cnt += 1;
+				}
+			}
+			if cnt > 0 {
+				return (sum / cnt as f64) as f32;
+			}
+			rim.iter()
+				.min_by(|a, b| (a.0 - tc).abs().partial_cmp(&(b.0 - tc).abs()).unwrap_or(std::cmp::Ordering::Equal))
+				.map(|(_, y)| *y as f32)
+				.unwrap_or(f32::NAN)
+		})
+		.collect()
+}
+
+/// `--trace-pair A:Ea B:Eb`: print per-bin colour/biome/height profiles for
+/// both edges (forward and reversed pairing) and exit without asserting.
+fn trace_pair_run(pair: &[String]) -> Result<(), String> {
+	let parse = |s: &String| -> Result<(PathBuf, usize), String> {
+		let (path, edge) = s.rsplit_once(':').ok_or_else(|| format!("Invalid --trace-pair '{s}'. Expected TILE:EDGE"))?;
+		let e: usize = edge.trim().parse().map_err(|_| format!("Invalid --trace-pair '{s}'. Edge must be 0..6"))?;
+		if e > 5 {
+			return Err(format!("Invalid --trace-pair '{s}'. Edge must be 0..6"));
+		}
+		Ok((PathBuf::from(path), e))
+	};
+	let (pa, ea) = parse(&pair[0])?;
+	let (pb, eb) = parse(&pair[1])?;
+	let ma = load_receiver_mesh(&pa)?;
+	let mb = load_receiver_mesh(&pb)?;
+	let bins = PROFILE_BINS;
+	let ca = sample_edge_color_profile(&ma.ground_verts, ea, bins);
+	let cb = sample_edge_color_profile(&mb.ground_verts, eb, bins);
+	let ba = sample_biome_profile(&ma.ground_biome_verts, ea, bins);
+	let bb = sample_biome_profile(&mb.ground_biome_verts, eb, bins);
+	let ha = sample_edge_height_profile(&ma.ground_verts, ea, bins);
+	let hb = sample_edge_height_profile(&mb.ground_verts, eb, bins);
+
+	let max_diffs = |reversed: bool| -> (f32, f32, f32) {
+		let (mut dc, mut db, mut dh) = (0f32, 0f32, 0f32);
+		for i in 0..bins {
+			let j = if reversed { bins - 1 - i } else { i };
+			for c in 0..3 {
+				dc = dc.max((ca[i][c] - cb[j][c]).abs());
+			}
+			if ba[i].is_finite() && bb[j].is_finite() {
+				db = db.max((ba[i] - bb[j]).abs());
+			}
+			if ha[i].is_finite() && hb[j].is_finite() {
+				dh = dh.max((ha[i] - hb[j]).abs());
+			}
+		}
+		(dc, db, dh)
+	};
+	for reversed in [false, true] {
+		let (dc, db, dh) = max_diffs(reversed);
+		println!(
+			"{} vs {}: colour_max={dc:.4} biome_max={db:.4} height_max={dh:.5}",
+			if reversed { "reversed" } else { "forward " },
+			"pairing"
+		);
+	}
+	println!("bin | A.colour (r,g,b) | B.colour | dcol | A.bio B.bio | A.h B.h");
+	for i in 0..bins {
+		let dc = (0..3).map(|c| (ca[i][c] - cb[i][c]).abs()).fold(0f32, f32::max);
+		println!(
+			"{i:3} | ({:.3},{:.3},{:.3}) | ({:.3},{:.3},{:.3}) | {dc:.3} | {:.3} {:.3} | {:.4} {:.4}",
+			ca[i][0], ca[i][1], ca[i][2], cb[i][0], cb[i][1], cb[i][2], ba[i], bb[i], ha[i], hb[i]
+		);
+	}
+	Ok(())
+}
+
 pub fn run(args: AssertSeamlessArgs, repo_root: &Path) -> Result<(), String> {
+	if let Some(ref pair) = args.trace_pair {
+		return trace_pair_run(pair);
+	}
 	let dirs = if args.dirs.is_empty() { vec![repo_root.join("assets/source"), repo_root.join("assets/3d"), repo_root.join("assets/impostors")] } else { args.dirs };
 
 	let mut failed = false;
