@@ -596,7 +596,7 @@ fn river_mouth_height(seed: u64, x: f64, z: f64, water_mask: u8, vert_mask: u8, 
 	let plateau_y = wy + 0.045 - 0.055 * smoothstep_f64(0.55, 0.75, mud_d1 as f64);
 	let blend = mud_zone * (1. - rim_t) * coast_side * channel_protect * river_lock * 0.85;
 	let y1 = lerp(y_combined, plateau_y, blend);
-	let y1 = y1 - mud_creek_mirror(x, z, 63 - 8 - water_mask, seed, apothem) * 0.08 * blend;
+	let y1 = y1 - mud_creek_mirror(x, z, 63 - 8 - water_mask, apothem) * 0.08 * blend;
 	let coast_scale = smoothstep_f64(0.2, 1.8, mud_coast_dist_mirror(x, z, water_mask, vert_mask, apothem));
 	mud_rim_apply_mirror(y1, x, z, 63 - 8 - water_mask, apothem, coast_scale)
 }
@@ -735,7 +735,7 @@ fn mud_coast_dist_mirror(x: f64, z: f64, water_mask: u8, vert_mask: u8, apothem:
 }
 
 /// Mirror of `mud_creek` in `assets/river/common.ulam`.
-fn mud_creek_mirror(x: f64, z: f64, mask: u8, seed: u64, apothem: f64) -> f64 {
+fn mud_creek_mirror(x: f64, z: f64, mask: u8, apothem: f64) -> f64 {
 	let mut best = 0f64;
 	for e in 0..6 {
 		if (mask >> e) & 1 != 0 {
@@ -743,7 +743,7 @@ fn mud_creek_mirror(x: f64, z: f64, mask: u8, seed: u64, apothem: f64) -> f64 {
 			let (tx, tz) = (-nz, nx);
 			let d_in = apothem - (x * nx + z * nz);
 			let u = x * tx + z * tz;
-			let center = 1.6 * (d_in * 0.85 + e as f64 * 2.3 + (seed % 13) as f64).sin();
+			let center = 1.5 * (d_in * 0.85).sin();
 			let dist = (u - center).abs();
 			let m = smoothstep_f64(0.95, 0.30, dist) * smoothstep_f64(0.1, 1.2, d_in) * (1. - smoothstep_f64(4.2, 5.8, d_in));
 			best = best.max(m);
@@ -755,13 +755,12 @@ fn mud_creek_mirror(x: f64, z: f64, mask: u8, seed: u64, apothem: f64) -> f64 {
 /// Mirror of `mud_shoulder_height` in `assets/river/common.ulam`.
 fn mud_shoulder_height_mirror(seed: u64, x: f64, z: f64, mud_mask: u8, style: u8, apothem: f64) -> f64 {
 	let base = dual_blob_height(seed, x, z, 0, 0, apothem);
-	let (dep_out0, dep_out1, dip, amp) = match style {
-		1 => (2.0, 3.2, 0.050, 4.8),
-		2 => (2.8, 4.2, 0.015, 2.8),
-		3 => (2.2, 4.0, 0.065, 6.0),
-		_ => (2.4, 3.6, 0.030, 3.6),
+	let dip = match style {
+		1 => 0.050,
+		2 => 0.015,
+		3 => 0.065,
+		_ => 0.030,
 	};
-	let (wob_d1, _) = ulam_worley_2d(seed + 91, (x * 0.18 + 2.0) as f32, (z * 0.18 - 1.0) as f32);
 	let mut dep = 0f64;
 	for e in 0..6 {
 		if (mud_mask >> e) & 1 != 0 {
@@ -769,16 +768,16 @@ fn mud_shoulder_height_mirror(seed: u64, x: f64, z: f64, mud_mask: u8, style: u8
 			let (tx, tz) = (-nz, nx);
 			let d_in = apothem - (x * nx + z * nz);
 			let u = x * tx + z * tz;
-			let shift = (wob_d1 as f64 - 0.5) * amp * smoothstep_f64(1.0, 3.0, d_in);
-			let o0w = (dep_out0 + shift).max(2.0);
-			let o1w = (dep_out1 + shift).max(o0w + 0.7);
+			let shift = (1.35 * (u * 1.35 + d_in * 0.7).sin() + 0.75 * (u * 2.9 - d_in * 1.1).sin()) * smoothstep_f64(1.0, 3.0, d_in);
+			let o0w = (2.2 + shift).max(2.0);
+			let o1w = (3.8 + shift).max(o0w + 0.7);
 			let w = mud_edge_along(u) * (1. - smoothstep_f64(o0w, o1w, d_in));
 			dep = dep.max(w);
 		}
 	}
 	let (mud_d1, _) = ulam_worley_2d(seed + 61, (x * 0.55 + 4.0) as f32, (z * 0.55 - 2.0) as f32);
 	let plateau_y = GLB_MUD_RIM_PLATEAU - dip * smoothstep_f64(0.40, 0.90, mud_d1 as f64) * (1. - mud_rim_w_mirror(x, z, mud_mask, apothem));
-	lerp(base, plateau_y, dep) - mud_creek_mirror(x, z, mud_mask, seed, apothem) * 0.09 * (0.35 + 0.65 * dep)
+	lerp(base, plateau_y, dep) - mud_creek_mirror(x, z, mud_mask, apothem) * 0.09 * (0.35 + 0.65 * dep)
 }
 
 /// Mirror of `estuary_height` in `assets/river/common.ulam`.
@@ -803,7 +802,7 @@ fn estuary_height_mirror(seed: u64, x: f64, z: f64, edge_mask: u8, apothem: f64)
 	let plateau_y = wy + 0.045 - 0.055 * smoothstep_f64(0.55, 0.75, mud_d1 as f64);
 	let blend = mud_zone * (1. - rim_t) * channel_protect * inactive_lock * 0.85;
 	let y1 = lerp(y0, plateau_y, blend);
-	let y1 = y1 - mud_creek_mirror(x, z, 63 - edge_mask, seed, apothem) * 0.08 * blend;
+	let y1 = y1 - mud_creek_mirror(x, z, 63 - edge_mask, apothem) * 0.08 * blend;
 	(mud_rim_apply_mirror(y1, x, z, 63 - edge_mask, apothem, 1.0), asym)
 }
 
