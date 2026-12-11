@@ -19,6 +19,24 @@ use world::{
 	DEFAULT_WORLD_PARAMS_PATH, DEFAULT_WORLD_RADIUS, ProceduralParams, ProceduralWorld, build_river_grid, export_world_map, generate_mangrove_mud_decal_rgba, generate_seagrass_decal_rgba, generate_swale_decal_rgba, generate_turf_algae_decal_rgba, print_used_tiles,
 };
 
+/// First GLB's stored align offset (GLB units), mirroring HexRenderer.
+fn read_align_y_offset() -> f32 {
+	let first = renderer::TILE_VARIANT_DIRS.first().copied().unwrap_or("water_00_open");
+	let path = Path::new("assets/3d").join(format!("{first}.glb"));
+	let Ok(bytes) = std::fs::read(&path) else { return 0.52 };
+	if bytes.len() < 20 || &bytes[0..4] != b"glTF" {
+		return 0.52;
+	}
+	let len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+	let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes[20..20 + len.min(bytes.len().saturating_sub(20))]) else { return 0.52 };
+	json.get("asset")
+		.and_then(|a| a.get("extras"))
+		.and_then(|e| e.get("align_y_offset"))
+		.and_then(|v| v.as_f64())
+		.map(|v| v as f32)
+		.unwrap_or(0.52)
+}
+
 fn main() -> Result {
 	let cfg = CliConfig::parse();
 
@@ -34,8 +52,23 @@ fn main() -> Result {
 		if let Some(layout) = cfg.app.world_layout {
 			params.layout = layout;
 		}
-		let mut world = ProceduralWorld::with_params_and_align(params, 0.0);
-		world.extend_radius(cfg.world_map_radius);
+		let mut world = ProceduralWorld::with_params_and_align(params, read_align_y_offset());
+		if cfg.world_map_match_render {
+			// Same streaming generation as the headless render at the CLI
+			// view params, so per-hex variant/yaw/height match the frame.
+			let (w, h) = (cfg.resolution[0] as f32, cfg.resolution[1] as f32);
+			let tile_px = app::REF_TILE_PX * (h / app::REF_HEIGHT) * cfg.app.zoom;
+			let px_per_world = tile_px / 3f32.sqrt();
+			let pitch = std::f32::consts::FRAC_PI_4;
+			let view_angle = cfg.app.initial_yaw_deg.to_radians();
+			let (sa, ca) = view_angle.sin_cos();
+			let uy = cfg.app.pan[1] / pitch.sin().max(1e-4);
+			let rotated = [cfg.app.pan[0] * ca - uy * sa, (cfg.app.pan[0] * sa + uy * ca) * pitch.sin()];
+			let cam_off = [rotated[0] * (h / app::REF_HEIGHT) * cfg.app.zoom, rotated[1] * (h / app::REF_HEIGHT) * cfg.app.zoom];
+			world.extend_for_view(w, h, px_per_world, pitch.sin(), view_angle, cam_off);
+		} else {
+			world.extend_radius(cfg.world_map_radius);
+		}
 		let data = world.world_map_data();
 		export_world_map(&data, out_dir)?;
 		println!("Exported world map ({} cells, radius {}) to {}", data.len(), cfg.world_map_radius, out_dir.display());

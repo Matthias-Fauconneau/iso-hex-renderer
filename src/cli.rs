@@ -135,6 +135,12 @@ pub struct CliConfig {
 	#[arg(long, default_value_t = 32)]
 	pub world_map_radius: i32,
 
+	/// Generate the world map with the render's view-matching streaming
+	/// pass (extend_for_view at the CLI resolution/zoom/pan/yaw) so cells
+	/// match the rendered frame for grid overlays
+	#[arg(long)]
+	pub world_map_match_render: bool,
+
 	#[command(flatten)]
 	pub app: AppConfig,
 

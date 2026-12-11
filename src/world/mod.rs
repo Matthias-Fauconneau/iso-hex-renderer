@@ -829,11 +829,11 @@ pub fn export_world_map(cells_data: &[WorldMapCell], dir: &std::path::Path) -> R
 	class_img.save(dir.join("classification.png")).map_err(|e| e.to_string())?;
 	biome_img.save(dir.join("biome.png")).map_err(|e| e.to_string())?;
 
-	let mut csv = String::from("q,r,world_x,world_z,variant,yaw,classification,savanna,shelf,mud\n");
+	let mut csv = String::from("q,r,world_x,world_y,world_z,variant,yaw,classification,savanna,shelf,mud\n");
 	for c in cells_data {
 		csv.push_str(&format!(
-			"{},{},{:.4},{:.4},{},{},{},{:.4},{:.4},{:.4}\n",
-			c.q, c.r, c.world_x, c.world_z, c.variant_index, c.yaw_index, c.classification, c.savanna, c.shelf, c.mud
+			"{},{},{:.4},{:.4},{:.4},{},{},{},{:.4},{:.4},{:.4}\n",
+			c.q, c.r, c.world_x, c.world_y, c.world_z, c.variant_index, c.yaw_index, c.classification, c.savanna, c.shelf, c.mud
 		));
 	}
 	std::fs::write(dir.join("cells.csv"), csv).map_err(|e| e.to_string())?;
