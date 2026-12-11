@@ -1,31 +1,30 @@
 # Architecture
 
 ## Workspace & Directory Layout
-- `Cargo.toml` / `build.rs`: Workspace root (`iso-hex-renderer` + `tools`), compiling WGSL shaders (`shaders/`) to SPIR-V at build time via `naga` with type-safe bindings reflected by `vulkano-spirv`.
-- `src/main.rs`: Default binary entry point parsing `CliConfig` (`src/cli.rs`), handling `--list-tiles`, watching `DEFAULT_WORLD_PARAMS_PATH` for live reloads in `--interactive` mode via `ui::run_with_trigger_and_gpu`, or delegating to `src/headless.rs`.
-- `src/cli.rs`: Command-line interface definitions (`CliConfig`) and flag parsing.
-- `src/modes.rs`: Rendering and shading mode enums (`RendererMode`, `LightingMode`, `Shadow3dMode`, `ImpostorShadingMode`) and GPU preference routing (`Discrete` for `3d`, `Integrated` for `sprite`/`scatter`/`impostor`).
-- `src/headless.rs`: Headless Vulkano context initialization, double-buffered frame profiling (`profile_frames`), and offscreen PNG capture (`app.capture_png`).
-- `src/app/`: `App` state, input/camera handling, and frame rendering (`App::new`, `App::paint`, `App::capture_png`) over the `ui` Vulkano/Wayland crate.
-- `src/renderer/`: Hybrid Vulkano rendering pipelines (`3d`, `impostor`, `scatter`, `sprite`), shadow maps, and SPIR-V shader bindings.
-- `src/world/`: Hexagonal coordinate grid, river grid generation (`build_river_grid`), tile instance management, and streaming.
-- `src/bin/baker.rs`: Offline asset baker generating view passes, normal maps, and shadow casters encoded into `.ktx2` (BC7 via `ctt`).
-- `tools/`: `asset-tools` workspace crate for bounds alignment (`align`), mesh optimization (`optimize-3d`, `optimize-impostors`), and parity testing (`compare`, `e2e`).
-- `ulam/`: Declarative procedural mesh scripts (canonical source for tile and feature `.glb` geometry).
-- `scripts/`: Build, baking, and inspection automation (`bake.fish`, `gallery.py`).
-- `shaders/`: WGSL shader sources compiled to SPIR-V by `build.rs`.
-- `specs/`: Formal system contracts (`coordinates.md`, `baking.md`, `rendering.md`).
-- `ui/`: Local path-patched `ui` crate providing Vulkano/Wayland windowing and widget/context primitives.
+- `Cargo.toml` / `build.rs`: Workspace root members `iso-hex-renderer` (default binary) and `tools` (`asset-tools`); `glb-opt/` is an excluded local workspace member used by `asset-tools`. `build.rs` compiles `shaders/*.wgsl` (`baker`, `hex_tile`, `mesh3d`, `scatter`, `scatter_resolve`, `shadow_pass`, `water_plane`) to SPIR-V at build time via `naga`, with type-safe bindings reflected by `vulkano-spirv`. The `ui` crate is path-patched to the local `ui/` directory.
+- `src/main.rs`: Entry point parsing `CliConfig` (`src/cli.rs`). `--list-tiles` and `--export-decals` exit early; `--interactive` runs the windowed `ui` app with a `notify` watcher on `world.json` (`DEFAULT_WORLD_PARAMS_PATH`) for live world reloads; otherwise delegates to headless rendering in `src/headless.rs` (Vulkano context, double-buffered frame profiling, offscreen PNG capture with magenta hole-detection clear).
+- `src/cli.rs`: `CliConfig` / `AppConfig` flag parsing (renderer, lighting, shadow, zoom/pan/yaw, `--pick`, resolution, profiling).
+- `src/modes.rs`: `RendererMode` (`sprite`/`scatter`/`impostor`/`3d`), `LightingMode`, `Shadow3dMode`, `ImpostorShadingMode`, and per-mode preferred-GPU routing (`Discrete` for `3d`, `Integrated` for `sprite`/`scatter`/`impostor`).
+- `src/app/`: `App` state and frame orchestration — `mod.rs` (window/camera state, `rotate_iso` pan/yaw math, tile picking) and `paint.rs` (per-mode paint passes, 60°-bracketed sun-caster shadow caching, biome-map/decal rebuilds on world epoch change).
+- `src/renderer/`: `mod.rs` (`HexRenderer`: baked bindless sprite/scatter textures, per-variant fitted `height_scale` validation, biome map and ground-decal uploads), `mesh3d.rs` (`Mesh3dRenderer` for close-up `3d`, impostor, and unoptimized `--3d-source` meshes), `ktx2_loader.rs`.
+- `src/world/`: Hex grid, canonical tile-variant specs and connectivity validation (`mod.rs`: dual-blob variants 0–70, inland rivers 71–75, river mouths 76–79, extra full-land 80–82, debug 83, slopes 84–95, feature overlays 96+), and the streaming procedural world (`procedural.rs`: water-mask smoothing, river tree networks grown from headwaters to coastal mouths, relief/slope tiers, world-placed feature trees/shrubs, cached world-space biome map) plus terrain decals (`decal.rs`).
+- `src/bin/baker.rs`: Offline baker rendering multi-pass `.ktx2` sprites (albedo/normal/height/shadow/biome/foliage/sun-caster) from `assets/3d/*.glb`, with per-variant fitted world-Y `height_scale`.
+- `tools/`: `asset-tools` workspace crate (`tools/src/main.rs`) with subcommands `align` (uniform Y=0 floor + seamlessness assert), `assert-seamless` (edge height/color contracts, incl. the river edge contract), `optimize-3d` (`assets/source` → `assets/3d` via `glb-opt` with border locking and water-plane fitting), `optimize-impostors` (`assets/3d` → `assets/impostors` by area trimming), and verification suites `compare` / `e2e`.
+- `assets/dualblob/*.ulam`, `assets/river/*.ulam`: Tracked terrain-tile sources (71 dual-blob tiles + `common.ulam`; 9 river/mouth tiles + `common.ulam`). These are the canonical geometry authority for terrain tiles; never edit generated `.glb` binaries directly.
+- `ulam/` (nested, git-ignored checkout): The `ulam` compiler crate and binary, plus non-terrain sources that stayed behind — `slope/` (12 escarpment tiles), `features/` (tree/shrub/mangrove feature overlays), `examples/`, `debug_tile.ulam`, and docs. Compile a tile by concatenating modules in order (later `main` wins), e.g. `ulam assets/dualblob/common.ulam assets/river/common.ulam assets/river/river_01_straight.ulam -o assets/source/river_01_straight.glb`.
+- `assets/source/`, `assets/3d/`, `assets/impostors/`, `assets/baked/`: Generated runtime assets (all git-ignored): compiled source GLBs, optimized 3D/impostor GLBs, and baked `.ktx2` textures + metadata. Failure artifacts from `assert-seamless` land in `assets/source/seam_mismatches/`.
+- `scripts/`: `refresh.fish` (full pipeline: build `baker`/`asset-tools`, `align`, `optimize-3d`, `optimize-impostors`, `bake.fish --all --changed`; it does **not** recompile `.ulam` sources — compile those first), `bake.fish` (asserts `assets/3d` seamlessness, then bakes selected/all/feature tiles), `gallery.py` (labeled contact sheets via `baker`, `--watch` for incremental updates), `verify_biome_weight.py`.
+- `shaders/`: WGSL sources compiled by `build.rs` (see above).
+- `specs/`: Formal contracts — `coordinates.md`, `baking.md`, `rendering.md`, `water.md`, `ulam-tiles.md` (seamless tile authoring incl. the river edge contract), `gallery/tile-families.md` (+ gallery images), `audits/`, and reference renders (`inlet.jpg`, `coast.jpg`, `mangrove*.jpg`).
+- `world.json`: Live-reloaded procedural world parameters (seed, water/river shaping, feature densities).
 
 ## Entry Points
-- `cargo run`: Runs `iso-hex-renderer` (default binary) for `--interactive` windowed rendering, `--list-tiles`, headless PNG capture, or `--profile-frames`.
-- `cargo run --bin baker`: Runs the offline texture, normal, and shadow baker.
-- `cargo run -p asset-tools -- <subcommand>`: Runs asset alignment, mesh optimization, and E2E/parity comparison suites.
+- `cargo run`: Headless render to `output.png` by default; `--interactive` for the windowed app, `--list-tiles` to summarize resolved variants, `--export-decals <DIR>`, `--profile <N>` for frame timing.
+- `cargo run --bin baker`: Offline baker (normally driven via `./scripts/bake.fish <tile.glb…|--all|--features>`).
+- `cargo run -p asset-tools -- <align|assert-seamless|optimize-3d|optimize-impostors|compare|e2e>`: Asset pipeline and parity verification.
 
 ## End-to-End Data Flow
 1. **Build Time (`build.rs` + `shaders/`):** Compiles WGSL shaders to SPIR-V via `naga` and generates Rust uniform/vertex interface types via `vulkano-spirv`.
-2. **Offline Asset Pipeline (`ulam/` -> `tools/` -> `baker.rs`):** Procedural `.ulam` scripts compile to `.glb` meshes -> `asset-tools` normalizes bounds and builds runtime 3D/impostor variants -> `./scripts/bake.fish` bakes multi-mip view passes, normal maps, and shadow casters into BC7 `.ktx2` textures with embedded bake metadata.
-3. **World & Streaming (`src/world/`):** Generates and streams hex grid chunks (with live reload when `DEFAULT_WORLD_PARAMS_PATH` changes), mapping tiles, sparse feature overlays, and `biome_weight` masks into GPU instance buffers.
-4. **Hybrid Frame Render (`src/renderer/`):** Selects the preferred Vulkan GPU (`RendererMode::preferred_gpu()`), validates asset bake metadata at load time, and renders passes (`App::paint`) into the interactive `ui` Wayland swapchain or offscreen `B8G8R8A8_SRGB` images (`src/headless.rs`).
-
-
+2. **Offline Asset Pipeline (`assets/*.ulam` + `ulam/` → `tools/` → `baker.rs`):** `.ulam` scripts compile (manually, see layout note above) to `assets/source/*.glb` → `asset-tools align` shifts the global minimum Y to 0 across **all** source GLBs together (stored per-asset as `align_y_offset`; aligning a subset alone would compute a subset-local offset) and asserts seamlessness → `optimize-3d` produces `assets/3d/` (border-locked simplification, water-plane fit) → `optimize-impostors` produces `assets/impostors/` → `./scripts/bake.fish` bakes multi-mip view passes, normal maps, shadow/biome/foliage passes, and sun casters into BC-compressed `.ktx2` textures with embedded bake metadata (pitch, sun elevation, per-variant fitted `height_scale`).
+3. **World & Streaming (`src/world/`):** `ProceduralWorld` generates hex cells deterministically from `world.json` (smoothed water mask → dual-blob autotiling; river networks grown as trees from inland headwaters to single coastal mouths, resolved to river/mouth variants by canonical edge masks + yaw; relief tiers → slope variants), streams/extends coverage for the current view, places sparse feature overlays (mangroves, acacias, palms, …) by mirrored heightfields, and builds a world-space biome map + terrain decals cached per world epoch. `world.json` edits live-reload in interactive mode.
+4. **Hybrid Frame Render (`src/renderer/`):** Selects the preferred Vulkan GPU (`RendererMode::preferred_gpu()`), validates asset bake metadata at load time, and renders passes (`App::paint`) into the interactive `ui` Wayland swapchain or offscreen `B8G8R8A8_SRGB` images (`src/headless.rs`). Modes: baked sprites, single-pass scatter of foliage points over the impostor mesh, impostor meshes, and full 3D meshes (close zoom or `--3d-source`), all sharing world-space biome shading and sun-caster/intra-tile shadows.
