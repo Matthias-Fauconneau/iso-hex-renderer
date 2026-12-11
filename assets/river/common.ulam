@@ -278,6 +278,107 @@ fn river_bank_profile(d: float, style: int) -> float =
         smoothstep(0.30, 1.30, d) * 0.72 + smoothstep(1.30, 2.20, d) * 0.28
     };
 
+// --- Canonical mudflat rim (estuary/mouth <-> mud-shoulder contract) ---
+// Inactive (land) edges of estuary and mouth tiles are *mud edges*: the
+// mudflat plateau runs right to the rim at plateau level mid-edge and
+// rises to GROUND_Y only at the corners, with mud coloring and
+// biome_weight == 0 at the rim. Mud-shoulder tiles placed on the
+// neighboring land hexes share this exact rim profile (same along-edge
+// window, plateau level, mud color, and biome weight), so the mudflat
+// crosses the border continuously instead of stopping at a dry hex
+// crest. Placement guarantees every land neighbor across an estuary/
+// mouth inactive edge is a shoulder tile (full-land hexes; rarer
+// coastal/slope fallbacks keep a small dry step at the rim).
+let MUD_RIM_PLATEAU: float = 0.185;
+
+fn mud_edge_along(u: float) -> float =
+    1.0 - smoothstep(2.2, 3.3, abs(u));
+
+fn mud_rim_edge_w(x: float, z: float, e: int, apothem: float) -> float {
+    n = edge_normal(e);
+    t = edge_tangent(e);
+    s = x * n.x + z * n.z;
+    u = x * t.x + z * t.z;
+    d_in = apothem - s;
+    // Along x depth blend toward the constant plateau target: at the
+    // rim (land-locked y1 == GROUND_Y) the result is exactly
+    // lerp(GROUND_Y, plateau, mud_edge_along(u)) on every tile family,
+    // and near corners along -> 0 leaves coast/bevel heights untouched.
+    // Segment-end falloff keeps an adjacent edge's extension from
+    // pulling heights near this edge's corners.
+    mud_edge_along(u) * (1.0 - smoothstep(1.2, 2.2, d_in)) * (1.0 - smoothstep(3.35, 4.15, abs(u)))
+}
+
+fn mud_rim_w(x: float, z: float, mask: int, apothem: float) -> float {
+    w0 = if has_bit(mask, 0) { mud_rim_edge_w(x, z, 0, apothem) } else { 0.0 };
+    w1 = if has_bit(mask, 1) { mud_rim_edge_w(x, z, 1, apothem) } else { 0.0 };
+    w2 = if has_bit(mask, 2) { mud_rim_edge_w(x, z, 2, apothem) } else { 0.0 };
+    w3 = if has_bit(mask, 3) { mud_rim_edge_w(x, z, 3, apothem) } else { 0.0 };
+    w4 = if has_bit(mask, 4) { mud_rim_edge_w(x, z, 4, apothem) } else { 0.0 };
+    w5 = if has_bit(mask, 5) { mud_rim_edge_w(x, z, 5, apothem) } else { 0.0 };
+    max_f(max_f(w0, w1), max_f(max_f(w2, w3), max_f(w4, w5)))
+}
+
+// Mud color window at the rim: full mud at the rim mid-edge, fading
+// 0.9--1.8 m inside so interior coloring (lock-based) takes over.
+fn mud_rim_color_edge_w(x: float, z: float, e: int, apothem: float) -> float {
+    n = edge_normal(e);
+    t = edge_tangent(e);
+    s = x * n.x + z * n.z;
+    u = x * t.x + z * t.z;
+    d_in = apothem - s;
+    mud_edge_along(u) * (1.0 - smoothstep(0.9, 1.8, d_in))
+}
+
+fn mud_rim_color_w(x: float, z: float, mask: int, apothem: float) -> float {
+    w0 = if has_bit(mask, 0) { mud_rim_color_edge_w(x, z, 0, apothem) } else { 0.0 };
+    w1 = if has_bit(mask, 1) { mud_rim_color_edge_w(x, z, 1, apothem) } else { 0.0 };
+    w2 = if has_bit(mask, 2) { mud_rim_color_edge_w(x, z, 2, apothem) } else { 0.0 };
+    w3 = if has_bit(mask, 3) { mud_rim_color_edge_w(x, z, 3, apothem) } else { 0.0 };
+    w4 = if has_bit(mask, 4) { mud_rim_color_edge_w(x, z, 4, apothem) } else { 0.0 };
+    w5 = if has_bit(mask, 5) { mud_rim_color_edge_w(x, z, 5, apothem) } else { 0.0 };
+    max_f(max_f(w0, w1), max_f(max_f(w2, w3), max_f(w4, w5)))
+}
+
+fn mud_rim_edge_apply(y: float, x: float, z: float, e: int, apothem: float, active: bool, scale: float) -> float {
+    if active {
+        t = edge_tangent(e);
+        u = x * t.x + z * t.z;
+        lerp(y, MUD_RIM_PLATEAU, mud_rim_edge_w(x, z, e, apothem) * scale)
+    } else {
+        y
+    }
+}
+
+fn mud_rim_apply(y: float, x: float, z: float, mask: int, apothem: float, scale: float) -> float {
+    y1 = mud_rim_edge_apply(y, x, z, 0, apothem, has_bit(mask, 0), scale);
+    y2 = mud_rim_edge_apply(y1, x, z, 1, apothem, has_bit(mask, 1), scale);
+    y3 = mud_rim_edge_apply(y2, x, z, 2, apothem, has_bit(mask, 2), scale);
+    y4 = mud_rim_edge_apply(y3, x, z, 3, apothem, has_bit(mask, 3), scale);
+    y5 = mud_rim_edge_apply(y4, x, z, 4, apothem, has_bit(mask, 4), scale);
+    mud_rim_edge_apply(y5, x, z, 5, apothem, has_bit(mask, 5), scale)
+}
+
+// Distance to the nearest coastal water feature (water edge segment or
+// water vertex), mirroring dual_blob_height_variant's d_water inputs.
+fn mud_coast_dist(x: float, z: float, water_mask: int, vert_mask: int, apothem: float) -> float {
+    de0 = dual_edge_water_dist(x, z, water_mask, vert_mask, 0, apothem);
+    de1 = dual_edge_water_dist(x, z, water_mask, vert_mask, 1, apothem);
+    de2 = dual_edge_water_dist(x, z, water_mask, vert_mask, 2, apothem);
+    de3 = dual_edge_water_dist(x, z, water_mask, vert_mask, 3, apothem);
+    de4 = dual_edge_water_dist(x, z, water_mask, vert_mask, 4, apothem);
+    de5 = dual_edge_water_dist(x, z, water_mask, vert_mask, 5, apothem);
+    de_min = min_f(min_f(de0, de1), min_f(min_f(de2, de3), min_f(de4, de5)));
+    dv0 = dual_vert_water_dist(x, z, vert_mask, 0, apothem);
+    dv1 = dual_vert_water_dist(x, z, vert_mask, 1, apothem);
+    dv2 = dual_vert_water_dist(x, z, vert_mask, 2, apothem);
+    dv3 = dual_vert_water_dist(x, z, vert_mask, 3, apothem);
+    dv4 = dual_vert_water_dist(x, z, vert_mask, 4, apothem);
+    dv5 = dual_vert_water_dist(x, z, vert_mask, 5, apothem);
+    dv_min = min_f(min_f(dv0, dv1), min_f(min_f(dv2, dv3), min_f(dv4, dv5)));
+    max_f(0.0, min_f(de_min, dv_min))
+}
+
 fn river_height(seed: int, x: float, z: float, edge_mask: int, apothem: float, style: int) -> float {
     hit = river_hit(x, z, edge_mask, apothem);
     d = hit.d;
@@ -682,7 +783,14 @@ fn river_mouth_height(seed: int, x: float, z: float, water_mask: int, vert_mask:
     mud_patch = worley(seed + 61, x * 0.55 + 4.0, z * 0.55 - 2.0);
     plateau_y = wy + 0.045 - 0.055 * smoothstep(0.55, 0.75, mud_patch.d1);
     blend = mud_zone * (1.0 - rim_t) * coast_side * channel_protect * river_lock * 0.85;
-    lerp(y_combined, plateau_y, blend)
+    y1 = lerp(y_combined, plateau_y, blend);
+    // Codesigned mudflat rim on inactive land edges (not river entry,
+    // not coastal water edges): plateau to the rim mid-edge, GROUND_Y
+    // at corners, matching mud-shoulder tiles across the border.
+    // Suppress near coastal water features so coast-edge bevels and
+    // their interior profiles keep the canonical dualblob contract.
+    coast_scale = smoothstep(0.2, 1.8, mud_coast_dist(x, z, water_mask, vert_mask, apothem));
+    mud_rim_apply(y1, x, z, 63 - 8 - water_mask, apothem, coast_scale)
 }
 
 fn river_mouth_water_y(x: float, apothem: float) -> float {
@@ -713,7 +821,8 @@ fn river_mouth_ground_top(seed: int, water_mask: int, vert_mask: int, apothem: f
         bank_band = smoothstep(lerp(0.21, 0.08, coast_t), lerp(0.25, 0.16, coast_t), y) * (1.0 - smoothstep(lerp(0.25, 0.22, coast_t), lerp(0.29, 0.28, coast_t), y));
         // Full pale fringe only at the rim (matches db_* coast); interior mudflats
         // stay muddy instead of washing out to a white blur.
-        fringe = bank_band * lerp(smoothstep(0.24, 0.60, fringe_cell.d1), 0.35, bank_rim_pin) * lerp(0.34, 0.85, coast_t) * lerp(1.0, 0.30, coast_t * (1.0 - bank_rim_pin));
+        mud_rim_w = mud_rim_color_w(x, z, 63 - 8 - water_mask, apothem);
+        fringe = bank_band * lerp(smoothstep(0.24, 0.60, fringe_cell.d1), 0.35, bank_rim_pin) * lerp(0.34, 0.85, coast_t) * lerp(1.0, 0.30, coast_t * (1.0 - bank_rim_pin)) * (1.0 - 0.85 * mud_rim_w);
 
         bed_r = lerp(0.038, 0.050, coast_t);
         bed_g = lerp(0.030, 0.042, coast_t);
@@ -733,7 +842,8 @@ fn river_mouth_ground_top(seed: int, water_mask: int, vert_mask: int, apothem: f
         spit = river_mouth_spit(x, z, apothem, bow);
         mud_patch = worley(seed + 61, x * 0.55 + 4.0, z * 0.55 - 2.0);
         mud_band = smoothstep(wy - 0.02, wy + 0.03, y) * (1.0 - smoothstep(wy + 0.24, wy + 0.30, y));
-        mud_amt = mud_band * (0.55 + 0.45 * coast_t) * (1.0 - spit) * (0.55 + 0.45 * smoothstep(0.25, 0.55, mud_patch.d1)) * inactive_lock * (1.0 - smoothstep(0.88, 0.98, hn));
+        mud_gate = max_f(inactive_lock * (1.0 - smoothstep(0.88, 0.98, hn)), mud_rim_w);
+        mud_amt = mud_band * (0.55 + 0.45 * coast_t) * (1.0 - spit) * (0.55 + 0.45 * smoothstep(0.25, 0.55, mud_patch.d1)) * mud_gate;
         r_final = lerp(r_final, 0.085, mud_amt * 0.90);
         g_final = lerp(g_final, 0.072, mud_amt * 0.90);
         b_final = lerp(b_final, 0.058, mud_amt * 0.90);
@@ -753,9 +863,15 @@ fn river_mouth_ground_top(seed: int, water_mask: int, vert_mask: int, apothem: f
         g_final = lerp(g_final, 0.34, bar * 0.75);
         b_final = lerp(b_final, 0.20, bar * 0.75);
 
+        // Canonical mud rim color (spits/bars vanish at the rim).
+        r_final = lerp(r_final, 0.085, mud_rim_w * 0.92);
+        g_final = lerp(g_final, 0.072, mud_rim_w * 0.92);
+        b_final = lerp(b_final, 0.058, mud_rim_w * 0.92);
+
         submerged_mask = smoothstep(lerp(0.17, 0.02, coast_t), lerp(0.10, -0.06, coast_t), y);
         feature_mask = clamp(max_f(max_f(fringe * lerp(1.25, 1.35, coast_t), submerged_mask), max_f(spit * 0.9, max_f(mud_amt * 1.2, pool_amt * 1.2))), 0.0, 1.0);
         bw = 1.0 - feature_mask;
+        bw = bw * (1.0 - mud_rim_w);
         (
             position: (x: x, y: y, z: z),
             color: (r: r_final, g: g_final, b: b_final),
@@ -935,7 +1051,10 @@ fn estuary_height(seed: int, x: float, z: float, edge_mask: int, apothem: float)
     mud_patch = worley(seed + 61, x * 0.55 + 4.0, z * 0.55 - 2.0);
     plateau_y = wy + 0.045 - 0.055 * smoothstep(0.55, 0.75, mud_patch.d1);
     blend = mud_zone * (1.0 - rim_t) * channel_protect * inactive_lock * 0.85;
-    lerp(y0, plateau_y, blend)
+    y1 = lerp(y0, plateau_y, blend);
+    // Codesigned mudflat rim: inactive edges run at plateau level to the
+    // rim (GROUND_Y only at corners), shared with mud-shoulder tiles.
+    mud_rim_apply(y1, x, z, 63 - edge_mask, apothem, 1.0)
 }
 
 fn estuary_ground_top(seed: int, edge_mask: int, apothem: float) -> Surface {
@@ -986,7 +1105,9 @@ fn estuary_ground_top(seed: int, edge_mask: int, apothem: float) -> Surface {
         wy = RIVER_WATER_Y;
         mud_patch = worley(seed + 61, x * 0.55 + 4.0, z * 0.55 - 2.0);
         mud_band = smoothstep(wy - 0.02, wy + 0.03, y) * (1.0 - smoothstep(wy + 0.24, wy + 0.30, y));
-        mud_amt = mud_band * 0.95 * (0.55 + 0.45 * smoothstep(0.25, 0.55, mud_patch.d1)) * inactive_lock * (1.0 - smoothstep(0.88, 0.98, hn));
+        mud_rim_w = mud_rim_color_w(x, z, 63 - edge_mask, apothem);
+        mud_gate = max_f(inactive_lock * (1.0 - smoothstep(0.88, 0.98, hn)), mud_rim_w);
+        mud_amt = mud_band * 0.95 * (0.55 + 0.45 * smoothstep(0.25, 0.55, mud_patch.d1)) * mud_gate;
         r_final = lerp(r_final, 0.085, mud_amt * 0.90);
         g_final = lerp(g_final, 0.072, mud_amt * 0.90);
         b_final = lerp(b_final, 0.058, mud_amt * 0.90);
@@ -996,9 +1117,16 @@ fn estuary_ground_top(seed: int, edge_mask: int, apothem: float) -> Surface {
         g_final = lerp(g_final, 0.048, pool_amt * 0.80);
         b_final = lerp(b_final, 0.040, pool_amt * 0.80);
 
+        // Canonical mud rim color: pin to one mud tone inside the rim
+        // window so estuary/mouth/shoulder rims match exactly.
+        r_final = lerp(r_final, 0.085, mud_rim_w * 0.92);
+        g_final = lerp(g_final, 0.072, mud_rim_w * 0.92);
+        b_final = lerp(b_final, 0.058, mud_rim_w * 0.92);
+
         submerged_mask = smoothstep(RIVER_WATER_Y + 0.03, RIVER_WATER_Y - 0.04, y);
         feature_mask = clamp(max_f(max_f(fringe * 1.25, submerged_mask), max_f(outer_mud * 0.8, max_f(mud_amt * 1.2, pool_amt * 1.2))), 0.0, 1.0);
         bw = 1.0 - feature_mask;
+        bw = bw * (1.0 - mud_rim_w);
         (
             position: (x: x, y: y, z: z),
             color: (r: r_final, g: g_final, b: b_final),
@@ -1139,4 +1267,202 @@ fn build_estuary_tile(seed: int, edge_mask: int) -> Surface {
     };
 
     combine([ground, water, combine(pebbles), combine(grass), combine(tussocks), combine(arthro), combine(trees)])
+}
+
+// --- Mud Shoulder Tiles ---
+// Full-land tiles placed on land hexes adjacent to estuary/mouth tiles,
+// codesigned with them: channel-facing edges share the canonical
+// mudflat rim profile (see MUD_RIM_PLATEAU above) — plateau height,
+// mud color, and biome_weight == 0 at the rim mid-edge, rising to the
+// ordinary land rim (GROUND_Y, silt-pinned dry color) only at the
+// corners. Just inside the edge the mudflat swale continues at plateau
+// level before rising back to full-land height, so the mudflat crosses
+// the border as one continuous bank instead of stopping at a dry hex
+// crest (a rim fade alone reads as a hexagonal mud border).
+fn mud_shoulder_edge_dep(x: float, z: float, e: int, apothem: float, out0: float, out1: float) -> float {
+    n = edge_normal(e);
+    t = edge_tangent(e);
+    s = x * n.x + z * n.z;
+    u = x * t.x + z * t.z;
+    d_in = apothem - s;
+    // Codesigned rim: depression is full AT the rim (plateau level,
+    // shared with the estuary/mouth mud edge) and fades landward.
+    mud_edge_along(u) * (1.0 - smoothstep(out0, out1, d_in))
+}
+
+fn mud_shoulder_depress(x: float, z: float, mud_mask: int, apothem: float, out0: float, out1: float) -> float {
+    d0 = if has_bit(mud_mask, 0) { mud_shoulder_edge_dep(x, z, 0, apothem, out0, out1) } else { 0.0 };
+    d1 = if has_bit(mud_mask, 1) { mud_shoulder_edge_dep(x, z, 1, apothem, out0, out1) } else { 0.0 };
+    d2 = if has_bit(mud_mask, 2) { mud_shoulder_edge_dep(x, z, 2, apothem, out0, out1) } else { 0.0 };
+    d3 = if has_bit(mud_mask, 3) { mud_shoulder_edge_dep(x, z, 3, apothem, out0, out1) } else { 0.0 };
+    d4 = if has_bit(mud_mask, 4) { mud_shoulder_edge_dep(x, z, 4, apothem, out0, out1) } else { 0.0 };
+    d5 = if has_bit(mud_mask, 5) { mud_shoulder_edge_dep(x, z, 5, apothem, out0, out1) } else { 0.0 };
+    max_f(max_f(d0, d1), max_f(max_f(d2, d3), max_f(d4, d5)))
+}
+
+fn mud_shoulder_height(seed: int, x: float, z: float, mud_mask: int, apothem: float) -> float {
+    base = dual_blob_height_variant(seed, x, z, 0, 0, apothem, 0);
+    dep = mud_shoulder_depress(x, z, mud_mask, apothem, 2.6, 4.2);
+    mud_patch = worley(seed + 61, x * 0.55 + 4.0, z * 0.55 - 2.0);
+    // Pool dips vanish at the rim so the shared edge is exactly the
+    // canonical plateau (same window as estuary/mouth rim height).
+    plateau_y = MUD_RIM_PLATEAU - 0.030 * smoothstep(0.40, 0.90, mud_patch.d1) * (1.0 - mud_rim_w(x, z, mud_mask, apothem));
+    lerp(base, plateau_y, dep)
+}
+
+// Mud color window along a channel-facing edge: hugs the rim (fading
+// only across the canonical dry crest), with a noise-broken landward
+// boundary so the mud strip edge is organic rather than a straight
+// offset of the hex edge.
+fn mud_shoulder_edge_mud(x: float, z: float, e: int, apothem: float, n1: float, n2: float) -> float {
+    n = edge_normal(e);
+    t = edge_tangent(e);
+    s = x * n.x + z * n.z;
+    u = x * t.x + z * t.z;
+    d_in = apothem - s;
+    d_mud = d_in + n1 * 2.4 + n2 * 0.55;
+    mud_edge_along(u) * (1.0 - smoothstep(1.7, 2.9, d_mud))
+}
+
+fn mud_shoulder_mud_window(seed: int, x: float, z: float, mud_mask: int, apothem: float) -> float {
+    w1 = worley(seed + 77, x * 0.32 + 1.3, z * 0.32 - 3.1);
+    w2 = worley(seed + 78, x * 1.30 - 2.2, z * 1.30 + 0.6);
+    n1 = w1.d1 - 0.5;
+    n2 = w2.d1 - 0.5;
+    d0 = if has_bit(mud_mask, 0) { mud_shoulder_edge_mud(x, z, 0, apothem, n1, n2) } else { 0.0 };
+    d1 = if has_bit(mud_mask, 1) { mud_shoulder_edge_mud(x, z, 1, apothem, n1, n2) } else { 0.0 };
+    d2 = if has_bit(mud_mask, 2) { mud_shoulder_edge_mud(x, z, 2, apothem, n1, n2) } else { 0.0 };
+    d3 = if has_bit(mud_mask, 3) { mud_shoulder_edge_mud(x, z, 3, apothem, n1, n2) } else { 0.0 };
+    d4 = if has_bit(mud_mask, 4) { mud_shoulder_edge_mud(x, z, 4, apothem, n1, n2) } else { 0.0 };
+    d5 = if has_bit(mud_mask, 5) { mud_shoulder_edge_mud(x, z, 5, apothem, n1, n2) } else { 0.0 };
+    max_f(max_f(d0, d1), max_f(max_f(d2, d3), max_f(d4, d5)))
+}
+
+fn mud_shoulder_ground_top(seed: int, mud_mask: int, apothem: float) -> Surface {
+    gridmesh(res_u: 56, res_v: 56, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
+        p = uv_to_hex(u, v, apothem);
+        x = p.x;
+        z = p.z;
+        y = mud_shoulder_height(seed, x, z, mud_mask, apothem);
+        hn = hex_norm(x, z, apothem);
+        rim_blend = smoothstep(0.55, 0.88, hn);
+
+        cell = worley(seed + 1, x * 1.15, z * 1.15);
+        mottle = worley(seed + 7, x * 2.3, z * 2.3);
+        silt_raw = 0.80 + 0.12 * cell.hash + 0.10 * mottle.d1;
+        land_lock = dual_land_lock(x, z, 0, 0, apothem);
+        bank_rim_pin = max_f(rim_blend * max_f(1.0 - land_lock, 1.0 - smoothstep(GROUND_Y - 0.03, GROUND_Y, y)), smoothstep(0.96, 1.0, hn));
+        silt = lerp(silt_raw, 0.90, bank_rim_pin);
+
+        wet = smoothstep(0.28, 0.02, y);
+        wet_r = 0.038;
+        wet_g = 0.030;
+        wet_b = 0.021;
+
+        fringe_cell = worley(seed + 43, x * 1.6 + 1.1, z * 1.6 - 0.9);
+        bank_band = smoothstep(0.21, 0.25, y) * (1.0 - smoothstep(0.25, 0.29, y));
+        fringe = bank_band * lerp(smoothstep(0.25, 0.62, fringe_cell.d1), 0.35, bank_rim_pin) * 0.34;
+
+        base_r = lerp(0.34, wet_r, wet) * silt;
+        base_g = lerp(0.26, wet_g, wet) * silt;
+        base_b = lerp(0.14, wet_b, wet) * silt;
+
+        r_final = lerp(base_r, 0.46, fringe);
+        g_final = lerp(base_g, 0.39, fringe);
+        b_final = lerp(base_b, 0.27, fringe);
+
+        wy = RIVER_WATER_Y;
+        mud_patch = worley(seed + 61, x * 0.55 + 4.0, z * 0.55 - 2.0);
+        mud_window = mud_shoulder_mud_window(seed, x, z, mud_mask, apothem);
+        mud_amt = mud_window * 0.95 * (0.55 + 0.45 * smoothstep(0.25, 0.55, mud_patch.d1));
+        r_final = lerp(r_final, 0.085, mud_amt * 0.90);
+        g_final = lerp(g_final, 0.072, mud_amt * 0.90);
+        b_final = lerp(b_final, 0.058, mud_amt * 0.90);
+
+        pool_amt = mud_amt * smoothstep(0.45, 0.85, mud_patch.d1) * (1.0 - smoothstep(wy + 0.02, wy + 0.08, y)) * (1.0 - mud_rim_w(x, z, mud_mask, apothem));
+        r_final = lerp(r_final, 0.055, pool_amt * 0.35);
+        g_final = lerp(g_final, 0.048, pool_amt * 0.35);
+        b_final = lerp(b_final, 0.040, pool_amt * 0.35);
+
+        // Canonical mud rim color, shared with estuary/mouth rims.
+        mud_rim_cw = mud_rim_color_w(x, z, mud_mask, apothem);
+        r_final = lerp(r_final, 0.085, mud_rim_cw * 0.92);
+        g_final = lerp(g_final, 0.072, mud_rim_cw * 0.92);
+        b_final = lerp(b_final, 0.058, mud_rim_cw * 0.92);
+
+        submerged_mask = smoothstep(RIVER_WATER_Y + 0.03, RIVER_WATER_Y - 0.04, y);
+        feature_mask = clamp(max_f(max_f(fringe * 1.25, submerged_mask), max_f(mud_amt * 1.2, pool_amt * 1.2)), 0.0, 1.0);
+        bw = 1.0 - feature_mask;
+        bw = bw * (1.0 - mud_rim_cw);
+        (
+            position: (x: x, y: y, z: z),
+            color: (r: r_final, g: g_final, b: b_final),
+            biome_weight: bw,
+        )
+    }) |> material(roughness: 0.86, metallic: 0.0, name: "receiver_ground")
+}
+
+fn build_mud_shoulder_tile(seed: int, mud_mask: int) -> Surface {
+    tile_seed = seed + mud_mask * 193 + 701;
+    apothem = APOTHEM;
+    golden = 2.39996323;
+
+    ground = mud_shoulder_ground_top(seed: tile_seed, mud_mask: mud_mask, apothem: apothem);
+
+    max_r = apothem * 0.95;
+
+    grass = range(0, 220) |>> fn(i: int) -> Surface {
+        frac = (i + 0.5) / 220.0;
+        dist = max_r * sqrt(frac) + (rand(tile_seed, i, 159, 0) - 0.5) * 0.7;
+        ang = i * golden + 2.3 + (rand(tile_seed, i, 160, 0) - 0.5) * 0.8;
+        px = cos(ang) * dist;
+        pz = sin(ang) * dist;
+        hn = hex_norm(px, pz, apothem);
+        py = mud_shoulder_height(tile_seed, px, pz, mud_mask, apothem);
+        patch = worley(tile_seed + 163, px * 0.34 - 0.9, pz * 0.34 + 2.1);
+        if hn < 0.97 && py >= RIVER_WATER_Y + 0.07 && patch.d1 < 0.60 {
+            yaw = rand(tile_seed, i, 161, 0) * 2.0 * pi;
+            clump = coastal_grass_clump(seed: tile_seed, idx: i, px: 0.0, py: 0.0, pz: 0.0, yaw: yaw);
+            place(model: clump, on: ground_frame(px, py, pz, yaw: 0.0, scl: 1.0))
+        } else {
+            combine([])
+        }
+    };
+
+    tussocks = range(0, 45) |>> fn(i: int) -> Surface {
+        frac = (i + 0.5) / 45.0;
+        dist = max_r * sqrt(frac) + (rand(tile_seed, i, 220, 0) - 0.5) * 0.7;
+        ang = i * golden + 1.1 + (rand(tile_seed, i, 221, 0) - 0.5) * 0.7;
+        px = cos(ang) * dist;
+        pz = sin(ang) * dist;
+        hn = hex_norm(px, pz, apothem);
+        py = mud_shoulder_height(tile_seed, px, pz, mud_mask, apothem);
+        if hn < 0.97 && py >= GROUND_Y - 0.05 {
+            yaw = rand(tile_seed, i, 222, 0) * 2.0 * pi;
+            tus = tussock_savanna(seed: tile_seed, idx: i);
+            place(model: tus, on: ground_frame(px, py, pz, yaw: yaw, scl: 0.72))
+        } else {
+            combine([])
+        }
+    };
+
+    arthro = range(0, 110) |>> fn(i: int) -> Surface {
+        frac = (i + 0.5) / 110.0;
+        dist = max_r * sqrt(frac) + (rand(tile_seed, i, 129, 0) - 0.5) * 0.75;
+        ang = i * golden + 0.4 + (rand(tile_seed, i, 130, 0) - 0.5) * 0.7;
+        px = cos(ang) * dist;
+        pz = sin(ang) * dist;
+        hn = hex_norm(px, pz, apothem);
+        py = mud_shoulder_height(tile_seed, px, pz, mud_mask, apothem);
+        patch = worley(tile_seed + 133, px * 0.30 + 0.7, pz * 0.30 - 1.1);
+        if hn < 0.97 && py >= GROUND_Y - 0.06 && patch.d1 < 0.52 {
+            yaw = rand(tile_seed, i, 131, 0) * 2.0 * pi;
+            bush = arthrocnemum_bush(seed: tile_seed, idx: i, px: 0.0, py: 0.0, pz: 0.0, yaw: yaw);
+            place(model: bush, on: ground_frame(px, py, pz, yaw: 0.0, scl: 0.9))
+        } else {
+            combine([])
+        }
+    };
+
+    combine([ground, combine(grass), combine(tussocks), combine(arthro)])
 }

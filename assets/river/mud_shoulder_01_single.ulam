@@ -1,0 +1,3 @@
+#!/usr/bin/env -S ulam ../dualblob/common.ulam common.ulam mud_shoulder_01_single.ulam
+// Mud shoulder mud_shoulder_01_single: channel-facing land edge mask 1 (canonical at yaw 0).
+fn main(seed: int) -> Surface = build_mud_shoulder_tile(seed: seed, mud_mask: 1);
