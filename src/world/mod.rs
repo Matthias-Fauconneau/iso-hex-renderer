@@ -6,7 +6,7 @@ use std::collections::HashMap;
 pub use decal::{GroundDecal, build_terrain_decals, generate_mangrove_mud_decal_rgba, generate_seagrass_decal_rgba, generate_swale_decal_rgba, generate_turf_algae_decal_rgba};
 pub use procedural::{DEFAULT_WORLD_PARAMS_PATH, ProceduralParams, ProceduralWorld, WorldLayout, world_to_nearest_hex};
 
-use crate::renderer::{DEBUG_VARIANT_INDEX, FEATURE_VARIANT_START, FULL_LAND_VARIANTS, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START, TILE_VARIANT_DIRS, WATER_VARIANT_INDEX};
+use crate::renderer::{BAB_VARIANT_COUNT, BAB_VARIANT_START, DEBUG_VARIANT_INDEX, FEATURE_VARIANT_START, FULL_LAND_VARIANTS, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START, TILE_VARIANT_DIRS, WATER_VARIANT_INDEX};
 
 pub const DEFAULT_WORLD_RADIUS: i32 = 7;
 /// Vertical step height in GLB units (`STEP_H = 1.25` in `ulam/slope/common.ulam`).
@@ -220,38 +220,85 @@ pub fn resolve_dual_blob_variant(edge_mask: u8, vert_mask: u8, full_land_pick: u
 	(FULL_LAND_VARIANTS[0], 0)
 }
 
-/// Canonical `(variant_index, river_edge_mask)` pairs at yaw = 0 for inland river tiles.
-pub const CANONICAL_RIVER_SPECS: [(usize, u8); 5] = [
-	(71, 9),  // river_01_straight (E, W)
-	(72, 5),  // river_02_bend120 (E, SW)
-	(73, 3),  // river_03_bend60 (E, SE)
-	(74, 42), // river_04_confluence (SE, W, NE)
-	(75, 1),  // river_05_headwater (E)
+/// Canonical `(variant_index, engine-order edge states)` for Bab-el-Mandeb
+/// tiles at yaw = 0 (states: 0=L, 1=K, 2=M, 3=N, 4=W, 5=S in engine e0..e5 order).
+pub const CANONICAL_BAB_SPECS: [(usize, [u8; 6]); BAB_VARIANT_COUNT] = [
+	(71, [4, 2, 0, 3, 2, 2]), // bab_01 spec MWMLNM
+	(72, [2, 2, 4, 3, 2, 0]), // bab_02 spec LMMWNM
+	(73, [4, 2, 2, 3, 2, 2]), // bab_03 spec MWMMNM
+	(74, [4, 2, 2, 3, 1, 1]), // bab_25 spec KWMMNK
+	(75, [1, 3, 2, 2, 4, 1]), // bab_25m spec KKNMMW
+	(76, [4, 4, 2, 3, 2, 2]), // bab_31 spec MWWMNM
+	(77, [2, 2, 2, 2, 2, 2]), // bab_04 spec MMMMMM
+	(78, [4, 2, 1, 3, 2, 2]), // bab_05 spec MWMKNM
+	(79, [4, 4, 0, 3, 2, 2]), // bab_06 spec MWWLNM
+	(80, [2, 2, 4, 3, 2, 1]), // bab_23 spec KMMWNM
+	(81, [1, 1, 2, 2, 2, 1]), // bab_07 spec KKKMMM
+	(82, [2, 2, 2, 1, 1, 1]), // bab_07m spec KMMMKK
+	(83, [1, 1, 1, 2, 0, 2]), // bab_08 spec MKKKML
+	(84, [0, 0, 2, 2, 2, 0]), // bab_09 spec LLLMMM
+	(85, [0, 2, 2, 2, 2, 0]), // bab_10 spec LLMMMM
+	(86, [2, 2, 2, 2, 0, 0]), // bab_10m spec LMMMML
+	(87, [2, 2, 1, 2, 2, 1]), // bab_19 spec KMMKMM
+	(88, [2, 2, 1, 2, 2, 1]), // bab_19m spec KMMKMM
+	(89, [2, 0, 2, 2, 0, 0]), // bab_27 spec LMLMML
+	(90, [2, 1, 1, 0, 0, 2]), // bab_30 spec MMKKLL
+	(91, [0, 2, 2, 1, 0, 1]), // bab_32 spec KLMMKL
+	(92, [4, 2, 0, 4, 2, 2]), // bab_11 spec MWMLWM
+	(93, [2, 4, 0, 2, 4, 2]), // bab_11m spec MMWLMW
+	(94, [2, 2, 4, 4, 2, 0]), // bab_12 spec LMMWWM
+	(95, [2, 4, 4, 2, 2, 0]), // bab_12m spec LMWWMM
+	(96, [2, 4, 4, 0, 2, 2]), // bab_13 spec MMWWLM
+	(97, [4, 2, 2, 3, 2, 2]), // bab_14 spec MWMMNM
+	(98, [4, 2, 4, 2, 4, 4]), // bab_15 spec WWMWMW
+	(99, [4, 4, 4, 2, 4, 4]), // bab_20 spec WWWWMW
+	(100, [4, 2, 4, 4, 4, 4]), // bab_20m spec WWMWWW
+	(101, [0, 2, 5, 4, 2, 0]), // bab_22 spec LLMSWM
+	(102, [2, 4, 5, 2, 0, 0]), // bab_22m spec LMWSML
+	(103, [2, 4, 4, 2, 4, 4]), // bab_26 spec WMWWMW
+	(104, [4, 2, 4, 4, 2, 4]), // bab_26m spec WWMWWM
+	(105, [4, 5, 5, 2, 1, 2]), // bab_16 spec MWSSMK
+	(106, [1, 2, 5, 5, 4, 2]), // bab_16m spec MKMSSW
+	(107, [2, 5, 5, 2, 0, 2]), // bab_17 spec MMSSML
+	(108, [2, 5, 5, 2, 2, 1]), // bab_18 spec KMSSMM
+	(109, [2, 2, 5, 5, 2, 1]), // bab_18m spec KMMSSM
+	(110, [5, 5, 0, 0, 2, 2]), // bab_21 spec MSSLLM
+	(111, [2, 0, 0, 5, 5, 2]), // bab_21m spec MMLLSS
+	(112, [4, 5, 5, 4, 2, 2]), // bab_24 spec MWSSWM
+	(113, [2, 4, 5, 5, 4, 2]), // bab_24m spec MMWSSW
+	(114, [5, 5, 2, 2, 0, 0]), // bab_28 spec LSSMML
+	(115, [5, 5, 4, 2, 2, 1]), // bab_33 spec KSSWMM
+	(116, [2, 2, 4, 5, 5, 1]), // bab_33m spec KMMWSS
+	(117, [5, 2, 0, 5, 2, 0]), // bab_34 spec LSMLSM
+	(118, [2, 5, 0, 2, 5, 0]), // bab_34m spec LMSLMS
+	(119, [0, 2, 5, 2, 0, 4]), // bab_35 spec WLMSML
+	(120, [2, 2, 2, 3, 2, 2]), // bab_36 single N (engine e3)
+	(121, [2, 2, 2, 4, 2, 2]), // bab_37 single W (engine e3)
+	(122, [3, 3, 3, 2, 2, 2]), // bab_38 triple N (engine e0,e1,e2)
+	(123, [5, 5, 2, 4, 2, 2]), // bab_39 bay mouth pair-sea (engine e0,e1=S; e3=W)
+	(124, [5, 5, 2, 4, 2, 5]), // bab_40 bay mouth triple-sea (engine e0,e1,e5=S; e3=W)
+	(125, [4, 2, 4, 2, 2, 2]), // bab_41 120deg estuary bend (engine e0,e2=W)
+	(126, [3, 2, 3, 2, 2, 2]), // bab_42 120deg wadi bend (engine e0,e2=N)
+	(127, [2, 2, 5, 2, 2, 2]), // bab_43 single-sea mudflat coast (engine e2=S)
+	(128, [1, 1, 5, 1, 1, 1]), // bab_44 single-sea sabkha coast (engine e2=S)
+	(129, [3, 2, 3, 2, 3, 2]), // bab_45 alternating triple confluence (engine e0,e2,e4=N)
+	(130, [2, 2, 5, 5, 5, 2]), // bab_46 triple-sea mudflat bay corner (engine e2,e3,e4=S)
 ];
 
-/// Canonical `(variant_index, river_edge_mask, water_edge_mask, vert_mask)` at yaw = 0 for river-mouth tiles.
-pub const CANONICAL_MOUTH_SPECS: [(usize, u8, u8, u8); 4] = [
-	(76, 8, 1, 33),  // river_mouth_01_straight
-	(77, 8, 35, 51), // river_mouth_02_half_plane
-	(78, 8, 3, 35),  // river_mouth_03_corner_cw
-	(79, 8, 33, 49), // river_mouth_04_corner_ccw
-];
+/// Rotate canonical bab edge states by `yaw` steps (state at canonical edge e lands at e+yaw).
+pub fn bab_rotate_states(canon: [u8; 6], yaw: usize) -> [u8; 6] {
+	let mut r = [0u8; 6];
+	for e in 0..6 {
+		r[(e + yaw) % 6] = canon[e];
+	}
+	r
+}
 
-/// Canonical `(variant_index, river_edge_mask)` pairs at yaw = 0 for estuary
-/// approach tiles (wide mudflat channel placed on the last river tiles
-/// upstream of a mouth; same canonical river-edge profile contract).
-pub const CANONICAL_ESTUARY_SPECS: [(usize, u8); 3] = [
-	(80, 9), // estuary_01_straight (E, W)
-	(81, 5), // estuary_02_bend120 (E, SW)
-	(82, 3), // estuary_03_bend60 (E, SE)
-];
-
-/// Resolve an estuary `river_edge_mask` to `(variant_index, yaw_index)`.
-pub fn resolve_estuary_variant(river_edge_mask: u8) -> Option<(usize, usize)> {
-	let r_target = river_edge_mask & 0b11_1111;
-	for &(variant_index, r_canon) in &CANONICAL_ESTUARY_SPECS {
+/// Exact dihedral match of derived edge states against the bab table.
+pub fn resolve_bab_variant(states: [u8; 6]) -> Option<(usize, usize)> {
+	for &(variant_index, canon) in &CANONICAL_BAB_SPECS {
 		for yaw_index in 0..6 {
-			if rot6_left(r_canon, yaw_index) == r_target {
+			if bab_rotate_states(canon, yaw_index) == states {
 				return Some((variant_index, yaw_index));
 			}
 		}
@@ -259,47 +306,136 @@ pub fn resolve_estuary_variant(river_edge_mask: u8) -> Option<(usize, usize)> {
 	None
 }
 
-/// Resolve an inland river `river_edge_mask` (with `water_mask == 0`) to `(variant_index, yaw_index)`.
-pub fn resolve_river_variant(river_edge_mask: u8) -> Option<(usize, usize)> {
-	let r_target = river_edge_mask & 0b11_1111;
-	for &(variant_index, r_canon) in &CANONICAL_RIVER_SPECS {
-		for yaw_index in 0..6 {
-			if rot6_left(r_canon, yaw_index) == r_target {
-				return Some((variant_index, yaw_index));
-			}
-		}
+fn bab_state_cost(a: u8, b: u8) -> u32 {
+	if a == b {
+		0
+	} else if a >= 3 || b >= 3 {
+		100
+	} else if a == 2 || b == 2 {
+		10
+	} else {
+		1
 	}
-	None
 }
 
-/// Resolve a river-mouth `(river_edge_mask, water_edge_mask)` pair to `(variant_index, yaw_index)`.
-pub fn resolve_mouth_variant(river_edge_mask: u8, water_edge_mask: u8) -> Option<(usize, usize)> {
-	let r_target = river_edge_mask & 0b11_1111;
-	let w_target = water_edge_mask & 0b11_1111;
-	for &(variant_index, r_canon, w_canon, _) in &CANONICAL_MOUTH_SPECS {
+/// Nearest bab archetype by weighted Hamming distance (water/channel mismatches dominate).
+pub fn resolve_bab_fallback(states: [u8; 6]) -> (usize, usize) {
+	let s_mask = |r: &[u8; 6]| -> u8 {
+		let mut m = 0u8;
+		for e in 0..6 {
+			if r[e] == 5 {
+				m |= 1 << e;
+			}
+		}
+		m
+	};
+	let c_mask = |r: &[u8; 6]| -> u8 {
+		let mut m = 0u8;
+		for e in 0..6 {
+			if r[e] == 3 || r[e] == 4 {
+				m |= 1 << e;
+			}
+		}
+		m
+	};
+	let (target_s, target_c) = (s_mask(&states), c_mask(&states));
+	let mut best: Option<(usize, usize, u32)> = None;
+	for tier in 0..3 {
+		for &(variant_index, canon) in &CANONICAL_BAB_SPECS {
+			for yaw_index in 0..6 {
+				let r = bab_rotate_states(canon, yaw_index);
+				let ok = (tier == 0 && s_mask(&r) == target_s && c_mask(&r) == target_c)
+					|| (tier == 1 && c_mask(&r) == target_c)
+					|| tier >= 2;
+				if !ok {
+					continue;
+				}
+				let cost: u32 = (0..6).map(|e| bab_state_cost(states[e], r[e])).sum();
+				if best.is_none_or(|(_, _, bc)| cost < bc) {
+					best = Some((variant_index, yaw_index, cost));
+				}
+			}
+		}
+		if best.is_some() {
+			break;
+		}
+	}
+	let (v, y, _) = best.expect("bab table non-empty");
+	(v, y)
+}
+
+/// Tier-0 fallback: archetype matching sea+channel masks exactly (min weighted cost).
+pub fn resolve_bab_tier0(states: [u8; 6]) -> Option<(usize, usize)> {
+	let s_mask = |r: &[u8; 6]| -> u8 {
+		let mut m = 0u8;
+		for e in 0..6 {
+			if r[e] == 5 {
+				m |= 1 << e;
+			}
+		}
+		m
+	};
+	let c_mask = |r: &[u8; 6]| -> u8 {
+		let mut m = 0u8;
+		for e in 0..6 {
+			if r[e] == 3 || r[e] == 4 {
+				m |= 1 << e;
+			}
+		}
+		m
+	};
+	let (target_s, target_c) = (s_mask(&states), c_mask(&states));
+	let mut best: Option<(usize, usize, u32)> = None;
+	for &(variant_index, canon) in &CANONICAL_BAB_SPECS {
 		for yaw_index in 0..6 {
-			if rot6_left(r_canon, yaw_index) == r_target && rot6_left(w_canon, yaw_index) == w_target {
-				return Some((variant_index, yaw_index));
+			let r = bab_rotate_states(canon, yaw_index);
+			if s_mask(&r) == target_s && c_mask(&r) == target_c {
+				let cost: u32 = (0..6).map(|e| bab_state_cost(states[e], r[e])).sum();
+				if best.is_none_or(|(_, _, bc)| cost < bc) {
+					best = Some((variant_index, yaw_index, cost));
+				}
 			}
 		}
 	}
-	None
+	best.map(|(v, y, _)| (v, y))
+}
+
+/// Whether some bab archetype (any yaw) has a W channel at `river_dir` and sea mask == `water_mask`
+/// (mouth-candidate test for river growth).
+pub fn bab_mouth_candidate(water_mask: u8, river_dir: usize) -> bool {
+	for &(_, canon) in &CANONICAL_BAB_SPECS {
+		for yaw_index in 0..6 {
+			let r = bab_rotate_states(canon, yaw_index);
+			if r[river_dir] == 4 {
+				let mut sm = 0u8;
+				for e in 0..6 {
+					if r[e] == 5 {
+						sm |= 1 << e;
+					}
+				}
+				if sm == water_mask {
+					return true;
+				}
+			}
+		}
+	}
+	false
 }
 
 /// Canonical `(low_edge_mask, low_vert_mask)` pairs at yaw = 0 for `slope_01..slope_12`.
 pub const CANONICAL_SLOPE_SPECS: [(u8, u8); SLOPE_VARIANT_COUNT] = [
-	(7, 39),  // 87: slope_01_half_plane
-	(3, 35),  // 88: slope_02_concave_bay
-	(15, 47), // 88: slope_03_convex_ridge
-	(1, 33),  // 95: slope_04_low_pocket
-	(5, 39),  // 96: slope_05_bend120
-	(36, 54), // 87: slope_06_double_bends
-	(52, 62), // 88: slope_07_bifurcation_left
-	(44, 62), // 88: slope_08_dogleg_right
-	(42, 63), // 95: slope_09_birdsfoot
-	(54, 63), // 96: slope_10_straight_channel
-	(58, 63), // 87: slope_11_dogleg_left
-	(55, 63), // 88: slope_12_high_tongue
+	(7, 39),  // 135: slope_01_half_plane
+	(3, 35),  // 136: slope_02_concave_bay
+	(15, 47), // 137: slope_03_convex_ridge
+	(1, 33),  // 138: slope_04_low_pocket
+	(5, 39),  // 139: slope_05_bend120
+	(36, 54), // 140: slope_06_double_bends
+	(52, 62), // 141: slope_07_bifurcation_left
+	(44, 62), // 142: slope_08_dogleg_right
+	(42, 63), // 143: slope_09_birdsfoot
+	(54, 63), // 144: slope_10_straight_channel
+	(58, 63), // 145: slope_11_dogleg_left
+	(55, 63), // 146: slope_12_high_tongue
 ];
 
 /// Resolve a slope `(low_edge_mask, low_vert_mask)` pair to `(variant_index, yaw_index)`.
@@ -341,27 +477,12 @@ pub fn tile_connectivity(variant_index: usize, yaw_index: usize) -> TileConnecti
 				*edge = EdgeKind::Water;
 			}
 		}
-	} else if let Some(&(_, r_canon)) = CANONICAL_RIVER_SPECS.iter().find(|&&(v, _)| v == variant_index) {
-		let mask = rot6_left(r_canon, yaw_index);
+	} else if (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&variant_index) {
+		let states = bab_rotate_states(CANONICAL_BAB_SPECS[variant_index - BAB_VARIANT_START].1, yaw_index);
 		for (bit, edge) in edges.iter_mut().enumerate() {
-			if (mask >> bit) & 1 != 0 {
-				*edge = EdgeKind::River;
-			}
-		}
-	} else if let Some(&(_, r_canon)) = CANONICAL_ESTUARY_SPECS.iter().find(|&&(v, _)| v == variant_index) {
-		let mask = rot6_left(r_canon, yaw_index);
-		for (bit, edge) in edges.iter_mut().enumerate() {
-			if (mask >> bit) & 1 != 0 {
-				*edge = EdgeKind::River;
-			}
-		}
-	} else if let Some(&(_, r_canon, w_canon, _)) = CANONICAL_MOUTH_SPECS.iter().find(|&&(v, _, _, _)| v == variant_index) {
-		let r_mask = rot6_left(r_canon, yaw_index);
-		let w_mask = rot6_left(w_canon, yaw_index);
-		for (bit, edge) in edges.iter_mut().enumerate() {
-			if (w_mask >> bit) & 1 != 0 {
+			if states[bit] == 5 {
 				*edge = EdgeKind::Water;
-			} else if (r_mask >> bit) & 1 != 0 {
+			} else if states[bit] == 3 || states[bit] == 4 {
 				*edge = EdgeKind::River;
 			}
 		}
@@ -380,8 +501,15 @@ pub fn tile_connectivity(variant_index: usize, yaw_index: usize) -> TileConnecti
 pub fn tile_vert_mask(variant_index: usize, yaw_index: usize) -> u8 {
 	if variant_index < CANONICAL_DUAL_BLOB_SPECS.len() {
 		rot6_left(CANONICAL_DUAL_BLOB_SPECS[variant_index].1, yaw_index)
-	} else if let Some(&(_, _, _, v_canon)) = CANONICAL_MOUTH_SPECS.iter().find(|&&(v, _, _, _)| v == variant_index) {
-		rot6_left(v_canon, yaw_index)
+	} else if (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&variant_index) {
+		let states = bab_rotate_states(CANONICAL_BAB_SPECS[variant_index - BAB_VARIANT_START].1, yaw_index);
+		let mut m = 0u8;
+		for v in 0..6 {
+			if states[v] == 5 || states[(v + 1) % 6] == 5 {
+				m |= 1 << v;
+			}
+		}
+		m
 	} else {
 		0
 	}
