@@ -23,6 +23,9 @@ struct VertexOutput {
     // river water (~0.53) + mouths (interpolated) from sea and slope water
     // (~0.36), independent of tile stack height.
     @location(1) fan_center_y: f32,
+    // Minimum aligned corner fan height: sea-connected tiles have a
+    // sea-level corner (~0.36) and must tint as sea even at mouths.
+    @location(2) fan_min_y: f32,
 };
 
 fn hex_corner_xz(idx: u32) -> vec2<f32> {
@@ -82,6 +85,7 @@ fn vs_main(@builtin(vertex_index) vid: u32, inst: InstanceInput) -> VertexOutput
     out.clip_pos = u.view_proj * vec4<f32>(world_pos, 1.0);
     out.world_y = world_pos.y;
     out.fan_center_y = inst.fan_y_0.x;
+    out.fan_min_y = min(min(min(inst.fan_y_0.y, inst.fan_y_0.z), min(inst.fan_y_0.w, inst.fan_y_1.x)), min(inst.fan_y_1.y, inst.fan_y_1.z));
     return out;
 }
 
@@ -115,7 +119,7 @@ fn fs_main(in: VertexOutput) -> FragmentOutput {
     let alpha_t = 1.0 - exp(-ray_depth * 22.0);
     // Elevated upland river water reads olive-teal in the reference (vs the
     // blue-teal sea): tint by local fan-center height.
-    let river_t = smoothstep(0.42, 0.50, in.fan_center_y);
+    let river_t = smoothstep(0.42, 0.50, in.fan_center_y) * smoothstep(0.38, 0.44, in.fan_min_y);
     let shallow_rgb = mix(vec3<f32>(0.08, 0.34, 0.38), vec3<f32>(0.10, 0.26, 0.20), river_t);
     let deep_rgb = mix(vec3<f32>(0.02, 0.15, 0.22), vec3<f32>(0.035, 0.125, 0.095), river_t);
     let rgb = mix(shallow_rgb, deep_rgb, color_t);

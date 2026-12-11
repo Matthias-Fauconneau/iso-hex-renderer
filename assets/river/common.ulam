@@ -364,7 +364,9 @@ fn bob_ground_top(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: in
         // mudflat interiors bake land-neutral mottled base and the
         // world-space mud field supplies the dark ribbon (~one edge
         // diameter around estuary centerlines) across hex boundaries.
-        wet_gate = 0.0;
+        // Height-wet only in the sea zone (shoreline blend like dualblob
+        // coasts); interiors stay neutral (world tint handles mudflat).
+        wet_gate = 1.0 - smoothstep(0.5, 2.5, coast_d);
         // Channel tiles: rim zone stays ungated (canonical per-edge-class mud).
         // Channel-free tiles: mud only in the rim zone or the sea apron,
         // suppressed near non-M/K rim planes so it cannot leak through a
