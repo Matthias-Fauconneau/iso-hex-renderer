@@ -3,11 +3,11 @@ use std::{cell::RefCell, collections::{HashMap, HashSet, VecDeque}, path::Path};
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
-use super::{CANONICAL_DUAL_BLOB_SPECS, CANONICAL_MOUTH_SPECS, CANONICAL_RIVER_SPECS, HEX_DIRS, HexCell, has_exact_dual_blob_variant, resolve_dual_blob_variant, resolve_mouth_variant, resolve_river_variant};
+use super::{CANONICAL_DUAL_BLOB_SPECS, CANONICAL_ESTUARY_SPECS, CANONICAL_MOUTH_SPECS, CANONICAL_RIVER_SPECS, HEX_DIRS, HexCell, has_exact_dual_blob_variant, resolve_dual_blob_variant, resolve_estuary_variant, resolve_mouth_variant, resolve_river_variant};
 use crate::renderer::{
 	ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, ALGAE_FEATURE_COUNT, ALGAE_FEATURE_START, BAOBAB_FEATURE_COUNT, BAOBAB_FEATURE_START, DEADWOOD_FEATURE_COUNT, DEADWOOD_FEATURE_START, FEVER_TREE_FEATURE_COUNT, FEVER_TREE_FEATURE_START, FISH_SCHOOL_FEATURE_COUNT, FISH_SCHOOL_FEATURE_START, FULL_LAND_VARIANTS, MANGROVE_BUSH_FEATURE_COUNT, MANGROVE_BUSH_FEATURE_START,
 	MANGROVE_FEATURE_COUNT, MANGROVE_FEATURE_START, MANGROVE_ISLET_FEATURE_COUNT, MANGROVE_ISLET_FEATURE_START, PALM_FEATURE_COUNT, PALM_FEATURE_START, SALICORNIA_MAT_FEATURE_COUNT, SALICORNIA_MAT_FEATURE_START, SCRUB_TREE_FEATURE_COUNT, SCRUB_TREE_FEATURE_START, SEA_TURTLE_FEATURE_COUNT, SEA_TURTLE_FEATURE_START, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START,
-	TUSSOCK_FEATURE_COUNT, TUSSOCK_FEATURE_START, UNDERWATER_ROCK_FEATURE_COUNT, UNDERWATER_ROCK_FEATURE_START, WATER_VARIANT_INDEX, mesh3d::GLB_TO_WORLD_SCALE,
+	TUSSOCK_FEATURE_COUNT, TUSSOCK_FEATURE_START, UNDERWATER_ROCK_FEATURE_COUNT, UNDERWATER_ROCK_FEATURE_START, WATER_VARIANT_INDEX, ESTUARY_VARIANT_COUNT, ESTUARY_VARIANT_START, mesh3d::GLB_TO_WORLD_SCALE,
 };
 
 pub const DEFAULT_WORLD_PARAMS_PATH: &str = "world.json";
@@ -634,9 +634,8 @@ fn river_bit_count(edge_mask: u8) -> usize {
 	(0..6).filter(|e| (edge_mask >> e) & 1 != 0).count()
 }
 
-/// Mirror of `river_hit` + `river_height` for inland river tiles (style 1).
-/// Returns `(height_glb, asym)`.
-fn river_height_mirror(x: f64, z: f64, edge_mask: u8, apothem: f64) -> (f64, f64) {
+/// Mirror of `river_hit` for inland/estuary tiles: `(effective_distance, asym, along)`.
+fn river_hit_mirror(x: f64, z: f64, edge_mask: u8, apothem: f64) -> (f64, f64, f64) {
 	let hn = hex_norm(x, z, apothem);
 	let rim_t = smoothstep_f64(0.55, 0.97, hn);
 	let degree = river_bit_count(edge_mask);
@@ -663,7 +662,15 @@ fn river_height_mirror(x: f64, z: f64, edge_mask: u8, apothem: f64) -> (f64, f64
 		(lerp(d_smooth, d_min, rim_t).max(0.), 0., along)
 	};
 
-	let is_head = degree == 1;
+	(d, asym, along)
+}
+
+/// Mirror of `river_height` for inland river tiles (style 1).
+/// Returns `(height_glb, asym)`.
+fn river_height_mirror(x: f64, z: f64, edge_mask: u8, apothem: f64) -> (f64, f64) {
+	let (d, asym, along) = river_hit_mirror(x, z, edge_mask, apothem);
+	let hn = hex_norm(x, z, apothem);
+	let is_head = river_bit_count(edge_mask) == 1;
 	let taper = if is_head { smoothstep_f64(0., 2.6, apothem * 1.04 - along) } else { 1. };
 	let d_eff = if is_head { d / lerp(0.72, 1., taper) } else { d };
 	let bed_raise = if is_head { (1. - taper) * 0.07 } else { 0. };
@@ -676,6 +683,30 @@ fn river_height_mirror(x: f64, z: f64, edge_mask: u8, apothem: f64) -> (f64, f64
 	(lerp(GLB_RIVER_BED_Y + bed_raise, GLB_GROUND_Y, bank) + und * bank, asym)
 }
 
+/// Mirror of `estuary_height` in `assets/river/common.ulam`.
+/// Returns `(height_glb, asym)`; `seed` is the estuary tile seed (for mud pools).
+fn estuary_height_mirror(seed: u64, x: f64, z: f64, edge_mask: u8, apothem: f64) -> (f64, f64) {
+	let (d, asym, _) = river_hit_mirror(x, z, edge_mask, apothem);
+	let hn = hex_norm(x, z, apothem);
+	let flare_w = 1. - hn;
+	let d_eff = d / (1. + 0.7 * flare_w * flare_w);
+	let inactive_lock = dual_land_lock(x, z, edge_mask, 0, apothem);
+	let edge_blend = smoothstep_f64(0.70, 0.94, hn);
+	let raw_bank = river_bank_profile(d_eff);
+	let bank = lerp(1., raw_bank, inactive_lock);
+	let und = 0.09 * (x * 0.52 + 0.3).sin() * (z * 0.48 - 0.5).cos() * (1. - edge_blend);
+	let y0 = lerp(GLB_RIVER_BED_Y, GLB_GROUND_Y, bank) + und * bank;
+
+	let wy = GLB_RIVER_WATER_Y;
+	let rim_t = smoothstep_f64(0.70, 0.95, hn);
+	let mud_zone = smoothstep_f64(wy + 0.02, wy + 0.10, y0) * (1. - smoothstep_f64(wy + 0.16, wy + 0.30, y0));
+	let channel_protect = smoothstep_f64(0.6, 1.8, d_eff);
+	let (mud_d1, _) = ulam_worley_2d(seed + 61, (x * 0.55 + 4.0) as f32, (z * 0.55 - 2.0) as f32);
+	let plateau_y = wy + 0.045 - 0.055 * smoothstep_f64(0.55, 0.75, mud_d1 as f64);
+	let blend = mud_zone * (1. - rim_t) * channel_protect * 0.85;
+	(lerp(y0, plateau_y, blend), asym)
+}
+
 /// Infinite, deterministic procedural mangrove world that generates hexes just-in-time
 /// as the camera pans or zooms out.
 pub struct ProceduralWorld {
@@ -684,6 +715,10 @@ pub struct ProceduralWorld {
 	generated: HashSet<(i32, i32)>,
 	resolved_tiles: HashMap<(i32, i32), (usize, usize)>,
 	river_masks: HashMap<(i32, i32), u8>,
+	/// Inland river tiles reclassified as estuary approach tiles (last
+	/// degree-2 tiles upstream of each mouth), filled by
+	/// `ensure_landmass_rivers` alongside `river_masks`.
+	estuary_tiles: HashSet<(i32, i32)>,
 	raw_relief_levels: HashMap<(i32, i32), u8>,
 	relief_levels: HashMap<(i32, i32), u8>,
 	cells: Vec<HexCell>,
@@ -707,6 +742,7 @@ impl ProceduralWorld {
 			generated: HashSet::new(),
 			resolved_tiles: HashMap::new(),
 			river_masks: HashMap::new(),
+			estuary_tiles: HashSet::new(),
 			raw_relief_levels: HashMap::new(),
 			relief_levels: HashMap::new(),
 			cells: Vec::new(),
@@ -1245,6 +1281,22 @@ impl ProceduralWorld {
 				}
 
 				if tree.len() >= MIN_RIVER_TILES {
+					// Mark up to two degree-2 tiles upstream of the mouth as
+					// estuary approach tiles (wide mudflat channel).
+					{
+						let mut cur = (mouth.0 + HEX_DIRS[inland_dir].0, mouth.1 + HEX_DIRS[inland_dir].1);
+						let mut from_dir = (inland_dir + 3) % 6;
+						for _ in 0..2 {
+							let Some(&mask) = tree.get(&cur) else { break };
+							if river_bit_count(mask) != 2 {
+								break;
+							}
+							self.estuary_tiles.insert(cur);
+							let Some(next_dir) = (0..6).find(|&d| d != from_dir && (mask >> d) & 1 != 0) else { break };
+							cur = (cur.0 + HEX_DIRS[next_dir].0, cur.1 + HEX_DIRS[next_dir].1);
+							from_dir = (next_dir + 3) % 6;
+						}
+					}
 					active_mouths.push(mouth);
 					committed_rivers.extend(tree);
 				}
@@ -1337,6 +1389,12 @@ impl ProceduralWorld {
 			let river_mask = self.resolved_river_mask(q, r);
 			if river_mask != 0 {
 				if edge_mask == 0 {
+					if self.estuary_tiles.contains(&(q, r)) {
+						if let Some(res) = resolve_estuary_variant(river_mask) {
+							self.resolved_tiles.insert((q, r), res);
+							return res;
+						}
+					}
 					if let Some(res) = resolve_river_variant(river_mask) {
 						self.resolved_tiles.insert((q, r), res);
 						return res;
@@ -1522,6 +1580,14 @@ impl ProceduralWorld {
 		river_height_mirror(lx, lz, edge_mask, GLB_APOTHEM)
 	}
 
+	fn estuary_surface_glb_y(&self, q: i32, r: i32, variant_index: usize, yaw_index: usize, wx: f64, wz: f64) -> (f64, f64) {
+		let edge_mask = CANONICAL_ESTUARY_SPECS[variant_index - 80].1;
+		// 47 is ulam's default `seed`; estuary tile_seed = seed + mask*193 + 509 (style 1).
+		let tile_seed = 47 + edge_mask as u64 * 193 + 509;
+		let (lx, lz) = tile_local_glb(q, r, yaw_index, wx, wz);
+		estuary_height_mirror(tile_seed, lx, lz, edge_mask, GLB_APOTHEM)
+	}
+
 	fn valid_mangrove_candidate(&mut self, gx: i32, gz: i32) -> Option<(f64, f64, u64, f64)> {
 		let (wx, wz, prio, u_thin, survival) = self.mangrove_candidate_raw(gx, gz);
 		let (nq, nr) = world_to_nearest_hex(wx, wz);
@@ -1545,6 +1611,12 @@ impl ProceduralWorld {
 				return None;
 			}
 			(py_glb, 0.08, 0.26, 1.7)
+		} else if (ESTUARY_VARIANT_START..ESTUARY_VARIANT_START + ESTUARY_VARIANT_COUNT).contains(&variant_index) {
+			let (py_glb, asym) = self.estuary_surface_glb_y(nq, nr, variant_index, yaw_index, wx, wz);
+			if asym > 0.15 {
+				return None;
+			}
+			(py_glb, 0.10, 0.26, 1.9)
 		} else {
 			return None;
 		};
@@ -1806,7 +1878,7 @@ impl ProceduralWorld {
 					}
 				}
 			}
-		} else if (2..=79).contains(&variant_index) {
+		} else if (2..ESTUARY_VARIANT_START + ESTUARY_VARIANT_COUNT).contains(&variant_index) {
 			let cell_size = self.params.mangrove_cell_size();
 			let min_dist = self.params.mangrove_min_dist.max(0.05);
 			let (uc, vc) = world_to_grid(cx, cz, cell_size, MANGROVE_GRID_ANGLE);
@@ -2005,11 +2077,13 @@ mod tests {
 		assert!(mouth_mangroves > 0, "expected mangrove features on river-mouth mud banks (mouth={mouth_mangroves}, total={})", mangroves.len());
 		let river_mangroves = mangroves.iter().filter(|c| (71..=75).contains(&terrain[&(c.q, c.r)])).count();
 		assert!(river_mangroves > 0, "expected mangrove features on inland river mud banks (river={river_mangroves}, mouth={mouth_mangroves}, total={})", mangroves.len());
+		let estuary_mangroves = mangroves.iter().filter(|c| (80..=82).contains(&terrain[&(c.q, c.r)])).count();
+		assert!(estuary_mangroves > 0, "expected mangrove features on estuary mud banks (estuary={estuary_mangroves}, river={river_mangroves}, mouth={mouth_mangroves}, total={})", mangroves.len());
 
 		let min_mangrove_d2 = (world.params().mangrove_min_dist as f32 - 1e-4).powi(2);
 		for (i, a) in mangroves.iter().enumerate() {
 			let v = terrain[&(a.q, a.r)];
-			assert!((2..=79).contains(&v), "mangrove on non-shoreline hex ({}, {}) variant {}", a.q, a.r, v);
+			assert!((2..=82).contains(&v), "mangrove on non-shoreline hex ({}, {}) variant {}", a.q, a.r, v);
 			assert_eq!(world_to_nearest_hex(a.world_pos[0] as f64, a.world_pos[2] as f64), (a.q, a.r), "mangrove world_pos does not map to owning hex ({}, {})", a.q, a.r);
 			for b in &mangroves[i + 1..] {
 				let dx = a.world_pos[0] - b.world_pos[0];
@@ -2210,7 +2284,7 @@ mod tests {
 		let mut world = ProceduralWorld::with_params(params);
 		world.extend_radius(15);
 
-		let has_any_river = world.cells().iter().any(|c| c.variant_index < FEATURE_VARIANT_START && (71..=79).contains(&c.variant_index));
+		let has_any_river = world.cells().iter().any(|c| c.variant_index < FEATURE_VARIANT_START && (71..=82).contains(&c.variant_index));
 		assert!(!has_any_river, "expected no rivers when there is no ocean");
 	}
 

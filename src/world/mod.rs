@@ -237,6 +237,28 @@ pub const CANONICAL_MOUTH_SPECS: [(usize, u8, u8, u8); 4] = [
 	(79, 8, 33, 49), // river_mouth_04_corner_ccw
 ];
 
+/// Canonical `(variant_index, river_edge_mask)` pairs at yaw = 0 for estuary
+/// approach tiles (wide mudflat channel placed on the last river tiles
+/// upstream of a mouth; same canonical river-edge profile contract).
+pub const CANONICAL_ESTUARY_SPECS: [(usize, u8); 3] = [
+	(80, 9), // estuary_01_straight (E, W)
+	(81, 5), // estuary_02_bend120 (E, SW)
+	(82, 3), // estuary_03_bend60 (E, SE)
+];
+
+/// Resolve an estuary `river_edge_mask` to `(variant_index, yaw_index)`.
+pub fn resolve_estuary_variant(river_edge_mask: u8) -> Option<(usize, usize)> {
+	let r_target = river_edge_mask & 0b11_1111;
+	for &(variant_index, r_canon) in &CANONICAL_ESTUARY_SPECS {
+		for yaw_index in 0..6 {
+			if rot6_left(r_canon, yaw_index) == r_target {
+				return Some((variant_index, yaw_index));
+			}
+		}
+	}
+	None
+}
+
 /// Resolve an inland river `river_edge_mask` (with `water_mask == 0`) to `(variant_index, yaw_index)`.
 pub fn resolve_river_variant(river_edge_mask: u8) -> Option<(usize, usize)> {
 	let r_target = river_edge_mask & 0b11_1111;
@@ -266,18 +288,18 @@ pub fn resolve_mouth_variant(river_edge_mask: u8, water_edge_mask: u8) -> Option
 
 /// Canonical `(low_edge_mask, low_vert_mask)` pairs at yaw = 0 for `slope_01..slope_12`.
 pub const CANONICAL_SLOPE_SPECS: [(u8, u8); SLOPE_VARIANT_COUNT] = [
-	(7, 39),  // 83: slope_01_half_plane
-	(3, 35),  // 84: slope_02_concave_bay
-	(15, 47), // 85: slope_03_convex_ridge
-	(1, 33),  // 86: slope_04_low_pocket
-	(5, 39),  // 87: slope_05_bend120
-	(36, 54), // 88: slope_06_double_bends
-	(52, 62), // 89: slope_07_bifurcation_left
-	(44, 62), // 90: slope_08_dogleg_right
-	(42, 63), // 91: slope_09_birdsfoot
-	(54, 63), // 92: slope_10_straight_channel
-	(58, 63), // 93: slope_11_dogleg_left
-	(55, 63), // 94: slope_12_high_tongue
+	(7, 39),  // 87: slope_01_half_plane
+	(3, 35),  // 88: slope_02_concave_bay
+	(15, 47), // 89: slope_03_convex_ridge
+	(1, 33),  // 90: slope_04_low_pocket
+	(5, 39),  // 91: slope_05_bend120
+	(36, 54), // 92: slope_06_double_bends
+	(52, 62), // 93: slope_07_bifurcation_left
+	(44, 62), // 94: slope_08_dogleg_right
+	(42, 63), // 95: slope_09_birdsfoot
+	(54, 63), // 96: slope_10_straight_channel
+	(58, 63), // 97: slope_11_dogleg_left
+	(55, 63), // 98: slope_12_high_tongue
 ];
 
 /// Resolve a slope `(low_edge_mask, low_vert_mask)` pair to `(variant_index, yaw_index)`.
@@ -320,6 +342,13 @@ pub fn tile_connectivity(variant_index: usize, yaw_index: usize) -> TileConnecti
 			}
 		}
 	} else if let Some(&(_, r_canon)) = CANONICAL_RIVER_SPECS.iter().find(|&&(v, _)| v == variant_index) {
+		let mask = rot6_left(r_canon, yaw_index);
+		for (bit, edge) in edges.iter_mut().enumerate() {
+			if (mask >> bit) & 1 != 0 {
+				*edge = EdgeKind::River;
+			}
+		}
+	} else if let Some(&(_, r_canon)) = CANONICAL_ESTUARY_SPECS.iter().find(|&&(v, _)| v == variant_index) {
 		let mask = rot6_left(r_canon, yaw_index);
 		for (bit, edge) in edges.iter_mut().enumerate() {
 			if (mask >> bit) & 1 != 0 {
