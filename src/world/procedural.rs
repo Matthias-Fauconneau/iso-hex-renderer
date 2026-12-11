@@ -70,7 +70,7 @@ impl Default for ProceduralParams {
 			water_warp_scale: 0.065,
 			water_warp_amp: 4.5,
 			water_elev_scale: 0.045,
-			water_elev_threshold: -0.18,
+			water_elev_threshold: -0.21,
 			channel1_scale: 0.042,
 			channel1_width: 0.085,
 			channel2_scale: 0.038,
@@ -1628,11 +1628,11 @@ impl ProceduralWorld {
 				|| self.mouth_tiles.contains(&(nq, nr))
 				|| HEX_DIRS.iter().any(|&(dq, dr)| self.estuary_tiles.contains(&(nq + dq, nr + dr)) || self.mouth_tiles.contains(&(nq + dq, nr + dr)));
 			if waterfront {
-				(py_glb, -0.10, 0.26, 2.6)
+				(py_glb, 0.04, 0.20, 2.6)
 			} else if self.river_masks.get(&(nq, nr)).copied().unwrap_or(0) != 0 {
-				(py_glb, 0.08, 0.26, 1.7)
+				(py_glb, 0.08, 0.22, 1.7)
 			} else {
-				(py_glb, 0.02, 0.26, 1.2)
+				(py_glb, 0.04, 0.20, 1.2)
 			}
 		} else {
 			return None;
