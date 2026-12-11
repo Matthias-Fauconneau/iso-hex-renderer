@@ -144,7 +144,7 @@ fn discover_tiles(directory: &Path) -> Vec<TileSpec> {
 		}
 	}
 	// Mud-shoulder tiles: mask field carries the canonical mud-edge mask.
-	for (sname, mud_mask) in [("mud_shoulder_01_single", 1u8), ("mud_shoulder_02_adjacent_pair", 3u8), ("mud_shoulder_03_opposite_pair", 9u8), ("mud_shoulder_04_triple", 7u8), ("mud_shoulder_05_alternating_triple", 21u8), ("mud_shoulder_06_single_b", 1u8), ("mud_shoulder_07_single_c", 1u8), ("mud_shoulder_08_adjacent_pair_b", 3u8), ("mud_shoulder_09_opposite_pair_b", 9u8)] {
+	for (sname, mud_mask) in [("mud_shoulder_01_single", 1u8), ("mud_shoulder_02_adjacent_pair", 3u8), ("mud_shoulder_03_opposite_pair", 9u8), ("mud_shoulder_04_triple", 7u8), ("mud_shoulder_05_alternating_triple", 21u8), ("mud_shoulder_06_single_b", 1u8), ("mud_shoulder_07_single_c", 1u8), ("mud_shoulder_08_adjacent_pair_b", 3u8), ("mud_shoulder_09_opposite_pair_b", 9u8), ("mud_shoulder_10_single_d", 1u8)] {
 		let s_path = directory.join(format!("{sname}.glb"));
 		if s_path.is_file() {
 			specs.push(TileSpec { path: s_path, family: Family::Shoulder, mask: mud_mask, water_mask: 0, vert_mask: 0 });
