@@ -3,11 +3,11 @@ use std::{cell::RefCell, collections::{HashMap, HashSet, VecDeque}, path::Path};
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
-use super::{CANONICAL_DUAL_BLOB_SPECS, CANONICAL_ESTUARY_SPECS, CANONICAL_MOUTH_SPECS, CANONICAL_RIVER_SPECS, CANONICAL_SHOULDER_SPECS, HEX_DIRS, HexCell, has_exact_dual_blob_variant, resolve_dual_blob_variant, resolve_estuary_variant, resolve_mouth_variant, resolve_river_variant, resolve_shoulder_variant};
+use super::{CANONICAL_DUAL_BLOB_SPECS, CANONICAL_ESTUARY_SPECS, CANONICAL_MOUTH_SPECS, CANONICAL_RIVER_SPECS, HEX_DIRS, HexCell, has_exact_dual_blob_variant, resolve_dual_blob_variant, resolve_estuary_variant, resolve_mouth_variant, resolve_river_variant, };
 use crate::renderer::{
 	ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, ALGAE_FEATURE_COUNT, ALGAE_FEATURE_START, BAOBAB_FEATURE_COUNT, BAOBAB_FEATURE_START, DEADWOOD_FEATURE_COUNT, DEADWOOD_FEATURE_START, FEVER_TREE_FEATURE_COUNT, FEVER_TREE_FEATURE_START, FISH_SCHOOL_FEATURE_COUNT, FISH_SCHOOL_FEATURE_START, FULL_LAND_VARIANTS, MANGROVE_BUSH_FEATURE_COUNT, MANGROVE_BUSH_FEATURE_START,
 	MANGROVE_FEATURE_COUNT, MANGROVE_FEATURE_START, MANGROVE_ISLET_FEATURE_COUNT, MANGROVE_ISLET_FEATURE_START, PALM_FEATURE_COUNT, PALM_FEATURE_START, SALICORNIA_MAT_FEATURE_COUNT, SALICORNIA_MAT_FEATURE_START, SCRUB_TREE_FEATURE_COUNT, SCRUB_TREE_FEATURE_START, SEA_TURTLE_FEATURE_COUNT, SEA_TURTLE_FEATURE_START, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START,
-	TUSSOCK_FEATURE_COUNT, TUSSOCK_FEATURE_START, UNDERWATER_ROCK_FEATURE_COUNT, UNDERWATER_ROCK_FEATURE_START, WATER_VARIANT_INDEX, ESTUARY_VARIANT_COUNT, ESTUARY_VARIANT_START, SHOULDER_VARIANT_COUNT, SHOULDER_VARIANT_START, mesh3d::GLB_TO_WORLD_SCALE,
+	TUSSOCK_FEATURE_COUNT, TUSSOCK_FEATURE_START, UNDERWATER_ROCK_FEATURE_COUNT, UNDERWATER_ROCK_FEATURE_START, WATER_VARIANT_INDEX, ESTUARY_VARIANT_COUNT, ESTUARY_VARIANT_START, mesh3d::GLB_TO_WORLD_SCALE,
 };
 
 pub const DEFAULT_WORLD_PARAMS_PATH: &str = "world.json";
@@ -21,7 +21,6 @@ const UNDERWATER_GRID_ANGLE: f64 = 0.785_398_163_397_448_3;
 
 const GLB_APOTHEM: f64 = 6.;
 const GLB_GROUND_Y: f64 = 0.28;
-const GLB_MUD_RIM_PLATEAU: f64 = 0.185;
 const GLB_BED_Y: f64 = -0.36;
 const GLB_RIVER_BED_Y: f64 = -0.18;
 const GLB_RIVER_WATER_Y: f64 = 0.14;
@@ -586,19 +585,16 @@ fn river_mouth_height(seed: u64, x: f64, z: f64, water_mask: u8, vert_mask: u8, 
 	let y_river_locked = lerp(GLB_GROUND_Y, y_river, river_lock);
 	let y_combined = y_river_locked.min(y_coast);
 	// Mudflat plateau (mirrors river_mouth_height step 4 in common.ulam).
-	let hn = hex_norm(x, z, apothem);
-	let rim_t = smoothstep_f64(0.70, 0.95, hn);
 	let wy = lerp(GLB_RIVER_WATER_Y, GLB_WATER_Y, smoothstep_f64(-apothem * 0.80, -apothem * 0.05, x));
 	let mud_zone = smoothstep_f64(wy + 0.02, wy + 0.10, y_combined) * (1. - smoothstep_f64(wy + 0.16, wy + 0.30, y_combined));
 	let coast_side = smoothstep_f64(-apothem * 0.35, apothem * 0.45, x);
-	let channel_protect = smoothstep_f64(0.6, 1.8, d_river);
+	let channel_band = smoothstep_f64(0.5, 1.4, d_river) * (1. - smoothstep_f64(2.6, 3.4, d_river));
 	let (mud_d1, _) = ulam_worley_2d(seed + 61, (x * 0.55 + 4.0) as f32, (z * 0.55 - 2.0) as f32);
 	let plateau_y = wy + 0.045 - 0.055 * smoothstep_f64(0.55, 0.75, mud_d1 as f64);
-	let blend = mud_zone * (1. - rim_t) * coast_side * channel_protect * river_lock * 0.85;
+	let blend = mud_zone * channel_band * coast_side * river_lock * mud_active_fade_mirror(x, z, 8, apothem) * 0.85;
 	let y1 = lerp(y_combined, plateau_y, blend);
 	let y1 = y1 - mud_creek_mirror(x, z, 63 - 8 - water_mask, apothem) * 0.08 * blend;
-	let coast_scale = smoothstep_f64(0.2, 1.8, mud_coast_dist_mirror(x, z, water_mask, vert_mask, apothem));
-	mud_rim_apply_mirror(y1, x, z, 63 - 8 - water_mask, apothem, coast_scale)
+	y1
 }
 
 fn river_seg_closest(px: f64, pz: f64, ax: f64, az: f64, bx: f64, bz: f64, ta: f64, tb: f64) -> (f64, f64) {
@@ -687,51 +683,16 @@ fn river_height_mirror(x: f64, z: f64, edge_mask: u8, apothem: f64) -> (f64, f64
 	(lerp(GLB_RIVER_BED_Y + bed_raise, GLB_GROUND_Y, bank) + und * bank, asym)
 }
 
-/// Mirror of `mud_edge_along` (canonical mud-rim along-edge window).
-fn mud_edge_along(u: f64) -> f64 { 1. - smoothstep_f64(2.2, 3.3, u.abs()) }
-
-/// Mirror of `mud_rim_edge_w` for one edge.
-fn mud_rim_edge_w(x: f64, z: f64, e: usize, apothem: f64) -> f64 {
-	let (nx, nz) = river_edge_normal(e);
-	let (tx, tz) = (-nz, nx);
-	let d_in = apothem - (x * nx + z * nz);
-	let u = x * tx + z * tz;
-	mud_edge_along(u) * (1. - smoothstep_f64(1.2, 2.2, d_in)) * (1. - smoothstep_f64(3.35, 4.15, u.abs()))
-}
-
-/// Mirror of `mud_rim_w` over a mask (max over edges).
-fn mud_rim_w_mirror(x: f64, z: f64, mask: u8, apothem: f64) -> f64 {
-	let mut w = 0f64;
+/// Mirror of `mud_active_fade` in `assets/river/common.ulam`.
+fn mud_active_fade_mirror(x: f64, z: f64, mask: u8, apothem: f64) -> f64 {
+	let mut f = 1.0f64;
 	for e in 0..6 {
 		if (mask >> e) & 1 != 0 {
-			w = w.max(mud_rim_edge_w(x, z, e, apothem));
+			let (nx, nz) = river_edge_normal(e);
+			f = f.min(smoothstep_f64(0.0, 1.3, apothem - (x * nx + z * nz)));
 		}
 	}
-	w
-}
-
-/// Mirror of `mud_rim_apply`: sequential per-edge lerps toward the
-/// canonical mud-rim target (plateau mid-edge, GROUND_Y at corners).
-fn mud_rim_apply_mirror(mut y: f64, x: f64, z: f64, mask: u8, apothem: f64, scale: f64) -> f64 {
-	for e in 0..6 {
-		if (mask >> e) & 1 != 0 {
-			y = lerp(y, GLB_MUD_RIM_PLATEAU, mud_rim_edge_w(x, z, e, apothem) * scale);
-		}
-	}
-	y
-}
-
-/// Mirror of `mud_coast_dist` in `assets/river/common.ulam`.
-fn mud_coast_dist_mirror(x: f64, z: f64, water_mask: u8, vert_mask: u8, apothem: f64) -> f64 {
-	let mut de_min = 999f64;
-	for e in 0..6 {
-		de_min = de_min.min(dual_edge_water_dist(x, z, water_mask, vert_mask, e, apothem));
-	}
-	let mut dv_min = 999f64;
-	for v in 0..6 {
-		dv_min = dv_min.min(dual_vert_water_dist(x, z, vert_mask, v, apothem));
-	}
-	de_min.min(dv_min).max(0.)
+	f
 }
 
 /// Mirror of `mud_creek` in `assets/river/common.ulam`.
@@ -752,34 +713,6 @@ fn mud_creek_mirror(x: f64, z: f64, mask: u8, apothem: f64) -> f64 {
 	best
 }
 
-/// Mirror of `mud_shoulder_height` in `assets/river/common.ulam`.
-fn mud_shoulder_height_mirror(seed: u64, x: f64, z: f64, mud_mask: u8, style: u8, apothem: f64) -> f64 {
-	let base = dual_blob_height(seed, x, z, 0, 0, apothem);
-	let dip = match style {
-		1 => 0.050,
-		2 => 0.015,
-		3 => 0.065,
-		_ => 0.030,
-	};
-	let mut dep = 0f64;
-	for e in 0..6 {
-		if (mud_mask >> e) & 1 != 0 {
-			let (nx, nz) = river_edge_normal(e);
-			let (tx, tz) = (-nz, nx);
-			let d_in = apothem - (x * nx + z * nz);
-			let u = x * tx + z * tz;
-			let shift = (1.35 * (u * 1.35 + d_in * 0.7).sin() + 0.75 * (u * 2.9 - d_in * 1.1).sin()) * smoothstep_f64(1.0, 3.0, d_in);
-			let o0w = (2.2 + shift).max(2.0);
-			let o1w = (3.8 + shift).max(o0w + 0.7);
-			let w = mud_edge_along(u) * (1. - smoothstep_f64(o0w, o1w, d_in));
-			dep = dep.max(w);
-		}
-	}
-	let (mud_d1, _) = ulam_worley_2d(seed + 61, (x * 0.55 + 4.0) as f32, (z * 0.55 - 2.0) as f32);
-	let plateau_y = GLB_MUD_RIM_PLATEAU - dip * smoothstep_f64(0.40, 0.90, mud_d1 as f64) * (1. - mud_rim_w_mirror(x, z, mud_mask, apothem));
-	lerp(base, plateau_y, dep) - mud_creek_mirror(x, z, mud_mask, apothem) * 0.09 * (0.35 + 0.65 * dep)
-}
-
 /// Mirror of `estuary_height` in `assets/river/common.ulam`.
 /// Returns `(height_glb, asym)`; `seed` is the estuary tile seed (for mud pools).
 fn estuary_height_mirror(seed: u64, x: f64, z: f64, edge_mask: u8, apothem: f64) -> (f64, f64) {
@@ -795,15 +728,14 @@ fn estuary_height_mirror(seed: u64, x: f64, z: f64, edge_mask: u8, apothem: f64)
 	let y0 = lerp(GLB_RIVER_BED_Y, GLB_GROUND_Y, bank) + und * bank;
 
 	let wy = GLB_RIVER_WATER_Y;
-	let rim_t = smoothstep_f64(0.70, 0.95, hn);
 	let mud_zone = smoothstep_f64(wy + 0.02, wy + 0.10, y0) * (1. - smoothstep_f64(wy + 0.16, wy + 0.30, y0));
-	let channel_protect = smoothstep_f64(0.6, 1.8, d_eff);
+	let channel_band = smoothstep_f64(0.5, 1.4, d_eff) * (1. - smoothstep_f64(2.6, 3.4, d_eff));
 	let (mud_d1, _) = ulam_worley_2d(seed + 61, (x * 0.55 + 4.0) as f32, (z * 0.55 - 2.0) as f32);
 	let plateau_y = wy + 0.045 - 0.055 * smoothstep_f64(0.55, 0.75, mud_d1 as f64);
-	let blend = mud_zone * (1. - rim_t) * channel_protect * inactive_lock * 0.85;
+	let blend = mud_zone * channel_band * inactive_lock * mud_active_fade_mirror(x, z, edge_mask, apothem) * 0.85;
 	let y1 = lerp(y0, plateau_y, blend);
 	let y1 = y1 - mud_creek_mirror(x, z, 63 - edge_mask, apothem) * 0.08 * blend;
-	(mud_rim_apply_mirror(y1, x, z, 63 - edge_mask, apothem, 1.0), asym)
+	(y1, asym)
 }
 
 /// Infinite, deterministic procedural mangrove world that generates hexes just-in-time
@@ -1457,12 +1389,12 @@ impl ProceduralWorld {
 				}
 
 				if tree.len() >= MIN_RIVER_TILES {
-					// Mark up to three degree-2 tiles upstream of the mouth as
+					// Mark up to four degree-2 tiles upstream of the mouth as
 					// estuary approach tiles (wide mudflat channel).
 					{
 						let mut cur = (mouth.0 + HEX_DIRS[inland_dir].0, mouth.1 + HEX_DIRS[inland_dir].1);
 						let mut from_dir = (inland_dir + 3) % 6;
-						for _ in 0..3 {
+						for _ in 0..4 {
 							let Some(&mask) = tree.get(&cur) else { break };
 							if river_bit_count(mask) != 2 {
 								break;
@@ -1585,26 +1517,6 @@ impl ProceduralWorld {
 			let vert_mask = super::adjacent_water_vertex_mask(edge_mask) | self.corner_nick_mask(q, r, edge_mask);
 			if edge_mask == 0 && vert_mask == 0 {
 				let lvl = self.relief_level(q, r);
-				if lvl == 0 {
-					// Mud-shoulder tile: every land hex adjacent to an
-					// estuary/mouth tile (no patch gating; regularity is
-					// broken by style rolls, wobbled contours, and biome
-					// tint variation instead).
-					let mut shoulder_mask = 0u8;
-					for (dir, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
-						let nc = (q + dq, r + dr);
-						if self.estuary_tiles.contains(&nc) || self.mouth_tiles.contains(&nc) {
-							shoulder_mask |= 1 << dir;
-						}
-					}
-					if shoulder_mask != 0 {
-						let style_roll = ((h >> 16) % 100) as u8;
-						if let Some(res) = resolve_shoulder_variant(shoulder_mask, style_roll) {
-							self.resolved_tiles.insert((q, r), res);
-							return res;
-						}
-					}
-				}
 				if lvl > 0 {
 					let mut low_edge_mask = 0u8;
 					for (dir, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
@@ -1786,14 +1698,6 @@ impl ProceduralWorld {
 		estuary_height_mirror(tile_seed, lx, lz, edge_mask, GLB_APOTHEM)
 	}
 
-	fn shoulder_surface_glb_y(&self, q: i32, r: i32, variant_index: usize, yaw_index: usize, wx: f64, wz: f64) -> f64 {
-		let (_, mud_mask, style) = CANONICAL_SHOULDER_SPECS[variant_index - SHOULDER_VARIANT_START];
-		// 47 is ulam's default `seed`; shoulder tile_seed = seed + mask*193 + 701 + style*791.
-		let tile_seed = 47 + mud_mask as u64 * 193 + 701 + style as u64 * 791;
-		let (lx, lz) = tile_local_glb(q, r, yaw_index, wx, wz);
-		mud_shoulder_height_mirror(tile_seed, lx, lz, mud_mask, style, GLB_APOTHEM)
-	}
-
 	fn valid_mangrove_candidate(&mut self, gx: i32, gz: i32) -> Option<(f64, f64, u64, f64)> {
 		let (wx, wz, prio, u_thin, survival, clump_t) = self.mangrove_candidate_raw(gx, gz);
 		let (nq, nr) = world_to_nearest_hex(wx, wz);
@@ -1810,7 +1714,7 @@ impl ProceduralWorld {
 				1.0,
 			)
 		} else if (76..=79).contains(&variant_index) {
-			(self.mouth_surface_glb_y(nq, nr, variant_index, yaw_index, wx, wz), -0.10, 0.22, 2.2)
+			(self.mouth_surface_glb_y(nq, nr, variant_index, yaw_index, wx, wz), -0.10, 0.22, 3.0)
 		} else if (71..=75).contains(&variant_index) {
 			let (py_glb, asym) = self.river_surface_glb_y(nq, nr, variant_index, yaw_index, wx, wz);
 			if asym > 0.15 {
@@ -1822,10 +1726,7 @@ impl ProceduralWorld {
 			if asym > 0.15 {
 				return None;
 			}
-			(py_glb, 0.10, 0.26, 1.9)
-		} else if (SHOULDER_VARIANT_START..SHOULDER_VARIANT_START + SHOULDER_VARIANT_COUNT).contains(&variant_index) {
-			let py_glb = self.shoulder_surface_glb_y(nq, nr, variant_index, yaw_index, wx, wz);
-			(py_glb, 0.10, 0.26, 1.9)
+			(py_glb, 0.10, 0.26, 2.6)
 		} else {
 			return None;
 		};
@@ -1839,7 +1740,7 @@ impl ProceduralWorld {
 		let clustered = if (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) {
 			0.45 + 0.55 * smoothstep_f64(0.40, 0.70, clump_t)
 		} else {
-			0.10 + 0.90 * smoothstep_f64(0.50, 0.80, clump_t)
+			0.30 + 0.70 * smoothstep_f64(0.50, 0.80, clump_t)
 		};
 		if u_thin >= (survival * boost * clustered).min(1.0) {
 			return None;

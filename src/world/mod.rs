@@ -6,7 +6,7 @@ use std::collections::HashMap;
 pub use decal::{GroundDecal, build_terrain_decals, generate_mangrove_mud_decal_rgba, generate_seagrass_decal_rgba, generate_swale_decal_rgba, generate_turf_algae_decal_rgba};
 pub use procedural::{DEFAULT_WORLD_PARAMS_PATH, ProceduralParams, ProceduralWorld, WorldLayout, world_to_nearest_hex};
 
-use crate::renderer::{DEBUG_VARIANT_INDEX, FEATURE_VARIANT_START, FULL_LAND_VARIANTS, SHOULDER_VARIANT_COUNT, SHOULDER_VARIANT_START, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START, TILE_VARIANT_DIRS, WATER_VARIANT_INDEX};
+use crate::renderer::{DEBUG_VARIANT_INDEX, FEATURE_VARIANT_START, FULL_LAND_VARIANTS, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START, TILE_VARIANT_DIRS, WATER_VARIANT_INDEX};
 
 pub const DEFAULT_WORLD_RADIUS: i32 = 7;
 /// Vertical step height in GLB units (`STEP_H = 1.25` in `ulam/slope/common.ulam`).
@@ -259,72 +259,6 @@ pub fn resolve_estuary_variant(river_edge_mask: u8) -> Option<(usize, usize)> {
 	None
 }
 
-/// Canonical `(variant_index, mud_edge_mask)` pairs at yaw = 0 for
-/// mud-shoulder tiles (land hexes adjacent to estuary/mouth tiles;
-/// mud edges share the codesigned mudflat rim profile).
-pub const CANONICAL_SHOULDER_SPECS: [(usize, u8, u8); SHOULDER_VARIANT_COUNT] = [
-	(SHOULDER_VARIANT_START, 1, 0),     // mud_shoulder_01_single (bit0, style 0)
-	(SHOULDER_VARIANT_START + 1, 3, 0), // mud_shoulder_02_adjacent_pair (bits0,1, style 0)
-	(SHOULDER_VARIANT_START + 2, 9, 0), // mud_shoulder_03_opposite_pair (bits0,3, style 0)
-	(SHOULDER_VARIANT_START + 3, 7, 0), // mud_shoulder_04_triple (bits0,1,2, style 0)
-	(SHOULDER_VARIANT_START + 4, 21, 0), // mud_shoulder_05_alternating_triple (bits0,2,4, style 0)
-	(SHOULDER_VARIANT_START + 5, 1, 1), // mud_shoulder_06_single_b (bit0, style 1)
-	(SHOULDER_VARIANT_START + 6, 1, 2), // mud_shoulder_07_single_c (bit0, style 2)
-	(SHOULDER_VARIANT_START + 7, 3, 1), // mud_shoulder_08_adjacent_pair_b (bits0,1, style 1)
-	(SHOULDER_VARIANT_START + 8, 9, 1), // mud_shoulder_09_opposite_pair_b (bits0,3, style 1)
-	(SHOULDER_VARIANT_START + 9, 1, 3), // mud_shoulder_10_single_d (bit0, style 3, strong wobble)
-];
-
-/// Resolve a `mud_edge_mask` (edges facing estuary/mouth tiles) to
-/// `(variant_index, yaw_index)`: exact dihedral match first, otherwise
-/// the rotation maximizing covered mud edges (rim profile is canonical
-/// for every edge, so a fallback never breaks seams).
-pub fn resolve_shoulder_variant(mud_edge_mask: u8, style_roll: u8) -> Option<(usize, usize)> {
-	let m_target = mud_edge_mask & 0b11_1111;
-	if m_target == 0 {
-		return None;
-	}
-	// Exact dihedral matches grouped by style; pick by roll so repeated
-	// reaches mix swale styles instead of one identical tile.
-	let want_style = if m_target.count_ones() == 1 {
-		if style_roll >= 85 { 3 } else if style_roll >= 65 { 2 } else if style_roll >= 40 { 1 } else { 0 }
-	} else if m_target.count_ones() == 2 {
-		if style_roll >= 55 { 1 } else { 0 }
-	} else {
-		0
-	};
-	for pass in 0..3 {
-		for &(variant_index, m_canon, style) in &CANONICAL_SHOULDER_SPECS {
-			if pass == 0 && style != want_style {
-				continue;
-			}
-			if pass == 1 && style != 0 {
-				continue;
-			}
-			for yaw_index in 0..6 {
-				if rot6_left(m_canon, yaw_index) == m_target {
-					return Some((variant_index, yaw_index));
-				}
-			}
-		}
-	}
-	// Fallback: style-0 rotation maximizing covered mud edges (rim
-	// profile is canonical for every edge, so this never breaks seams).
-	let mut best: Option<(usize, usize, u32)> = None;
-	for &(variant_index, m_canon, style) in &CANONICAL_SHOULDER_SPECS {
-		if style != 0 {
-			continue;
-		}
-		for yaw_index in 0..6 {
-			let covered = (rot6_left(m_canon, yaw_index) & m_target).count_ones();
-			if best.is_none_or(|(_, _, bc)| covered > bc) {
-				best = Some((variant_index, yaw_index, covered));
-			}
-		}
-	}
-	best.map(|(v, y, _)| (v, y))
-}
-
 /// Resolve an inland river `river_edge_mask` (with `water_mask == 0`) to `(variant_index, yaw_index)`.
 pub fn resolve_river_variant(river_edge_mask: u8) -> Option<(usize, usize)> {
 	let r_target = river_edge_mask & 0b11_1111;
@@ -354,18 +288,18 @@ pub fn resolve_mouth_variant(river_edge_mask: u8, water_edge_mask: u8) -> Option
 
 /// Canonical `(low_edge_mask, low_vert_mask)` pairs at yaw = 0 for `slope_01..slope_12`.
 pub const CANONICAL_SLOPE_SPECS: [(u8, u8); SLOPE_VARIANT_COUNT] = [
-	(7, 39),  // 107: slope_01_half_plane
-	(3, 35),  // 108: slope_02_concave_bay
-	(15, 47), // 108: slope_03_convex_ridge
-	(1, 33),  // 105: slope_04_low_pocket
-	(5, 39),  // 106: slope_05_bend120
-	(36, 54), // 107: slope_06_double_bends
-	(52, 62), // 108: slope_07_bifurcation_left
-	(44, 62), // 108: slope_08_dogleg_right
-	(42, 63), // 105: slope_09_birdsfoot
-	(54, 63), // 106: slope_10_straight_channel
-	(58, 63), // 107: slope_11_dogleg_left
-	(55, 63), // 108: slope_12_high_tongue
+	(7, 39),  // 87: slope_01_half_plane
+	(3, 35),  // 88: slope_02_concave_bay
+	(15, 47), // 88: slope_03_convex_ridge
+	(1, 33),  // 95: slope_04_low_pocket
+	(5, 39),  // 96: slope_05_bend120
+	(36, 54), // 87: slope_06_double_bends
+	(52, 62), // 88: slope_07_bifurcation_left
+	(44, 62), // 88: slope_08_dogleg_right
+	(42, 63), // 95: slope_09_birdsfoot
+	(54, 63), // 96: slope_10_straight_channel
+	(58, 63), // 87: slope_11_dogleg_left
+	(55, 63), // 88: slope_12_high_tongue
 ];
 
 /// Resolve a slope `(low_edge_mask, low_vert_mask)` pair to `(variant_index, yaw_index)`.
