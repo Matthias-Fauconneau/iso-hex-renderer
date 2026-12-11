@@ -6,7 +6,7 @@ use std::collections::HashMap;
 pub use decal::{GroundDecal, build_terrain_decals, generate_mangrove_mud_decal_rgba, generate_seagrass_decal_rgba, generate_swale_decal_rgba, generate_turf_algae_decal_rgba};
 pub use procedural::{DEFAULT_WORLD_PARAMS_PATH, ProceduralParams, ProceduralWorld, WorldLayout, world_to_nearest_hex};
 
-use crate::renderer::{DEBUG_VARIANT_INDEX, FEATURE_VARIANT_START, FULL_LAND_VARIANTS, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START, TILE_VARIANT_DIRS, WATER_VARIANT_INDEX};
+use crate::renderer::{DEBUG_VARIANT_INDEX, FEATURE_VARIANT_START, FULL_LAND_VARIANTS, SHOULDER_VARIANT_COUNT, SHOULDER_VARIANT_START, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START, TILE_VARIANT_DIRS, WATER_VARIANT_INDEX};
 
 pub const DEFAULT_WORLD_RADIUS: i32 = 7;
 /// Vertical step height in GLB units (`STEP_H = 1.25` in `ulam/slope/common.ulam`).
@@ -259,6 +259,45 @@ pub fn resolve_estuary_variant(river_edge_mask: u8) -> Option<(usize, usize)> {
 	None
 }
 
+/// Canonical `(variant_index, mud_edge_mask)` pairs at yaw = 0 for
+/// mud-shoulder tiles (land hexes adjacent to estuary/mouth tiles;
+/// mud edges share the codesigned mudflat rim profile).
+pub const CANONICAL_SHOULDER_SPECS: [(usize, u8); SHOULDER_VARIANT_COUNT] = [
+	(SHOULDER_VARIANT_START, 1),     // mud_shoulder_01_single (bit0)
+	(SHOULDER_VARIANT_START + 1, 3), // mud_shoulder_02_adjacent_pair (bits0,1)
+	(SHOULDER_VARIANT_START + 2, 9), // mud_shoulder_03_opposite_pair (bits0,3)
+	(SHOULDER_VARIANT_START + 3, 7), // mud_shoulder_04_triple (bits0,1,2)
+	(SHOULDER_VARIANT_START + 4, 21), // mud_shoulder_05_alternating_triple (bits0,2,4)
+];
+
+/// Resolve a `mud_edge_mask` (edges facing estuary/mouth tiles) to
+/// `(variant_index, yaw_index)`: exact dihedral match first, otherwise
+/// the rotation maximizing covered mud edges (rim profile is canonical
+/// for every edge, so a fallback never breaks seams).
+pub fn resolve_shoulder_variant(mud_edge_mask: u8) -> Option<(usize, usize)> {
+	let m_target = mud_edge_mask & 0b11_1111;
+	if m_target == 0 {
+		return None;
+	}
+	for &(variant_index, m_canon) in &CANONICAL_SHOULDER_SPECS {
+		for yaw_index in 0..6 {
+			if rot6_left(m_canon, yaw_index) == m_target {
+				return Some((variant_index, yaw_index));
+			}
+		}
+	}
+	let mut best: Option<(usize, usize, u32)> = None;
+	for &(variant_index, m_canon) in &CANONICAL_SHOULDER_SPECS {
+		for yaw_index in 0..6 {
+			let covered = (rot6_left(m_canon, yaw_index) & m_target).count_ones();
+			if best.is_none_or(|(_, _, bc)| covered > bc) {
+				best = Some((variant_index, yaw_index, covered));
+			}
+		}
+	}
+	best.map(|(v, y, _)| (v, y))
+}
+
 /// Resolve an inland river `river_edge_mask` (with `water_mask == 0`) to `(variant_index, yaw_index)`.
 pub fn resolve_river_variant(river_edge_mask: u8) -> Option<(usize, usize)> {
 	let r_target = river_edge_mask & 0b11_1111;
@@ -288,18 +327,18 @@ pub fn resolve_mouth_variant(river_edge_mask: u8, water_edge_mask: u8) -> Option
 
 /// Canonical `(low_edge_mask, low_vert_mask)` pairs at yaw = 0 for `slope_01..slope_12`.
 pub const CANONICAL_SLOPE_SPECS: [(u8, u8); SLOPE_VARIANT_COUNT] = [
-	(7, 39),  // 87: slope_01_half_plane
-	(3, 35),  // 88: slope_02_concave_bay
-	(15, 47), // 89: slope_03_convex_ridge
-	(1, 33),  // 90: slope_04_low_pocket
-	(5, 39),  // 91: slope_05_bend120
-	(36, 54), // 92: slope_06_double_bends
-	(52, 62), // 93: slope_07_bifurcation_left
-	(44, 62), // 94: slope_08_dogleg_right
-	(42, 63), // 95: slope_09_birdsfoot
-	(54, 63), // 96: slope_10_straight_channel
-	(58, 63), // 97: slope_11_dogleg_left
-	(55, 63), // 98: slope_12_high_tongue
+	(7, 39),  // 102: slope_01_half_plane
+	(3, 35),  // 103: slope_02_concave_bay
+	(15, 47), // 99: slope_03_convex_ridge
+	(1, 33),  // 100: slope_04_low_pocket
+	(5, 39),  // 101: slope_05_bend120
+	(36, 54), // 102: slope_06_double_bends
+	(52, 62), // 103: slope_07_bifurcation_left
+	(44, 62), // 99: slope_08_dogleg_right
+	(42, 63), // 100: slope_09_birdsfoot
+	(54, 63), // 101: slope_10_straight_channel
+	(58, 63), // 102: slope_11_dogleg_left
+	(55, 63), // 103: slope_12_high_tongue
 ];
 
 /// Resolve a slope `(low_edge_mask, low_vert_mask)` pair to `(variant_index, yaw_index)`.
