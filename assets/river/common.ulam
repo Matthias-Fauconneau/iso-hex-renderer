@@ -32,7 +32,6 @@ let RIVER_CROSS_TILT: float = 0.18;
 
 type RiverSegHit = (d: float, t: float, cx: float, cz: float);
 type RiverHit = (d: float, asym: float, along: float);
-type RiverHeightHit = (y: float, asym: float);
 
 fn river_degree(edge_mask: int) -> int =
     (if has_bit(edge_mask, 0) { 1 } else { 0 })
@@ -98,13 +97,9 @@ fn river_bez_pt(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: float) -> Vec2 {
 // so tilted-crossing tangents (and therefore edge profiles) are preserved.
 fn river_pair_pt(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: float, perp_x: float, perp_z: float, bow: float) -> Vec2 {
     b = river_bez_pt(p0, p1, p2, p3, t);
-    if bow == 0.0 {
-        b
-    } else {
-        s = sin(pi * t);
-        off = bow * s * s;
-        (x: b.x + perp_x * off, z: b.z + perp_z * off)
-    }
+    s = sin(pi * t);
+    off = bow * s * s;
+    (x: b.x + perp_x * off, z: b.z + perp_z * off)
 }
 
 fn river_bez_d1(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: float) -> Vec2 {
@@ -283,10 +278,7 @@ fn river_bank_profile(d: float, style: int) -> float =
         smoothstep(0.30, 1.30, d) * 0.72 + smoothstep(1.30, 2.20, d) * 0.28
     };
 
-// Height + bank asymmetry from a single centerline hit (ground coloring and
-// tree placement need both; evaluating river_hit twice per texel dominates
-// ulam compile time, which is interpreter-bound — see perf notes in git log).
-fn river_height_hit(seed: int, x: float, z: float, edge_mask: int, apothem: float, style: int) -> RiverHeightHit {
+fn river_height(seed: int, x: float, z: float, edge_mask: int, apothem: float, style: int) -> float {
     hit = river_hit(x, z, edge_mask, apothem);
     d = hit.d;
     // Headwater: taper the channel and raise the bed into a marshy pool
@@ -307,19 +299,15 @@ fn river_height_hit(seed: int, x: float, z: float, edge_mask: int, apothem: floa
     bank = lerp(1.0, raw_bank, inactive_lock);
     // Same undulation as db_02 full land so river-tile land matches its neighbors.
     und = 0.09 * sin(x * 0.52 + 0.3) * cos(z * 0.48 - 0.5) * (1.0 - edge_blend);
-    (y: lerp(RIVER_BED_Y + bed_raise, GROUND_Y, bank) + und * bank, asym: hit.asym)
+    lerp(RIVER_BED_Y + bed_raise, GROUND_Y, bank) + und * bank
 }
-
-fn river_height(seed: int, x: float, z: float, edge_mask: int, apothem: float, style: int) -> float =
-    river_height_hit(seed, x, z, edge_mask, apothem, style).y;
 
 fn river_ground_top(seed: int, edge_mask: int, apothem: float, style: int) -> Surface {
     gridmesh(res_u: 56, res_v: 56, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
         p = uv_to_hex(u, v, apothem);
         x = p.x;
         z = p.z;
-        hh = river_height_hit(seed, x, z, edge_mask, apothem, style);
-        y = hh.y;
+        y = river_height(seed, x, z, edge_mask, apothem, style);
         hn = hex_norm(x, z, apothem);
         rim_blend = smoothstep(0.55, 0.88, hn);
 
@@ -330,7 +318,7 @@ fn river_ground_top(seed: int, edge_mask: int, apothem: float, style: int) -> Su
         bank_rim_pin = rim_blend * max_f(1.0 - inactive_lock, 1.0 - smoothstep(GROUND_Y - 0.03, GROUND_Y, y));
         silt = lerp(silt_raw, 0.90, bank_rim_pin);
 
-        asym = hh.asym;
+        asym = river_asym(x, z, edge_mask, apothem);
         inner_s = clamp(asym, 0.0, 1.0);
         outer_s = clamp(-asym, 0.0, 1.0);
 
@@ -585,9 +573,8 @@ fn build_river_tile(seed: int, edge_mask: int, style: int) -> Surface {
         px = cos(ang) * dist;
         pz = sin(ang) * dist;
         hn = hex_norm(px, pz, apothem);
-        hh = river_height_hit(tile_seed, px, pz, edge_mask, apothem, style);
-        py = hh.y;
-        asym = hh.asym;
+        py = river_height(tile_seed, px, pz, edge_mask, apothem, style);
+        asym = river_asym(px, pz, edge_mask, apothem);
         patch = worley(tile_seed + 211, px * 0.20 + 3.1, pz * 0.20 - 1.7);
         if hn < 0.97 && py >= RIVER_WATER_Y + 0.04 && py <= GROUND_Y + 0.04 && asym <= -0.22 && patch.d1 < 0.50 {
             yaw = rand(tile_seed, i, 233, 0) * 2.0 * pi;
