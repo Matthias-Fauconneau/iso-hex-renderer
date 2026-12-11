@@ -1,0 +1,3 @@
+#!/usr/bin/env -S ulam ../dualblob/common.ulam common.ulam bab_24.ulam
+// Bab-el-Mandeb archetype 24: spec edges F0..F5 = MWSSWM (engine order e0..e5 = WSSWMM).
+fn main(seed: int) -> Surface = build_bab_tile(seed: seed, s0: 4, s1: 5, s2: 5, s3: 4, s4: 2, s5: 2);

@@ -1,0 +1,3 @@
+#!/usr/bin/env -S ulam ../dualblob/common.ulam common.ulam bab_36.ulam
+// Bab archetype 36: single narrow wadi inlet (engine e3=N, mud banks elsewhere).
+fn main(seed: int) -> Surface = build_bab_tile(seed: seed, s0: 2, s1: 2, s2: 2, s3: 3, s4: 2, s5: 2);

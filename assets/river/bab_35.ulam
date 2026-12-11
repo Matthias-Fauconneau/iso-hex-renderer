@@ -1,0 +1,3 @@
+#!/usr/bin/env -S ulam ../dualblob/common.ulam common.ulam bab_35.ulam
+// Bab archetype 35: straight-coast mouth (spec F0..F5 = W L M S M L; engine e0..e5 = L M S M L W).
+fn main(seed: int) -> Surface = build_bab_tile(seed: seed, s0: 0, s1: 2, s2: 5, s3: 2, s4: 0, s5: 4);

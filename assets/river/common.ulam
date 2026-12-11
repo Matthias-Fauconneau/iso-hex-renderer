@@ -1,338 +1,248 @@
-// Shared module for modular upland river hex tiles.
-// Compatible with dualblob/common.ulam (APOTHEM = 6.0, GROUND_Y = 0.28, BOT_Y = -0.52).
-// River water sits higher than coastal sea level (WATER_Y = -0.03):
-//   RIVER_WATER_Y = 0.14
-//   RIVER_BED_Y   = -0.18
+// Bab-el-Mandeb (50 kya) hexagonal mangrove & estuary tileset (spec-native; replaces the legacy river tileset).
+// Compatible with dualblob/common.ulam (APOTHEM = 6.0, GROUND_Y = 0.28, BED_Y = -0.36, WATER_Y = -0.03).
 //
-// River edge contract (see specs/ulam-tiles.md §1):
-// - Every active edge is crossed at its midpoint by a centerline whose outward
-//   direction is tilted by the same canonical angle from the edge normal:
-//     u_e = n_e * cos(TILT) + t_e * sin(TILT)
-//   The tilt sign is identical for all six edges, which makes tangents
-//   continuous across every possible neighbor pairing (any canonical edge of
-//   any variant/yaw) while the along-edge profile stays an even function of
-//   the along-edge coordinate. Crossing *offsets* along the edge cannot be
-//   canonicalized the same way (a neighbor may present the same canonical
-//   edge index rotated 180°, which would require offset = -offset), so
-//   crossings stay centered at the midpoint.
-// - Degree-2 tiles (straight/bends/mouth entry) follow a cubic Hermite
-//   centerline through the two tilted crossings (tangent length 0.72*apothem
-//   from each edge), so bends cut the corner instead of pooling at the apex
-//   spoke junction. Degree-1/3 tiles follow tilted spokes to the center.
-// - Bank asymmetry (wide pale point bar on the inside of a bend, steep dark
-//   cut bank outside) is driven by centerline curvature and windowed by
-//   sin(pi*t)^2 along the path plus (1-rim_t), so it is exactly zero, with
-//   zero slope, at every crossing: the canonical profile is untouched.
-// - All per-tile noise (silt, fringe, foam, ripple) is pinned to canonical
-//   values well before the rim, so no pattern is cut at a seam.
+// Orientation: spec flat-top F0..F5 remapped onto the engine vertex-top grid by -30deg:
+//   spec F0(top) -> engine e5, F1(NE) -> e0, F2(SE) -> e1, F3(bottom) -> e2, F4(SW) -> e3, F5(NW) -> e4.
+// Entry files pass states in ENGINE order (e0..e5): build_bab_tile(seed, s0, s1, s2, s3, s4, s5).
+// Edge states: 0=L upland limestone (rim +0.28), 1=K sabkha salt crust (rim +0.20),
+//   2=M intertidal mudflat (rim +0.10), 3=N narrow wadi inlet (bed -0.06, water +0.14),
+//   4=W estuary channel (bed -0.18, water +0.06), 5=S open sea (dualblob coast, water -0.03).
+// Height = dualblob base (S/L contract) + per-edge rim-level blends (L/K/M levels,
+// dry GROUND_Y shoulders for N/W, corners take the max adjacent level) + channel carve
+// (pair Bezier centerline for exactly 2 channels, tilted spokes otherwise).
+// Coloring is by elevation level sets (mud/salt/wet bands), not edge distance.
 
-let RIVER_WATER_Y: float = 0.14;
-let RIVER_BED_Y: float   = -0.18;
-let RIVER_CROSS_TILT: float = 0.18;
+type BobSegHit = (d: float, t: float);
 
-type RiverSegHit = (d: float, t: float, cx: float, cz: float);
-type RiverHit = (d: float, asym: float, along: float);
+fn bob_state(s0: int, s1: int, s2: int, s3: int, s4: int, s5: int, e: int) -> int =
+    if e == 0 { s0 } else if e == 1 { s1 } else if e == 2 { s2 } else if e == 3 { s3 } else if e == 4 { s4 } else { s5 };
 
-fn river_degree(edge_mask: int) -> int =
-    (if has_bit(edge_mask, 0) { 1 } else { 0 })
-    + (if has_bit(edge_mask, 1) { 1 } else { 0 })
-    + (if has_bit(edge_mask, 2) { 1 } else { 0 })
-    + (if has_bit(edge_mask, 3) { 1 } else { 0 })
-    + (if has_bit(edge_mask, 4) { 1 } else { 0 })
-    + (if has_bit(edge_mask, 5) { 1 } else { 0 });
+fn bob_has(s0: int, s1: int, s2: int, s3: int, s4: int, s5: int, st: int) -> bool =
+    s0 == st || s1 == st || s2 == st || s3 == st || s4 == st || s5 == st;
 
-fn river_bit_value(e: int) -> int =
-    if e == 0 { 1 } else if e == 1 { 2 } else if e == 2 { 4 } else if e == 3 { 8 } else if e == 4 { 16 } else { 32 };
+fn bob_level(st: int) -> float =
+    if st == 1 { 0.20 } else if st == 2 { 0.10 } else { GROUND_Y };
 
-fn river_first_edge(edge_mask: int) -> int =
-    if has_bit(edge_mask, 0) { 0 } else if has_bit(edge_mask, 1) { 1 } else if has_bit(edge_mask, 2) { 2 } else if has_bit(edge_mask, 3) { 3 } else if has_bit(edge_mask, 4) { 4 } else { 5 };
-
-fn river_second_edge(edge_mask: int) -> int = river_first_edge(edge_mask - river_bit_value(river_first_edge(edge_mask)));
-
-fn river_edge_pt(e: int, apothem: float) -> Vec2 {
+fn bob_edge_pt(e: int, apothem: float) -> Vec2 {
     n = edge_normal(e);
     (x: n.x * apothem, z: n.z * apothem)
 }
 
-// Canonical outward crossing direction: edge normal tilted toward the edge
-// tangent by RIVER_CROSS_TILT for every edge (sign-independent contract).
-fn river_out_dir(e: int) -> Vec2 {
+// Canonical outward crossing direction (tilted, same sign all edges).
+fn bob_out_dir(e: int) -> Vec2 {
     n = edge_normal(e);
     t = edge_tangent(e);
-    c = cos(RIVER_CROSS_TILT);
-    s = sin(RIVER_CROSS_TILT);
-    (x: n.x * c + t.x * s, z: n.z * c + t.z * s)
+    ct = cos(0.18);
+    st = sin(0.18);
+    (x: n.x * ct + t.x * st, z: n.z * ct + t.z * st)
 }
 
-fn river_seg_hit(px: float, pz: float, ax: float, az: float, bx: float, bz: float, ta: float, tb: float) -> RiverSegHit {
+fn bob_bank_y(d: float, bed: float, ws: float) -> float {
+    bank = smoothstep(0.25 * ws, 1.75 * ws, d) * 0.72 + smoothstep(1.75 * ws, 2.4 * ws, d) * 0.28;
+    lerp(bed, GROUND_Y, bank)
+}
+
+fn bob_ch_bed(st: int) -> float =
+    if st == 3 { -0.06 } else { -0.18 };
+
+fn bob_ch_ws(st: int) -> float =
+    if st == 3 { 1.0 } else { 1.8 };
+
+fn bob_bez(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: float) -> Vec2 {
+    mt = 1.0 - t;
+    (
+        x: mt * mt * mt * p0.x + 3.0 * mt * mt * t * p1.x + 3.0 * mt * t * t * p2.x + t * t * t * p3.x,
+        z: mt * mt * mt * p0.z + 3.0 * mt * mt * t * p1.z + 3.0 * mt * t * t * p2.z + t * t * t * p3.z,
+    )
+}
+
+fn bob_seg_hit(x: float, z: float, ax: float, az: float, bx: float, bz: float, ta: float, tb: float) -> BobSegHit {
     abx = bx - ax;
     abz = bz - az;
     len2 = abx * abx + abz * abz;
-    tt = if len2 > 0.000001 {
-        clamp(((px - ax) * abx + (pz - az) * abz) / len2, 0.0, 1.0)
-    } else {
-        0.0
-    };
-    cx = ax + abx * tt;
-    cz = az + abz * tt;
-    dx = px - cx;
-    dz = pz - cz;
-    (d: sqrt(dx * dx + dz * dz), t: ta + (tb - ta) * tt, cx: cx, cz: cz)
+    tt = if len2 > 0.000001 { clamp(((x - ax) * abx + (z - az) * abz) / len2, 0.0, 1.0) } else { 0.0 };
+    (d: dist_seg2(x, z, ax, az, bx, bz), t: ta + (tb - ta) * tt)
 }
 
-fn river_bez_pt(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: float) -> Vec2 {
-    mt = 1.0 - t;
-    w0 = mt * mt * mt;
-    w1 = 3.0 * mt * mt * t;
-    w2 = 3.0 * mt * t * t;
-    w3 = t * t * t;
-    (
-        x: w0 * p0.x + w1 * p1.x + w2 * p2.x + w3 * p3.x,
-        z: w0 * p0.z + w1 * p1.z + w2 * p2.z + w3 * p3.z,
-    )
-}
+fn bob_hit_min(a: BobSegHit, b: BobSegHit) -> BobSegHit =
+    if a.d < b.d { a } else { b };
 
-// Bezier point with a lateral bow displacement bow*sin(pi*t)^2 along the
-// chord perpendicular. Displacement and its slope vanish at both crossings,
-// so tilted-crossing tangents (and therefore edge profiles) are preserved.
-fn river_pair_pt(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: float, perp_x: float, perp_z: float, bow: float) -> Vec2 {
-    b = river_bez_pt(p0, p1, p2, p3, t);
-    s = sin(pi * t);
-    off = bow * s * s;
-    (x: b.x + perp_x * off, z: b.z + perp_z * off)
-}
-
-fn river_bez_d1(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: float) -> Vec2 {
-    mt = 1.0 - t;
-    a = 3.0 * mt * mt;
-    b = 6.0 * mt * t;
-    c = 3.0 * t * t;
-    (
-        x: a * (p1.x - p0.x) + b * (p2.x - p1.x) + c * (p3.x - p2.x),
-        z: a * (p1.z - p0.z) + b * (p2.z - p1.z) + c * (p3.z - p2.z),
-    )
-}
-
-fn river_bez_d2(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: float) -> Vec2 {
-    a = 6.0 * (1.0 - t);
-    b = 6.0 * t;
-    (
-        x: a * (p2.x - 2.0 * p1.x + p0.x) + b * (p3.x - 2.0 * p2.x + p1.x),
-        z: a * (p2.z - 2.0 * p1.z + p0.z) + b * (p3.z - 2.0 * p2.z + p1.z),
-    )
-}
-
-// Distance/asymmetry to the cubic Hermite centerline joining crossings ea->eb.
-// asym > 0 on the inside of the bend (toward the center of curvature),
-// asym < 0 on the outside; windowed to zero at both crossings.
-// `bow` laterally displaces the sampled centerline (mouth tiles only;
-// inland rivers pass 0.0) without touching crossing tangents/profiles.
-fn river_pair_hit(x: float, z: float, ea: int, eb: int, apothem: float, bow: float) -> RiverHit {
-    p0 = river_edge_pt(ea, apothem);
-    p3 = river_edge_pt(eb, apothem);
-    ua = river_out_dir(ea);
-    ub = river_out_dir(eb);
+// Pair channel: cubic Bezier between tilted crossings, sampled (unrolled) for closest approach.
+fn bob_ch_pair_y(x: float, z: float, ea: int, eb: int, sta: int, stb: int, apothem: float) -> float {
+    p0 = bob_edge_pt(ea, apothem);
+    p3 = bob_edge_pt(eb, apothem);
+    ua = bob_out_dir(ea);
+    ub = bob_out_dir(eb);
     tl = apothem * 0.72;
     p1 = (x: p0.x - ua.x * tl, z: p0.z - ua.z * tl);
     p2 = (x: p3.x - ub.x * tl, z: p3.z - ub.z * tl);
-    chord_x = p3.x - p0.x;
-    chord_z = p3.z - p0.z;
-    chord_len = sqrt(chord_x * chord_x + chord_z * chord_z);
-    perp_x = -chord_z / chord_len;
-    perp_z = chord_x / chord_len;
-
-    dt = 1.0 / 14.0;
-    q0 = river_pair_pt(p0, p1, p2, p3, 0.0, perp_x, perp_z, bow);
-    q1 = river_pair_pt(p0, p1, p2, p3, dt, perp_x, perp_z, bow);
-    q2 = river_pair_pt(p0, p1, p2, p3, 2.0 * dt, perp_x, perp_z, bow);
-    q3 = river_pair_pt(p0, p1, p2, p3, 3.0 * dt, perp_x, perp_z, bow);
-    q4 = river_pair_pt(p0, p1, p2, p3, 4.0 * dt, perp_x, perp_z, bow);
-    q5 = river_pair_pt(p0, p1, p2, p3, 5.0 * dt, perp_x, perp_z, bow);
-    q6 = river_pair_pt(p0, p1, p2, p3, 6.0 * dt, perp_x, perp_z, bow);
-    q7 = river_pair_pt(p0, p1, p2, p3, 7.0 * dt, perp_x, perp_z, bow);
-    q8 = river_pair_pt(p0, p1, p2, p3, 8.0 * dt, perp_x, perp_z, bow);
-    q9 = river_pair_pt(p0, p1, p2, p3, 9.0 * dt, perp_x, perp_z, bow);
-    q10 = river_pair_pt(p0, p1, p2, p3, 10.0 * dt, perp_x, perp_z, bow);
-    q11 = river_pair_pt(p0, p1, p2, p3, 11.0 * dt, perp_x, perp_z, bow);
-    q12 = river_pair_pt(p0, p1, p2, p3, 12.0 * dt, perp_x, perp_z, bow);
-    q13 = river_pair_pt(p0, p1, p2, p3, 13.0 * dt, perp_x, perp_z, bow);
-    q14 = river_pair_pt(p0, p1, p2, p3, 14.0 * dt, perp_x, perp_z, bow);
-
-    h0 = river_seg_hit(x, z, q0.x, q0.z, q1.x, q1.z, 0.0, dt);
-    h1 = river_seg_hit(x, z, q1.x, q1.z, q2.x, q2.z, dt, 2.0 * dt);
-    h2 = river_seg_hit(x, z, q2.x, q2.z, q3.x, q3.z, 2.0 * dt, 3.0 * dt);
-    h3 = river_seg_hit(x, z, q3.x, q3.z, q4.x, q4.z, 3.0 * dt, 4.0 * dt);
-    h4 = river_seg_hit(x, z, q4.x, q4.z, q5.x, q5.z, 4.0 * dt, 5.0 * dt);
-    h5 = river_seg_hit(x, z, q5.x, q5.z, q6.x, q6.z, 5.0 * dt, 6.0 * dt);
-    h6 = river_seg_hit(x, z, q6.x, q6.z, q7.x, q7.z, 6.0 * dt, 7.0 * dt);
-    h7 = river_seg_hit(x, z, q7.x, q7.z, q8.x, q8.z, 7.0 * dt, 8.0 * dt);
-    h8 = river_seg_hit(x, z, q8.x, q8.z, q9.x, q9.z, 8.0 * dt, 9.0 * dt);
-    h9 = river_seg_hit(x, z, q9.x, q9.z, q10.x, q10.z, 9.0 * dt, 10.0 * dt);
-    h10 = river_seg_hit(x, z, q10.x, q10.z, q11.x, q11.z, 10.0 * dt, 11.0 * dt);
-    h11 = river_seg_hit(x, z, q11.x, q11.z, q12.x, q12.z, 11.0 * dt, 12.0 * dt);
-    h12 = river_seg_hit(x, z, q12.x, q12.z, q13.x, q13.z, 12.0 * dt, 13.0 * dt);
-    h13 = river_seg_hit(x, z, q13.x, q13.z, q14.x, q14.z, 13.0 * dt, 14.0 * dt);
-
-    b1 = if h1.d < h0.d { h1 } else { h0 };
-    b2 = if h2.d < b1.d { h2 } else { b1 };
-    b3 = if h3.d < b2.d { h3 } else { b2 };
-    b4 = if h4.d < b3.d { h4 } else { b3 };
-    b5 = if h5.d < b4.d { h5 } else { b4 };
-    b6 = if h6.d < b5.d { h6 } else { b5 };
-    b7 = if h7.d < b6.d { h7 } else { b6 };
-    b8 = if h8.d < b7.d { h8 } else { b7 };
-    b9 = if h9.d < b8.d { h9 } else { b8 };
-    b10 = if h10.d < b9.d { h10 } else { b9 };
-    b11 = if h11.d < b10.d { h11 } else { b10 };
-    b12 = if h12.d < b11.d { h12 } else { b11 };
-    best = if h13.d < b12.d { h13 } else { b12 };
-
-    d1 = river_bez_d1(p0, p1, p2, p3, best.t);
-    d2 = river_bez_d2(p0, p1, p2, p3, best.t);
-    cross_curv = d1.x * d2.z - d1.z * d2.x;
-    plen = sqrt(d1.x * d1.x + d1.z * d1.z);
-    kappa = cross_curv / (plen * plen * plen + 0.000001);
-    side_cross = d1.x * (z - best.cz) - d1.z * (x - best.cx);
-    sgn_side = if side_cross >= 0.0 { 1.0 } else { -1.0 };
-    sgn_curv = if cross_curv >= 0.0 { 1.0 } else { -1.0 };
-    wt = sin(pi * best.t);
-    asym = sgn_side * sgn_curv * clamp(abs(kappa) * 2.4, 0.0, 1.0) * wt * wt;
-    (d: best.d, asym: asym, along: best.t * sqrt(chord_x * chord_x + chord_z * chord_z))
+    dt = 1.0 / 12.0;
+    q0 = bob_bez(p0, p1, p2, p3, 0.0);
+    q1 = bob_bez(p0, p1, p2, p3, dt);
+    q2 = bob_bez(p0, p1, p2, p3, 2.0 * dt);
+    q3 = bob_bez(p0, p1, p2, p3, 3.0 * dt);
+    q4 = bob_bez(p0, p1, p2, p3, 4.0 * dt);
+    q5 = bob_bez(p0, p1, p2, p3, 5.0 * dt);
+    q6 = bob_bez(p0, p1, p2, p3, 6.0 * dt);
+    q7 = bob_bez(p0, p1, p2, p3, 7.0 * dt);
+    q8 = bob_bez(p0, p1, p2, p3, 8.0 * dt);
+    q9 = bob_bez(p0, p1, p2, p3, 9.0 * dt);
+    q10 = bob_bez(p0, p1, p2, p3, 10.0 * dt);
+    q11 = bob_bez(p0, p1, p2, p3, 11.0 * dt);
+    q12 = bob_bez(p0, p1, p2, p3, 12.0 * dt);
+    h0 = bob_seg_hit(x, z, q0.x, q0.z, q1.x, q1.z, 0.0, dt);
+    h1 = bob_seg_hit(x, z, q1.x, q1.z, q2.x, q2.z, dt, 2.0 * dt);
+    h2 = bob_seg_hit(x, z, q2.x, q2.z, q3.x, q3.z, 2.0 * dt, 3.0 * dt);
+    h3 = bob_seg_hit(x, z, q3.x, q3.z, q4.x, q4.z, 3.0 * dt, 4.0 * dt);
+    h4 = bob_seg_hit(x, z, q4.x, q4.z, q5.x, q5.z, 4.0 * dt, 5.0 * dt);
+    h5 = bob_seg_hit(x, z, q5.x, q5.z, q6.x, q6.z, 5.0 * dt, 6.0 * dt);
+    h6 = bob_seg_hit(x, z, q6.x, q6.z, q7.x, q7.z, 6.0 * dt, 7.0 * dt);
+    h7 = bob_seg_hit(x, z, q7.x, q7.z, q8.x, q8.z, 7.0 * dt, 8.0 * dt);
+    h8 = bob_seg_hit(x, z, q8.x, q8.z, q9.x, q9.z, 8.0 * dt, 9.0 * dt);
+    h9 = bob_seg_hit(x, z, q9.x, q9.z, q10.x, q10.z, 9.0 * dt, 10.0 * dt);
+    h10 = bob_seg_hit(x, z, q10.x, q10.z, q11.x, q11.z, 10.0 * dt, 11.0 * dt);
+    h11 = bob_seg_hit(x, z, q11.x, q11.z, q12.x, q12.z, 11.0 * dt, 1.0);
+    m = bob_hit_min(bob_hit_min(bob_hit_min(h0, h1), bob_hit_min(h2, h3)),
+                    bob_hit_min(bob_hit_min(h4, h5), bob_hit_min(h6, h7)));
+    m2 = bob_hit_min(bob_hit_min(bob_hit_min(h8, h9), bob_hit_min(h10, h11)), m);
+    bed = lerp(bob_ch_bed(sta), bob_ch_bed(stb), m2.t);
+    ws = lerp(bob_ch_ws(sta), bob_ch_ws(stb), m2.t);
+    bob_bank_y(m2.d, bed, ws)
 }
 
-// Distance along the tilted spoke for edge e (center junction tiles).
-// `along` is measured inward from the crossing (0 at the edge).
-fn river_spoke_hit(x: float, z: float, e: int, apothem: float) -> RiverHit {
-    c = river_edge_pt(e, apothem);
-    u = river_out_dir(e);
-    total = apothem * 1.04;
-    seg = total / 6.0;
-    q0 = (x: c.x, z: c.z);
-    q1 = (x: c.x - u.x * seg, z: c.z - u.z * seg);
-    q2 = (x: c.x - u.x * 2.0 * seg, z: c.z - u.z * 2.0 * seg);
-    q3 = (x: c.x - u.x * 3.0 * seg, z: c.z - u.z * 3.0 * seg);
-    q4 = (x: c.x - u.x * 4.0 * seg, z: c.z - u.z * 4.0 * seg);
-    q5 = (x: c.x - u.x * 5.0 * seg, z: c.z - u.z * 5.0 * seg);
-    q6 = (x: c.x - u.x * total, z: c.z - u.z * total);
-    h0 = river_seg_hit(x, z, q0.x, q0.z, q1.x, q1.z, 0.0, seg);
-    h1 = river_seg_hit(x, z, q1.x, q1.z, q2.x, q2.z, seg, 2.0 * seg);
-    h2 = river_seg_hit(x, z, q2.x, q2.z, q3.x, q3.z, 2.0 * seg, 3.0 * seg);
-    h3 = river_seg_hit(x, z, q3.x, q3.z, q4.x, q4.z, 3.0 * seg, 4.0 * seg);
-    h4 = river_seg_hit(x, z, q4.x, q4.z, q5.x, q5.z, 4.0 * seg, 5.0 * seg);
-    h5 = river_seg_hit(x, z, q5.x, q5.z, q6.x, q6.z, 5.0 * seg, total);
-    b1 = if h1.d < h0.d { h1 } else { h0 };
-    b2 = if h2.d < b1.d { h2 } else { b1 };
-    b3 = if h3.d < b2.d { h3 } else { b2 };
-    b4 = if h4.d < b3.d { h4 } else { b3 };
-    best = if h5.d < b4.d { h5 } else { b4 };
-    (d: best.d, asym: 0.0, along: best.t)
+fn bob_ch_spoke_y(x: float, z: float, e: int, st: int, apothem: float) -> float {
+    m = bob_edge_pt(e, apothem);
+    d = dist_seg2(x, z, m.x, m.z, 0.0, 0.0);
+    bob_bank_y(d, bob_ch_bed(st), bob_ch_ws(st))
 }
 
-fn river_hit(x: float, z: float, edge_mask: int, apothem: float) -> RiverHit {
-    hn = hex_norm(x, z, apothem);
-    rim_t = smoothstep(0.55, 0.97, hn);
-    if river_degree(edge_mask) == 2 {
-        ph = river_pair_hit(x, z, river_first_edge(edge_mask), river_second_edge(edge_mask), apothem, 0.0);
-        asym = ph.asym * (1.0 - rim_t);
-        // Inside of a bend (asym > 0): shallower, wider point-bar margin.
-        // Outside (asym < 0): steeper cut bank.
-        (d: max_f(0.0, ph.d * (1.0 - asym * 0.38)), asym: asym, along: ph.along)
+fn bob_is_ch(st: int) -> bool = st == 3 || st == 4;
+
+fn bob_first_ch(s0: int, s1: int, s2: int, s3: int, s4: int, s5: int) -> int =
+    if bob_is_ch(s0) { 0 } else if bob_is_ch(s1) { 1 } else if bob_is_ch(s2) { 2 }
+    else if bob_is_ch(s3) { 3 } else if bob_is_ch(s4) { 4 } else if bob_is_ch(s5) { 5 } else { -1 };
+
+fn bob_second_ch(s0: int, s1: int, s2: int, s3: int, s4: int, s5: int, after: int) -> int =
+    if after < 0 && bob_is_ch(s0) { 0 }
+    else if after < 1 && bob_is_ch(s1) { 1 }
+    else if after < 2 && bob_is_ch(s2) { 2 }
+    else if after < 3 && bob_is_ch(s3) { 3 }
+    else if after < 4 && bob_is_ch(s4) { 4 }
+    else if after < 5 && bob_is_ch(s5) { 5 }
+    else { -1 };
+
+fn bob_channel_y(x: float, z: float, s0: int, s1: int, s2: int, s3: int, s4: int, s5: int, apothem: float) -> float {
+    ea = bob_first_ch(s0, s1, s2, s3, s4, s5);
+    eb = bob_second_ch(s0, s1, s2, s3, s4, s5, ea);
+    nch = (if bob_is_ch(s0) { 1 } else { 0 }) + (if bob_is_ch(s1) { 1 } else { 0 })
+        + (if bob_is_ch(s2) { 1 } else { 0 }) + (if bob_is_ch(s3) { 1 } else { 0 })
+        + (if bob_is_ch(s4) { 1 } else { 0 }) + (if bob_is_ch(s5) { 1 } else { 0 });
+    if nch == 2 {
+        bob_ch_pair_y(x, z, ea, eb, bob_state(s0, s1, s2, s3, s4, s5, ea), bob_state(s0, s1, s2, s3, s4, s5, eb), apothem)
     } else {
-        h0 = if has_bit(edge_mask, 0) { river_spoke_hit(x, z, 0, apothem) } else { (d: 999.0, asym: 0.0, along: 0.0) };
-        h1 = if has_bit(edge_mask, 1) { river_spoke_hit(x, z, 1, apothem) } else { (d: 999.0, asym: 0.0, along: 0.0) };
-        h2 = if has_bit(edge_mask, 2) { river_spoke_hit(x, z, 2, apothem) } else { (d: 999.0, asym: 0.0, along: 0.0) };
-        h3 = if has_bit(edge_mask, 3) { river_spoke_hit(x, z, 3, apothem) } else { (d: 999.0, asym: 0.0, along: 0.0) };
-        h4 = if has_bit(edge_mask, 4) { river_spoke_hit(x, z, 4, apothem) } else { (d: 999.0, asym: 0.0, along: 0.0) };
-        h5 = if has_bit(edge_mask, 5) { river_spoke_hit(x, z, 5, apothem) } else { (d: 999.0, asym: 0.0, along: 0.0) };
-        d_min = min_f(min_f(min_f(h0.d, h1.d), min_f(h2.d, h3.d)), min_f(h4.d, h5.d));
-        sm1 = smin_f(999.0, h0.d, 0.85);
-        sm2 = smin_f(sm1, h1.d, 0.85);
-        sm3 = smin_f(sm2, h2.d, 0.85);
-        sm4 = smin_f(sm3, h3.d, 0.85);
-        sm5 = smin_f(sm4, h4.d, 0.85);
-        d_smooth = smin_f(sm5, h5.d, 0.85);
-        a01 = if h1.d < h0.d { h1.along } else { h0.along };
-        a012 = if h2.d < min_f(h0.d, h1.d) { h2.along } else { a01 };
-        a0123 = if h3.d < min_f(min_f(h0.d, h1.d), h2.d) { h3.along } else { a012 };
-        a45 = if h5.d < h4.d { h5.along } else { h4.along };
-        along = if min_f(h4.d, h5.d) < min_f(min_f(h0.d, h1.d), min_f(h2.d, h3.d)) { a45 } else { a0123 };
-        (d: max_f(0.0, lerp(d_smooth, d_min, rim_t)), asym: 0.0, along: along)
+        y = 999.0;
+        y = if bob_is_ch(s0) { min_f(y, bob_ch_spoke_y(x, z, 0, s0, apothem)) } else { y };
+        y = if bob_is_ch(s1) { min_f(y, bob_ch_spoke_y(x, z, 1, s1, apothem)) } else { y };
+        y = if bob_is_ch(s2) { min_f(y, bob_ch_spoke_y(x, z, 2, s2, apothem)) } else { y };
+        y = if bob_is_ch(s3) { min_f(y, bob_ch_spoke_y(x, z, 3, s3, apothem)) } else { y };
+        y = if bob_is_ch(s4) { min_f(y, bob_ch_spoke_y(x, z, 4, s4, apothem)) } else { y };
+        y = if bob_is_ch(s5) { min_f(y, bob_ch_spoke_y(x, z, 5, s5, apothem)) } else { y };
+        y
     }
 }
 
-fn river_network_dist(seed: int, x: float, z: float, edge_mask: int, apothem: float) -> float {
-    river_hit(x, z, edge_mask, apothem).d
+// Per-edge rim-level *field*: GROUND_Y far from the edge, the edge's
+// rim target (level mid-edge, max(adjacent levels) at corners) at the rim.
+// Fields are combined with smin (commutative), so corner overlaps are
+// order-independent by construction.
+fn bob_rim_field(x: float, z: float, e: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: int, apothem: float) -> float {
+    st = bob_state(s0, s1, s2, s3, s4, s5, e);
+    if st == 0 || st >= 3 {
+        999.0
+    } else {
+        n = edge_normal(e);
+        t = edge_tangent(e);
+        sv = x * n.x + z * n.z;
+        u = x * t.x + z * t.z;
+        d_in = apothem - sv;
+        lev = bob_level(st);
+        lev_prev = bob_level(bob_state(s0, s1, s2, s3, s4, s5, (e + 5) % 6));
+        lev_next = bob_level(bob_state(s0, s1, s2, s3, s4, s5, (e + 1) % 6));
+        corner = if u < 0.0 { max_f(lev, lev_prev) } else { max_f(lev, lev_next) };
+        target = lerp(lev, corner, smoothstep(2.2, 3.3, abs(u)));
+        blend = (1.0 - smoothstep(1.2, 2.2, d_in)) * (1.0 - smoothstep(3.35, 4.15, abs(u)));
+        if blend <= 0.0 { 999.0 } else { lerp(GROUND_Y, target, blend) }
+    }
 }
 
-fn river_asym(x: float, z: float, edge_mask: int, apothem: float) -> float =
-    river_hit(x, z, edge_mask, apothem).asym;
+fn bob_s_mask(s0: int, s1: int, s2: int, s3: int, s4: int, s5: int) -> int =
+    (if s0 == 5 { 1 } else { 0 }) + (if s1 == 5 { 2 } else { 0 }) + (if s2 == 5 { 4 } else { 0 })
+        + (if s3 == 5 { 8 } else { 0 }) + (if s4 == 5 { 16 } else { 0 }) + (if s5 == 5 { 32 } else { 0 });
 
-// Canonical cross-section (function of centerline distance only, so every
-// river edge shares it): steep rise from the bed to the waterline, then a
-// long shallow apron to bank top — the wide exposed mud/sand bank of the
-// reference inlet. Waterline (y = RIVER_WATER_Y) sits at d ~= 1.25 (style 1).
-fn river_bank_profile(d: float, style: int) -> float =
-    if style == 0 {
-        smoothstep(0.22, 1.50, d)
-    } else {
-        smoothstep(0.30, 1.30, d) * 0.72 + smoothstep(1.30, 2.20, d) * 0.28
-    };
+fn bob_v_mask(s0: int, s1: int, s2: int, s3: int, s4: int, s5: int) -> int =
+    (if bob_state(s0, s1, s2, s3, s4, s5, 0) == 5 || bob_state(s0, s1, s2, s3, s4, s5, 1) == 5 { 1 } else { 0 })
+        + (if bob_state(s0, s1, s2, s3, s4, s5, 1) == 5 || bob_state(s0, s1, s2, s3, s4, s5, 2) == 5 { 2 } else { 0 })
+        + (if bob_state(s0, s1, s2, s3, s4, s5, 2) == 5 || bob_state(s0, s1, s2, s3, s4, s5, 3) == 5 { 4 } else { 0 })
+        + (if bob_state(s0, s1, s2, s3, s4, s5, 3) == 5 || bob_state(s0, s1, s2, s3, s4, s5, 4) == 5 { 8 } else { 0 })
+        + (if bob_state(s0, s1, s2, s3, s4, s5, 4) == 5 || bob_state(s0, s1, s2, s3, s4, s5, 5) == 5 { 16 } else { 0 })
+        + (if bob_state(s0, s1, s2, s3, s4, s5, 5) == 5 || bob_state(s0, s1, s2, s3, s4, s5, 0) == 5 { 32 } else { 0 });
 
-// Mud/salt are elevation level sets: color bands are functions of
-// height y only (plus the water level wy for the lower edge), so mud
-// and salt contours follow the curvy bank geometry across tiles.
-fn mud_level_band(y: float, wy: float) -> float =
+fn bob_interior_level(s0: int, s1: int, s2: int, s3: int, s4: int, s5: int) -> float =
+    min_f(min_f(bob_level(s0), bob_level(s1)), min_f(min_f(bob_level(s2), bob_level(s3)), min_f(bob_level(s4), bob_level(s5))));
+
+fn bob_height(seed: int, x: float, z: float, s0: int, s1: int, s2: int, s3: int, s4: int, s5: int, apothem: float) -> float {
+    y = dual_blob_height_variant(seed, x, z, bob_s_mask(s0, s1, s2, s3, s4, s5), bob_v_mask(s0, s1, s2, s3, s4, s5), apothem, 0);
+    hn = hex_norm(x, z, apothem);
+    iw = 1.0 - smoothstep(0.78, 0.92, hn);
+    interior_f = if iw <= 0.0 { 999.0 } else { lerp(GROUND_Y, bob_interior_level(s0, s1, s2, s3, s4, s5), iw) };
+    y = min_f(y, interior_f);
+    y = min_f(y, bob_rim_field(x, z, 0, s0, s1, s2, s3, s4, s5, apothem));
+    y = min_f(y, bob_rim_field(x, z, 1, s0, s1, s2, s3, s4, s5, apothem));
+    y = min_f(y, bob_rim_field(x, z, 2, s0, s1, s2, s3, s4, s5, apothem));
+    y = min_f(y, bob_rim_field(x, z, 3, s0, s1, s2, s3, s4, s5, apothem));
+    y = min_f(y, bob_rim_field(x, z, 4, s0, s1, s2, s3, s4, s5, apothem));
+    y = min_f(y, bob_rim_field(x, z, 5, s0, s1, s2, s3, s4, s5, apothem));
+y = min_f(y, lerp(GROUND_Y, bob_channel_y(x, z, s0, s1, s2, s3, s4, s5, apothem), bob_carve_w(x, z, s0, s1, s2, s3, s4, s5, apothem)));
+    y = bob_rim_override(y, x, z, 0, s0, s1, s2, s3, s4, s5, apothem);
+    y = bob_rim_override(y, x, z, 1, s0, s1, s2, s3, s4, s5, apothem);
+    y = bob_rim_override(y, x, z, 2, s0, s1, s2, s3, s4, s5, apothem);
+    y = bob_rim_override(y, x, z, 3, s0, s1, s2, s3, s4, s5, apothem);
+    y = bob_rim_override(y, x, z, 4, s0, s1, s2, s3, s4, s5, apothem);
+    y = bob_rim_override(y, x, z, 5, s0, s1, s2, s3, s4, s5, apothem);
+    y
+}
+
+fn bob_water_level(s0: int, s1: int, s2: int, s3: int, s4: int, s5: int) -> float =
+    if bob_has(s0, s1, s2, s3, s4, s5, 4) { 0.06 }
+    else if bob_has(s0, s1, s2, s3, s4, s5, 3) { 0.14 }
+    else { WATER_Y };
+
+fn bob_mud_band(y: float, wy: float) -> float =
     smoothstep(wy - 0.08, wy + 0.05, y) * (1.0 - smoothstep(0.13, 0.31, y));
 
-// Meandering tidal creek carved across a mudflat from one mud edge:
-// centerline lateral offset oscillates with distance inside the tile,
-// vanishing at the rim (windowed by d_in) so rim profiles stay canonical.
-fn mud_creek_edge(x: float, z: float, e: int, apothem: float) -> float {
-    n = edge_normal(e);
-    t = edge_tangent(e);
-    sv = x * n.x + z * n.z;
-    u = x * t.x + z * t.z;
-    d_in = apothem - sv;
-    // Canonical centerline (same on every edge/tile): crosses the rim
-    // at the midpoint, so creeks connect across borders without kinks.
-    center = 1.5 * sin(d_in * 0.85);
-    dist = abs(u - center);
-    smoothstep(0.95, 0.30, dist) * smoothstep(0.1, 1.2, d_in) * (1.0 - smoothstep(4.2, 5.8, d_in))
+// Rim override for K/M edges: at the rim band the height is exactly the
+// rim target (canonical by adjacent-state group), fading at corners so
+// sea-edge drops at shared corners stay canonical dualblob coast.
+fn bob_rim_override(y: float, x: float, z: float, e: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: int, apothem: float) -> float {
+    st = bob_state(s0, s1, s2, s3, s4, s5, e);
+    if st != 1 && st != 2 {
+        y
+    } else {
+        n = edge_normal(e);
+        t = edge_tangent(e);
+        u = x * t.x + z * t.z;
+        hn = hex_norm(x, z, apothem);
+        lev = bob_level(st);
+        lev_prev = bob_level(bob_state(s0, s1, s2, s3, s4, s5, (e + 5) % 6));
+        lev_next = bob_level(bob_state(s0, s1, s2, s3, s4, s5, (e + 1) % 6));
+        corner = if u < 0.0 { max_f(lev, lev_prev) } else { max_f(lev, lev_next) };
+        target = lerp(lev, corner, smoothstep(2.2, 3.3, abs(u)));
+        ow = smoothstep(0.78, 0.92, hn) * (1.0 - smoothstep(2.2, 3.3, abs(u)));
+        lerp(y, target, ow)
+    }
 }
 
-fn mud_creek(x: float, z: float, mask: int, apothem: float) -> float {
-    c0 = if has_bit(mask, 0) { mud_creek_edge(x, z, 0, apothem) } else { 0.0 };
-    c1 = if has_bit(mask, 1) { mud_creek_edge(x, z, 1, apothem) } else { 0.0 };
-    c2 = if has_bit(mask, 2) { mud_creek_edge(x, z, 2, apothem) } else { 0.0 };
-    c3 = if has_bit(mask, 3) { mud_creek_edge(x, z, 3, apothem) } else { 0.0 };
-    c4 = if has_bit(mask, 4) { mud_creek_edge(x, z, 4, apothem) } else { 0.0 };
-    c5 = if has_bit(mask, 5) { mud_creek_edge(x, z, 5, apothem) } else { 0.0 };
-    max_f(max_f(c0, c1), max_f(max_f(c2, c3), max_f(c4, c5)))
-}
-
-// Fade plateau blend near active river edges only (by distance inside
-// the active edge), so active rim profiles stay canonical while the
-// plateau's outer contour follows channel distance, not hex rings.
-fn mud_active_fade(x: float, z: float, mask: int, apothem: float) -> float {
-    f = 1.0;
-    n0 = edge_normal(0);
-    f = if has_bit(mask, 0) { min_f(f, smoothstep(0.0, 1.3, apothem - (x * n0.x + z * n0.z))) } else { f };
-    n1 = edge_normal(1);
-    f = if has_bit(mask, 1) { min_f(f, smoothstep(0.0, 1.3, apothem - (x * n1.x + z * n1.z))) } else { f };
-    n2 = edge_normal(2);
-    f = if has_bit(mask, 2) { min_f(f, smoothstep(0.0, 1.3, apothem - (x * n2.x + z * n2.z))) } else { f };
-    n3 = edge_normal(3);
-    f = if has_bit(mask, 3) { min_f(f, smoothstep(0.0, 1.3, apothem - (x * n3.x + z * n3.z))) } else { f };
-    n4 = edge_normal(4);
-    f = if has_bit(mask, 4) { min_f(f, smoothstep(0.0, 1.3, apothem - (x * n4.x + z * n4.z))) } else { f };
-    n5 = edge_normal(5);
-    f = if has_bit(mask, 5) { min_f(f, smoothstep(0.0, 1.3, apothem - (x * n5.x + z * n5.z))) } else { f };
-    f
-}
-
-// Distance to the nearest coastal water feature (water edge segment or
-// water vertex), mirroring dual_blob_height_variant's d_water inputs.
-fn mud_coast_dist(x: float, z: float, water_mask: int, vert_mask: int, apothem: float) -> float {
+fn bob_coast_dist(x: float, z: float, water_mask: int, vert_mask: int, apothem: float) -> float {
     de0 = dual_edge_water_dist(x, z, water_mask, vert_mask, 0, apothem);
     de1 = dual_edge_water_dist(x, z, water_mask, vert_mask, 1, apothem);
     de2 = dual_edge_water_dist(x, z, water_mask, vert_mask, 2, apothem);
@@ -350,474 +260,48 @@ fn mud_coast_dist(x: float, z: float, water_mask: int, vert_mask: int, apothem: 
     max_f(0.0, min_f(de_min, dv_min))
 }
 
-fn river_height(seed: int, x: float, z: float, edge_mask: int, apothem: float, style: int) -> float {
-    hit = river_hit(x, z, edge_mask, apothem);
-    d = hit.d;
-    // Headwater: taper the channel and raise the bed into a marshy pool
-    // toward the terminus (distance-to-terminus -> 0; hit.along is measured
-    // inward from the crossing, so terminus distance = spoke length - along).
-    is_head = river_degree(edge_mask) == 1;
-    taper = if is_head { smoothstep(0.0, 2.6, apothem * 1.04 - hit.along) } else { 1.0 };
-    d_eff = if is_head { d / lerp(0.72, 1.0, taper) } else { d };
-    bed_raise = if is_head { (1.0 - taper) * 0.07 } else { 0.0 };
-
-    // Unlock active river edge midpoints (keep only inactive edges + hex corners locked)
-    inactive_lock = dual_land_lock(x, z, edge_mask, 0, apothem);
+// Channel carve weight: full in the interior and at rim crossings,
+// zero at rim corners/land edges (keeps L rims flat canonical).
+fn bob_carve_w(x: float, z: float, s0: int, s1: int, s2: int, s3: int, s4: int, s5: int, apothem: float) -> float {
     hn = hex_norm(x, z, apothem);
-    edge_blend = smoothstep(0.70, 0.94, hn);
-
-    raw_bank = river_bank_profile(d_eff, style);
-    // Blend with inactive_lock so inactive edges stay pinned at GROUND_Y
-    bank = lerp(1.0, raw_bank, inactive_lock);
-    // Same undulation as db_02 full land so river-tile land matches its neighbors.
-    und = 0.09 * sin(x * 0.52 + 0.3) * cos(z * 0.48 - 0.5) * (1.0 - edge_blend);
-    lerp(RIVER_BED_Y + bed_raise, GROUND_Y, bank) + und * bank
+    w = 1.0 - smoothstep(0.78, 0.92, hn);
+    w = if bob_is_ch(s0) { max_f(w, (1.0 - smoothstep(2.2, 3.3, abs(x * edge_tangent(0).x + z * edge_tangent(0).z))) * (1.0 - smoothstep(1.2, 2.2, apothem - (x * edge_normal(0).x + z * edge_normal(0).z)))) } else { w };
+    w = if bob_is_ch(s1) { max_f(w, (1.0 - smoothstep(2.2, 3.3, abs(x * edge_tangent(1).x + z * edge_tangent(1).z))) * (1.0 - smoothstep(1.2, 2.2, apothem - (x * edge_normal(1).x + z * edge_normal(1).z)))) } else { w };
+    w = if bob_is_ch(s2) { max_f(w, (1.0 - smoothstep(2.2, 3.3, abs(x * edge_tangent(2).x + z * edge_tangent(2).z))) * (1.0 - smoothstep(1.2, 2.2, apothem - (x * edge_normal(2).x + z * edge_normal(2).z)))) } else { w };
+    w = if bob_is_ch(s3) { max_f(w, (1.0 - smoothstep(2.2, 3.3, abs(x * edge_tangent(3).x + z * edge_tangent(3).z))) * (1.0 - smoothstep(1.2, 2.2, apothem - (x * edge_normal(3).x + z * edge_normal(3).z)))) } else { w };
+    w = if bob_is_ch(s4) { max_f(w, (1.0 - smoothstep(2.2, 3.3, abs(x * edge_tangent(4).x + z * edge_tangent(4).z))) * (1.0 - smoothstep(1.2, 2.2, apothem - (x * edge_normal(4).x + z * edge_normal(4).z)))) } else { w };
+    w = if bob_is_ch(s5) { max_f(w, (1.0 - smoothstep(2.2, 3.3, abs(x * edge_tangent(5).x + z * edge_tangent(5).z))) * (1.0 - smoothstep(1.2, 2.2, apothem - (x * edge_normal(5).x + z * edge_normal(5).z)))) } else { w };
+    w
 }
 
-fn river_ground_top(seed: int, edge_mask: int, apothem: float, style: int) -> Surface {
+fn bob_ground_top(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: int, apothem: float) -> Surface {
     gridmesh(res_u: 56, res_v: 56, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
         p = uv_to_hex(u, v, apothem);
         x = p.x;
         z = p.z;
-        y = river_height(seed, x, z, edge_mask, apothem, style);
+        y = bob_height(seed, x, z, s0, s1, s2, s3, s4, s5, apothem);
         hn = hex_norm(x, z, apothem);
         rim_blend = smoothstep(0.55, 0.88, hn);
 
         cell = worley(seed + 1, x * 1.15, z * 1.15);
         mottle = worley(seed + 7, x * 2.3, z * 2.3);
         silt_raw = 0.80 + 0.12 * cell.hash + 0.10 * mottle.d1;
-        inactive_lock = dual_land_lock(x, z, edge_mask, 0, apothem);
-        bank_rim_pin = max_f(rim_blend * max_f(1.0 - inactive_lock, 1.0 - smoothstep(GROUND_Y - 0.03, GROUND_Y, y)), smoothstep(0.96, 1.0, hn));
+        lock_mask = (if s0 >= 3 { 1 } else { 0 }) + (if s1 >= 3 { 2 } else { 0 }) + (if s2 >= 3 { 4 } else { 0 })
+            + (if s3 >= 3 { 8 } else { 0 }) + (if s4 >= 3 { 16 } else { 0 }) + (if s5 >= 3 { 32 } else { 0 });
+        land_lock = dual_land_lock(x, z, lock_mask, bob_v_mask(s0, s1, s2, s3, s4, s5), apothem);
+        bank_rim_pin = max_f(rim_blend * max_f(1.0 - land_lock, 1.0 - smoothstep(GROUND_Y - 0.03, GROUND_Y, y)), smoothstep(0.96, 1.0, hn));
         silt = lerp(silt_raw, 0.90, bank_rim_pin);
 
-        asym = river_asym(x, z, edge_mask, apothem);
-        inner_s = clamp(asym, 0.0, 1.0);
-        outer_s = clamp(-asym, 0.0, 1.0);
+        // Fixed band water level for ground colour: per-tile wy would make
+        // N-only and W tiles colour shared rims differently.
+        wy = 0.10;
+        wet = smoothstep(0.24, 0.04, y);
+        base_r = lerp(0.34, 0.052, wet) * silt;
+        base_g = lerp(0.26, 0.045, wet) * silt;
+        base_b = lerp(0.14, 0.038, wet) * silt;
 
-        // Wet bank darkening near/below RIVER_WATER_Y (0.14): dark mud on the
-        // outside (cut bank), pale wet sand on the inside (point bar).
-        wet = smoothstep(0.28, -0.08, y);
-        wet_out_r = if style == 0 { 0.070 } else { 0.038 };
-        wet_out_g = if style == 0 { 0.060 } else { 0.030 };
-        wet_out_b = if style == 0 { 0.040 } else { 0.021 };
-        wet_r = lerp(wet_out_r, 0.40, inner_s);
-        wet_g = lerp(wet_out_g, 0.34, inner_s);
-        wet_b = lerp(wet_out_b, 0.23, inner_s);
-
-        // Pale sand/silt fringe above the waterline, wider and lower on the
-        // inside bank, reduced to a thin line on the outside bank.
-        fringe_cell = worley(seed + 43, x * 1.6 + 1.1, z * 1.6 - 0.9);
-        band_lo = 0.17 - inner_s * 0.05;
-        bank_band = smoothstep(band_lo, band_lo + 0.09, y) * (1.0 - smoothstep(band_lo + 0.08, GROUND_Y, y));
-        fringe_amp = clamp(0.34 + inner_s * 0.45 - outer_s * 0.18, 0.10, 0.90);
-        fringe = bank_band * lerp(smoothstep(0.25, 0.62, fringe_cell.d1), 0.35, bank_rim_pin) * fringe_amp;
-
-        base_r = lerp(0.34, wet_r, wet) * silt;
-        base_g = lerp(0.26, wet_g, wet) * silt;
-        base_b = lerp(0.14, wet_b, wet) * silt;
-
-        // Dark mud wash up the outside (cut) bank, as in the reference inlet:
-        // near-black mud strip below the pale fringe line on outer bends.
-        outer_mud = outer_s * smoothstep(0.30, 0.17, y) * (1.0 - bank_rim_pin * 0.7);
-        base_r = lerp(base_r, 0.065, outer_mud * 0.75);
-        base_g = lerp(base_g, 0.052, outer_mud * 0.75);
-        base_b = lerp(base_b, 0.038, outer_mud * 0.75);
-
-        // Mud level set (elevation band), then pale salt fringe above it.
-        mud_amt = mud_level_band(y, RIVER_WATER_Y) * 0.95;
-        base_r = lerp(base_r, 0.085, mud_amt);
-        base_g = lerp(base_g, 0.072, mud_amt);
-        base_b = lerp(base_b, 0.058, mud_amt);
-
-        pool_amt = mud_amt * (1.0 - smoothstep(RIVER_WATER_Y - 0.06, RIVER_WATER_Y + 0.20, y));
-        base_r = lerp(base_r, 0.055, pool_amt * 0.50);
-        base_g = lerp(base_g, 0.048, pool_amt * 0.50);
-        base_b = lerp(base_b, 0.040, pool_amt * 0.50);
-
-        r_final = lerp(base_r, 0.46, fringe);
-        g_final = lerp(base_g, 0.39, fringe);
-        b_final = lerp(base_b, 0.27, fringe);
-
-        submerged_mask = smoothstep(RIVER_WATER_Y + 0.06, RIVER_WATER_Y - 0.08, y);
-        feature_mask = clamp(max_f(max_f(fringe * 1.25, submerged_mask), max_f(outer_mud * 0.8, max_f(0.82 * smoothstep(0.05, 0.85, mud_amt), pool_amt * 1.2))), 0.0, 1.0);
-        bw = 1.0 - feature_mask;
-        (
-            position: (x: x, y: y, z: z),
-            color: (r: r_final, g: g_final, b: b_final),
-            biome_weight: bw,
-        )
-    }) |> material(roughness: 0.86, metallic: 0.0, name: "receiver_ground")
-}
-
-fn river_skirt(seed: int, edge_mask: int, apothem: float, style: int) -> Surface {
-    gridmesh(res_u: 6, res_v: 60, tex_res: 32, eval_point: fn(u: float, v: float) -> Vertex {
-        theta = v * 2.0 * pi;
-        hr = hex_radius(theta) * apothem;
-        px = cos(theta) * hr;
-        pz = sin(theta) * hr;
-        raw_top_y = river_height(seed, px, pz, edge_mask, apothem, style);
-        is_land_rim = if raw_top_y > RIVER_BED_Y + 0.05 { 1.0 } else { 0.0 };
-        top_y = if is_land_rim > 0.5 { raw_top_y - 0.015 } else { raw_top_y - 0.005 };
-
-        r = if u < 0.35 { lerp(0.0, hr, u / 0.35) } else { hr };
-        y = if u < 0.35 { BOT_Y } else { lerp(BOT_Y, top_y, (u - 0.35) / 0.65) };
-        rim_t = smoothstep(0.75, 1.0, u) * is_land_rim;
-
-        (
-            position: (x: cos(theta) * r, y: y, z: sin(theta) * r),
-            color: (
-                r: lerp(0.08, 0.306, rim_t),
-                g: lerp(0.07, 0.234, rim_t),
-                b: lerp(0.06, 0.126, rim_t),
-            ),
-            biome_weight: rim_t,
-        )
-    }) |> material(roughness: 0.90, metallic: 0.0, name: "receiver_skirt")
-}
-
-fn river_water_surface(seed: int, edge_mask: int, apothem: float, style: int) -> Surface {
-    gridmesh(res_u: 40, res_v: 40, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
-        p = uv_to_hex(u, v, apothem);
-        y_bed = river_height(seed, p.x, p.z, edge_mask, apothem, style);
-        // Tuck water under dry ground so it never z-fights or pokes through banks
-        tuck = smoothstep(RIVER_WATER_Y + 0.01, RIVER_WATER_Y + 0.08, y_bed);
-        rim_scale = lerp(1.0, 0.95, tuck);
-        x = p.x * rim_scale;
-        z = p.z * rim_scale;
-        hn = hex_norm(p.x, p.z, apothem);
-        rim_pin_w = smoothstep(0.55, 0.92, hn);
-        ripple = 0.0028 * sin(x * 3.1 + z * 2.2) * cos(z * 2.7 - x * 1.8) * (1.0 - rim_pin_w);
-        water_y = RIVER_WATER_Y + ripple - tuck * 0.06;
-
-        shallow = smoothstep(RIVER_BED_Y + 0.05, RIVER_WATER_Y - 0.02, y_bed);
-        // Muted olive-teal: deep pool -> sandy shallows (style 1 matches reference river)
-        water_r = if style == 0 { lerp(0.040, 0.110, shallow) } else { lerp(0.055, 0.150, shallow) };
-        water_g = if style == 0 { lerp(0.095, 0.185, shallow) } else { lerp(0.115, 0.220, shallow) };
-        water_b = if style == 0 { lerp(0.080, 0.135, shallow) } else { lerp(0.095, 0.160, shallow) };
-
-        // Foam is pinned to a canonical faint band at the rim so the broken
-        // interior pattern never terminates in a visible line at a seam.
-        foam_cell = worley(seed + 91, x * 3.0 + 0.7, z * 3.0 - 1.3);
-        foam_band = smoothstep(RIVER_WATER_Y - 0.045, RIVER_WATER_Y - 0.015, y_bed) * (1.0 - smoothstep(RIVER_WATER_Y - 0.008, RIVER_WATER_Y + 0.006, y_bed));
-        foam = foam_band * lerp(smoothstep(0.35, 0.65, foam_cell.d1), 0.18, rim_pin_w) * 0.12;
-        (
-            position: (x: x, y: water_y, z: z),
-            color: (
-                r: lerp(water_r, 0.72, foam),
-                g: lerp(water_g, 0.80, foam),
-                b: lerp(water_b, 0.78, foam),
-            ),
-        )
-    }) |> material(roughness: 0.14, metallic: 0.05, name: "receiver_water")
-}
-
-fn river_pebble(seed: int, idx: int) -> Surface {
-    rx = 0.09 + rand(seed, idx, 10, 0) * 0.09;
-    ry = 0.035 + rand(seed, idx, 11, 0) * 0.035;
-    rz = 0.08 + rand(seed, idx, 12, 0) * 0.08;
-    c = 0.16 + rand(seed, idx, 13, 0) * 0.12;
-    gridmesh(res_u: 8, res_v: 4, eval_point: fn(u: float, v: float) -> Vertex {
-        theta = u * 2.0 * pi;
-        phi = v * 0.5 * pi;
-        (
-            position: (x: cos(theta) * cos(phi) * rx, y: sin(phi) * ry, z: sin(theta) * cos(phi) * rz),
-            color: (r: c, g: c * 0.96, b: c * 0.88),
-        )
-    }) |> material(roughness: 0.88, metallic: 0.0)
-}
-
-fn river_canopy_blob(seed: int, idx: int) -> Surface {
-    rx = 0.30 + rand(seed, idx, 41, 0) * 0.25;
-    ry = 0.20 + rand(seed, idx, 42, 0) * 0.12;
-    rz = 0.30 + rand(seed, idx, 43, 0) * 0.25;
-    shade = 0.8 + rand(seed, idx, 44, 0) * 0.35;
-    gridmesh(res_u: 10, res_v: 6, eval_point: fn(u: float, v: float) -> Vertex {
-        theta = u * 2.0 * pi;
-        phi = v * pi - pi * 0.5;
-        top = 0.5 + 0.5 * sin(phi + pi * 0.5);
-        (
-            position: (x: cos(theta) * cos(phi) * rx, y: sin(phi) * ry, z: sin(theta) * cos(phi) * rz),
-            color: (
-                r: lerp(0.028, 0.062, top) * shade,
-                g: lerp(0.065, 0.125, top) * shade,
-                b: lerp(0.020, 0.038, top) * shade,
-            ),
-        )
-    }) |> material(roughness: 0.95, metallic: 0.0)
-}
-
-// Dark riparian tree for the outside (cut) bank, as in the reference inlet.
-fn river_riparian_tree(seed: int, idx: int) -> Surface {
-    h = 0.85 + rand(seed, idx, 31, 0) * 0.45;
-    lean_x = (rand(seed, idx, 32, 0) - 0.5) * 0.35;
-    lean_z = (rand(seed, idx, 33, 0) - 0.5) * 0.35;
-    trunk = bark_tube(
-        curve: spline([
-            (x: 0.0, y: -0.06, z: 0.0),
-            (x: lean_x * 0.4, y: h * 0.5, z: lean_z * 0.4),
-            (x: lean_x, y: h, z: lean_z),
-        ]),
-        r0: 0.09, r1: 0.045, res_u: 6, res_v: 5,
-    );
-    blobs = range(0, 5) |>> fn(b: int) -> Surface {
-        ang = b * 1.25663706 + rand(seed, idx, b, 34) * 1.2;
-        rad = 0.10 + rand(seed, idx, b, 35) * 0.30;
-        bx = lean_x + cos(ang) * rad;
-        bz = lean_z + sin(ang) * rad;
-        by = h + 0.02 + rand(seed, idx, b, 36) * 0.22;
-        blob = river_canopy_blob(seed, idx * 7 + b);
-        place(model: blob, on: ground_frame(bx, by, bz, yaw: rand(seed, idx, b, 37) * 3.14159265, scl: 1.0))
-    };
-    combine([trunk, combine(blobs)])
-}
-
-fn build_river_tile(seed: int, edge_mask: int, style: int) -> Surface {
-    tile_seed = seed + edge_mask * 193 + style * 509;
-    apothem = APOTHEM;
-    golden = 2.39996323;
-
-    ground = river_ground_top(seed: tile_seed, edge_mask: edge_mask, apothem: apothem, style: style);
-    water = river_water_surface(seed: tile_seed, edge_mask: edge_mask, apothem: apothem, style: style);
-
-    max_r = apothem * 0.95;
-
-    // Bankside pebbles along the waterline
-    pebbles = range(0, 70) |>> fn(i: int) -> Surface {
-        frac = (i + 0.5) / 70.0;
-        dist = max_r * sqrt(frac) + (rand(tile_seed, i, 210, 0) - 0.5) * 0.6;
-        ang = i * golden + 0.9 + (rand(tile_seed, i, 211, 0) - 0.5) * 0.6;
-        px = cos(ang) * dist;
-        pz = sin(ang) * dist;
-        hn = hex_norm(px, pz, apothem);
-        py = river_height(tile_seed, px, pz, edge_mask, apothem, style);
-        if hn < 0.96 && py >= RIVER_WATER_Y - 0.04 && py <= RIVER_WATER_Y + 0.06 {
-            yaw = rand(tile_seed, i, 212, 0) * 2.0 * pi;
-            peb = river_pebble(tile_seed, i);
-            place(model: peb, on: ground_frame(px, py - 0.01, pz, yaw: yaw, scl: 1.0))
-        } else {
-            combine([])
-        }
-    };
-
-    // Bankside reeds / grass tufts at the top of the wet bank only
-    grass = range(0, 220) |>> fn(i: int) -> Surface {
-        frac = (i + 0.5) / 220.0;
-        dist = max_r * sqrt(frac) + (rand(tile_seed, i, 159, 0) - 0.5) * 0.7;
-        ang = i * golden + 2.3 + (rand(tile_seed, i, 160, 0) - 0.5) * 0.8;
-        px = cos(ang) * dist;
-        pz = sin(ang) * dist;
-        hn = hex_norm(px, pz, apothem);
-        py = river_height(tile_seed, px, pz, edge_mask, apothem, style);
-        patch = worley(tile_seed + 163, px * 0.34 - 0.9, pz * 0.34 + 2.1);
-        if hn < 0.97 && py >= RIVER_WATER_Y + 0.07 && patch.d1 < 0.60 {
-            yaw = rand(tile_seed, i, 161, 0) * 2.0 * pi;
-            clump = coastal_grass_clump(seed: tile_seed, idx: i, px: 0.0, py: 0.0, pz: 0.0, yaw: yaw);
-            place(model: clump, on: ground_frame(px, py, pz, yaw: 0.0, scl: 1.0))
-        } else {
-            combine([])
-        }
-    };
-
-    // Upland bank shrubs & tussocks (above the wet bank)
-    tussocks = range(0, 45) |>> fn(i: int) -> Surface {
-        frac = (i + 0.5) / 45.0;
-        dist = max_r * sqrt(frac) + (rand(tile_seed, i, 220, 0) - 0.5) * 0.7;
-        ang = i * golden + 1.1 + (rand(tile_seed, i, 221, 0) - 0.5) * 0.7;
-        px = cos(ang) * dist;
-        pz = sin(ang) * dist;
-        hn = hex_norm(px, pz, apothem);
-        py = river_height(tile_seed, px, pz, edge_mask, apothem, style);
-        if hn < 0.97 && py >= GROUND_Y - 0.05 {
-            yaw = rand(tile_seed, i, 222, 0) * 2.0 * pi;
-            tus = tussock_savanna(seed: tile_seed, idx: i);
-            place(model: tus, on: ground_frame(px, py, pz, yaw: yaw, scl: 0.72))
-        } else {
-            combine([])
-        }
-    };
-
-    arthro = range(0, 110) |>> fn(i: int) -> Surface {
-        frac = (i + 0.5) / 110.0;
-        dist = max_r * sqrt(frac) + (rand(tile_seed, i, 129, 0) - 0.5) * 0.75;
-        ang = i * golden + 0.4 + (rand(tile_seed, i, 130, 0) - 0.5) * 0.7;
-        px = cos(ang) * dist;
-        pz = sin(ang) * dist;
-        hn = hex_norm(px, pz, apothem);
-        py = river_height(tile_seed, px, pz, edge_mask, apothem, style);
-        patch = worley(tile_seed + 133, px * 0.30 + 0.7, pz * 0.30 - 1.1);
-        if hn < 0.97 && py >= GROUND_Y - 0.06 && patch.d1 < 0.52 {
-            yaw = rand(tile_seed, i, 131, 0) * 2.0 * pi;
-            bush = arthrocnemum_bush(seed: tile_seed, idx: i, px: 0.0, py: 0.0, pz: 0.0, yaw: yaw);
-            place(model: bush, on: ground_frame(px, py, pz, yaw: 0.0, scl: 0.9))
-        } else {
-            combine([])
-        }
-    };
-
-    // Riparian trees clustered on the outside (cut) bank
-    trees = range(0, 20) |>> fn(i: int) -> Surface {
-        frac = (i + 0.5) / 20.0;
-        dist = max_r * sqrt(frac) + (rand(tile_seed, i, 231, 0) - 0.5) * 0.7;
-        ang = i * golden + 0.7 + (rand(tile_seed, i, 232, 0) - 0.5) * 0.7;
-        px = cos(ang) * dist;
-        pz = sin(ang) * dist;
-        hn = hex_norm(px, pz, apothem);
-        py = river_height(tile_seed, px, pz, edge_mask, apothem, style);
-        asym = river_asym(px, pz, edge_mask, apothem);
-        patch = worley(tile_seed + 211, px * 0.20 + 3.1, pz * 0.20 - 1.7);
-        if hn < 0.97 && py >= RIVER_WATER_Y + 0.04 && py <= GROUND_Y + 0.04 && asym <= -0.22 && patch.d1 < 0.50 {
-            yaw = rand(tile_seed, i, 233, 0) * 2.0 * pi;
-            tree = river_riparian_tree(seed: tile_seed, idx: i);
-            place(model: tree, on: ground_frame(px, py, pz, yaw: yaw, scl: 0.8 + rand(tile_seed, i, 234, 0) * 0.3))
-        } else {
-            combine([])
-        }
-    };
-
-    combine([ground, water, combine(pebbles), combine(grass), combine(tussocks), combine(arthro), combine(trees)])
-}
-
-// --- River Mouth (Estuary) Helpers ---
-// Canonical river entry at edge 3 (-X / W); water_mask specifies coastal W edges in {0, 1, 5}.
-// vert_mask specifies coastal W corners (including L-W bevels) matching dualblob.
-// Lateral bow of the mouth centerline (in river_pair_hit `bow` units; the
-// chord perp for edges {0,3} points toward -Z, so bow < 0 bends toward +Z/SE).
-// Bends toward the dominant coastal water side; symmetric half-plane stays 0.
-fn river_mouth_bow(water_mask: int) -> float =
-    if has_bit(water_mask, 1) && !has_bit(water_mask, 5) {
-        -1.5
-    } else if has_bit(water_mask, 5) && !has_bit(water_mask, 1) {
-        1.5
-    } else if water_mask == 1 {
-        -0.9
-    } else {
-        0.0
-    };
-
-// Centerline lateral offset (in Z) at position x, for spit placement:
-// mirrors the pair displacement -bow*sin(pi*t)^2 with t ~ (x+A)/2A.
-fn river_mouth_bow_z(x: float, bow: float, apothem: float) -> float {
-    tt = clamp((x + apothem) / (2.0 * apothem), 0.0, 1.0);
-    s = sin(pi * tt);
-    -bow * s * s
-}
-
-fn river_mouth_spit(x: float, z: float, apothem: float, bow: float) -> float {
-    cz = abs(z - river_mouth_bow_z(x, bow, apothem));
-    band_z = smoothstep(0.9, 1.9, cz) * (1.0 - smoothstep(2.4, 3.4, cz));
-    band_x = smoothstep(-0.8, 2.2, x) * (1.0 - smoothstep(4.6, 5.9, x));
-    band_z * band_x
-}
-
-// Submerged mid-channel sandbars in the flared mouth (pale ovals visible
-// through the shallows in the reference), offset either side of the bowed
-// centerline. Raised bed only; coloring handled in river_mouth_ground_top.
-fn river_mouth_bar(x: float, z: float, apothem: float, bow: float) -> float {
-    cz = z - river_mouth_bow_z(x, bow, apothem);
-    bar1 = smoothstep(2.2, 0.6, abs(x - 1.2)) * smoothstep(1.1, 0.35, abs(cz - 0.9));
-    bar2 = smoothstep(2.0, 0.5, abs(x - 3.2)) * smoothstep(1.0, 0.3, abs(cz + 1.1));
-    max_f(bar1, bar2)
-}
-
-fn river_mouth_height(seed: int, x: float, z: float, water_mask: int, vert_mask: int, apothem: float) -> float {
-    // 1. River channel entering from edge 3 (-X) and flowing unobstructed to edge 0 (+X), flaring toward +X.
-    //    Uses the same tilted-crossing pair centerline as river_01_straight (edges {0, 3})
-    //    plus a mid-tile lateral bow that vanishes at both crossings, so the upstream
-    //    entry profile is identical to the feeding inland tile while the estuary curves.
-    bow = river_mouth_bow(water_mask);
-    d_r = river_pair_hit(x, z, 0, 3, apothem, bow).d;
-    flare_t = smoothstep(-apothem * 0.55, apothem * 0.55, x);
-    flare_scale = 1.0 + 3.8 * flare_t;
-    d_river = d_r / flare_scale;
-    river_bank = river_bank_profile(d_river, 1);
-    river_bed_y = lerp(RIVER_BED_Y, BED_Y, flare_t);
-    y_river = lerp(river_bed_y, GROUND_Y, river_bank);
-
-    // Exposed sand spits flanking the flared, bowed mouth (awash at sea level),
-    // plus submerged mid-channel sandbars braiding the estuary.
-    spit = river_mouth_spit(x, z, apothem, bow);
-    y_river = y_river + spit * 0.40 * (1.0 - river_bank * 0.5);
-    bar = river_mouth_bar(x, z, apothem, bow);
-    y_river = y_river + bar * 0.30 * (1.0 - river_bank * 0.6);
-
-    // 2. Coastal drop-off along active coastal W edges & W corners (dualblob contract)
-    y_coast = dual_blob_height_variant(seed, x, z, water_mask, vert_mask, apothem, 0);
-
-    // 3. Combine: at edge 3 (x = -apothem), follow river_height; toward coast, take min(y_river, y_coast)
-    //    while respecting land_lock on inactive L edges without double-locking y_coast.
-    river_lock = dual_land_lock(x, z, 8, 0, apothem);
-    y_river_locked = lerp(GROUND_Y, y_river, river_lock);
-    y_combined = min_f(y_river_locked, y_coast);
-
-    // 4. Mudflat plateau: flatten the seaward intertidal zone toward a low
-    //    mudflat just above sea level (with tidal pool dips), so the mud
-    //    extends laterally as broad flats instead of narrow bank strips.
-    //    Windowed by elevation (mud zone), coast side, distance from the
-    //    channel (protects thalweg/spits/bars), and rim fade (edge profiles
-    //    vs db_* tiles and the upstream entry stay bit-exact).
-    hn = hex_norm(x, z, apothem);
-    wy = river_mouth_water_y(x, apothem);
-    mud_zone = smoothstep(wy + 0.02, wy + 0.10, y_combined) * (1.0 - smoothstep(wy + 0.16, wy + 0.30, y_combined));
-    coast_side = smoothstep(-apothem * 0.35, apothem * 0.45, x);
-    channel_band = smoothstep(0.5, 1.4, d_river) * (1.0 - smoothstep(2.6, 3.4, d_river));
-    mud_patch = worley(seed + 61, x * 0.55 + 4.0, z * 0.55 - 2.0);
-    plateau_y = wy + 0.045 - 0.055 * smoothstep(0.55, 0.75, mud_patch.d1);
-    blend = mud_zone * channel_band * coast_side * river_lock * mud_active_fade(x, z, 8, apothem) * 0.85;
-    y1 = lerp(y_combined, plateau_y, blend);
-    y1 = y1 - mud_creek(x, z, 63 - 8 - water_mask, apothem) * 0.08 * blend;
-    y1
-}
-
-fn river_mouth_water_y(x: float, apothem: float) -> float {
-    t = smoothstep(-apothem * 0.80, -apothem * 0.05, x);
-    lerp(RIVER_WATER_Y, WATER_Y, t)
-}
-
-fn river_mouth_ground_top(seed: int, water_mask: int, vert_mask: int, apothem: float) -> Surface {
-    gridmesh(res_u: 56, res_v: 56, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
-        p = uv_to_hex(u, v, apothem);
-        x = p.x;
-        z = p.z;
-        y = river_mouth_height(seed, x, z, water_mask, vert_mask, apothem);
-        wy = river_mouth_water_y(x, apothem);
-        hn = hex_norm(x, z, apothem);
-        rim_blend = smoothstep(0.55, 0.88, hn);
-
-        cell = worley(seed + 1, x * 1.15, z * 1.15);
-        mottle = worley(seed + 7, x * 2.3, z * 2.3);
-        silt_raw = 0.80 + 0.12 * cell.hash + 0.10 * mottle.d1;
-        inactive_lock = dual_land_lock(x, z, water_mask + 8, vert_mask, apothem);
-        bank_rim_pin = max_f(rim_blend * max_f(1.0 - inactive_lock, 1.0 - smoothstep(GROUND_Y - 0.03, GROUND_Y, y)), smoothstep(0.96, 1.0, hn));
-        silt = lerp(silt_raw, 0.90, bank_rim_pin);
-
-        coast_t = smoothstep(-apothem * 0.80, -apothem * 0.05, x);
-        wet = smoothstep(lerp(0.28, 0.23, coast_t), lerp(-0.08, 0.04, coast_t), y);
-        fringe_cell = worley(seed + 43, x * 1.55 + 1.1, z * 1.55 - 0.9);
-        band_lo_m = lerp(0.17, 0.08, coast_t);
-        band_hi_m = lerp(0.26, 0.16, coast_t);
-        band_top_m = lerp(0.25, 0.22, coast_t);
-        band_top2_m = 0.28;
-        bank_band = smoothstep(band_lo_m, band_hi_m, y) * (1.0 - smoothstep(band_top_m, band_top2_m, y));
-        // Full pale fringe only at the rim (matches db_* coast); interior mudflats
-        // stay muddy instead of washing out to a white blur.
-        fringe_amp_m = lerp(0.34, 0.85, coast_t);
-        fringe = bank_band * lerp(smoothstep(0.24, 0.60, fringe_cell.d1), 0.35, bank_rim_pin) * fringe_amp_m * lerp(1.0, 0.30, coast_t * (1.0 - bank_rim_pin));
-
-        bed_r = lerp(0.038, 0.050, coast_t);
-        bed_g = lerp(0.030, 0.042, coast_t);
-        bed_b = lerp(0.021, 0.034, coast_t);
-
-        base_r = lerp(0.34, bed_r, wet) * silt;
-        base_g = lerp(0.26, bed_g, wet) * silt;
-        base_b = lerp(0.14, bed_b, wet) * silt;
-
-        // Mud/pool level sets by elevation (suppressed only right at
-        // coastal water features so coast rims keep the db_* contract),
-        // then pale salt fringe above the mud band.
-        bow = river_mouth_bow(water_mask);
-        spit = river_mouth_spit(x, z, apothem, bow);
-        coast_suppress = smoothstep(0.0, 1.2, mud_coast_dist(x, z, water_mask, vert_mask, apothem));
-        mud_amt = mud_level_band(y, wy) * 0.95 * (1.0 - spit) * coast_suppress;
+        mud_amt = bob_mud_band(y, wy) * 0.95 * smoothstep(0.0, 2.5, bob_coast_dist(x, z, bob_s_mask(s0, s1, s2, s3, s4, s5), bob_v_mask(s0, s1, s2, s3, s4, s5), apothem));
+        mud_amt = if bob_has(s0, s1, s2, s3, s4, s5, 2) { max_f(mud_amt, smoothstep(0.04, 0.09, y) * (1.0 - smoothstep(0.11, 0.17, y)) * 0.9) } else { mud_amt };
         r_final = lerp(base_r, 0.085, mud_amt * 0.90);
         g_final = lerp(base_g, 0.072, mud_amt * 0.90);
         b_final = lerp(base_b, 0.058, mud_amt * 0.90);
@@ -827,21 +311,15 @@ fn river_mouth_ground_top(seed: int, water_mask: int, vert_mask: int, apothem: f
         g_final = lerp(g_final, 0.048, pool_amt * 0.50);
         b_final = lerp(b_final, 0.040, pool_amt * 0.50);
 
-        r_final = lerp(r_final, 0.46, fringe);
-        g_final = lerp(g_final, 0.39, fringe);
-        b_final = lerp(b_final, 0.27, fringe);
+        salt_amt = smoothstep(0.08, 0.16, y) * (1.0 - smoothstep(0.22, 0.28, y)) * 0.35;
+        salt_amt = salt_amt;
+        salt_amt = clamp(salt_amt, 0.0, 1.0);
+        r_final = lerp(r_final, 0.52, salt_amt * 0.85);
+        g_final = lerp(g_final, 0.48, salt_amt * 0.85);
+        b_final = lerp(b_final, 0.38, salt_amt * 0.85);
 
-        // Saturated pale sand (not white) on the mouth spits and submerged bars.
-        r_final = lerp(r_final, 0.46, spit * 0.90);
-        g_final = lerp(g_final, 0.36, spit * 0.90);
-        b_final = lerp(b_final, 0.20, spit * 0.90);
-        bar = river_mouth_bar(x, z, apothem, bow);
-        r_final = lerp(r_final, 0.43, bar * 0.75);
-        g_final = lerp(g_final, 0.34, bar * 0.75);
-        b_final = lerp(b_final, 0.20, bar * 0.75);
-
-        submerged_mask = smoothstep(lerp(0.20, 0.02, coast_t), lerp(0.06, -0.06, coast_t), y);
-        feature_mask = clamp(max_f(max_f(fringe * lerp(1.25, 1.35, coast_t), submerged_mask), max_f(spit * 0.9, max_f(0.82 * smoothstep(0.05, 0.85, mud_amt), pool_amt * 1.2))), 0.0, 1.0);
+        submerged_mask = smoothstep(wy + 0.06, wy - 0.08, y);
+        feature_mask = clamp(max_f(max_f(salt_amt * 0.8, submerged_mask), max_f(0.82 * smoothstep(0.05, 0.85, mud_amt), pool_amt * 1.2)), 0.0, 1.0);
         bw = 1.0 - feature_mask;
         (
             position: (x: x, y: y, z: z),
@@ -851,71 +329,97 @@ fn river_mouth_ground_top(seed: int, water_mask: int, vert_mask: int, apothem: f
     }) |> material(roughness: 0.86, metallic: 0.0, name: "receiver_ground")
 }
 
-fn river_mouth_skirt(seed: int, water_mask: int, vert_mask: int, apothem: float) -> Surface {
-    gridmesh(res_u: 6, res_v: 60, tex_res: 32, eval_point: fn(u: float, v: float) -> Vertex {
-        theta = v * 2.0 * pi;
-        hr = hex_radius(theta) * apothem;
-        px = cos(theta) * hr;
-        pz = sin(theta) * hr;
-        raw_top_y = river_mouth_height(seed, px, pz, water_mask, vert_mask, apothem);
-        flare_t = smoothstep(-apothem * 0.55, apothem * 0.55, px);
-        bed_ref = lerp(RIVER_BED_Y, BED_Y, flare_t);
-        is_land_rim = if raw_top_y > bed_ref + 0.05 { 1.0 } else { 0.0 };
-        top_y = if is_land_rim > 0.5 { raw_top_y - 0.015 } else { raw_top_y - 0.005 };
-
-        r = if u < 0.35 { lerp(0.0, hr, u / 0.35) } else { hr };
-        y = if u < 0.35 { BOT_Y } else { lerp(BOT_Y, top_y, (u - 0.35) / 0.65) };
-        rim_t = smoothstep(0.75, 1.0, u) * is_land_rim;
-
-        (
-            position: (x: cos(theta) * r, y: y, z: sin(theta) * r),
-            color: (
-                r: lerp(0.08, 0.306, rim_t),
-                g: lerp(0.07, 0.234, rim_t),
-                b: lerp(0.06, 0.126, rim_t),
-            ),
-            biome_weight: rim_t,
-        )
-    }) |> material(roughness: 0.90, metallic: 0.0, name: "receiver_skirt")
+fn bob_ch_dist(x: float, z: float, s0: int, s1: int, s2: int, s3: int, s4: int, s5: int, want: int, apothem: float) -> float {
+    ea = bob_first_ch(s0, s1, s2, s3, s4, s5);
+    eb = bob_second_ch(s0, s1, s2, s3, s4, s5, ea);
+    nch = (if bob_is_ch(s0) { 1 } else { 0 }) + (if bob_is_ch(s1) { 1 } else { 0 })
+        + (if bob_is_ch(s2) { 1 } else { 0 }) + (if bob_is_ch(s3) { 1 } else { 0 })
+        + (if bob_is_ch(s4) { 1 } else { 0 }) + (if bob_is_ch(s5) { 1 } else { 0 });
+    if nch == 2 {
+        // Pair mode: distance to the Bezier centerline (sampled points).
+        p0 = bob_edge_pt(ea, apothem);
+        p3 = bob_edge_pt(eb, apothem);
+        ua = bob_out_dir(ea);
+        ub = bob_out_dir(eb);
+        tl = apothem * 0.72;
+        p1 = (x: p0.x - ua.x * tl, z: p0.z - ua.z * tl);
+        p2 = (x: p3.x - ub.x * tl, z: p3.z - ub.z * tl);
+        q0 = bob_bez(p0, p1, p2, p3, 0.0);
+        q1 = bob_bez(p0, p1, p2, p3, 0.25);
+        q2 = bob_bez(p0, p1, p2, p3, 0.5);
+        q3 = bob_bez(p0, p1, p2, p3, 0.75);
+        seg0 = dist_seg2(x, z, q0.x, q0.z, q1.x, q1.z);
+        seg1 = dist_seg2(x, z, q1.x, q1.z, q2.x, q2.z);
+        seg2 = dist_seg2(x, z, q2.x, q2.z, q3.x, q3.z);
+        seg3 = dist_seg2(x, z, q3.x, q3.z, p3.x, p3.z);
+        sta_c = bob_state(s0, s1, s2, s3, s4, s5, ea);
+        stb_c = bob_state(s0, s1, s2, s3, s4, s5, eb);
+        if sta_c == stb_c {
+            min_f(min_f(seg0, seg1), min_f(seg2, seg3))
+        } else if want == sta_c {
+            min_f(seg0, seg1)
+        } else if want == stb_c {
+            min_f(seg2, seg3)
+        } else {
+            999.0
+        }
+    } else {
+        d = 999.0;
+        d = if s0 == want { min_f(d, dist_seg2(x, z, bob_edge_pt(0, apothem).x, bob_edge_pt(0, apothem).z, 0.0, 0.0)) } else { d };
+        d = if s1 == want { min_f(d, dist_seg2(x, z, bob_edge_pt(1, apothem).x, bob_edge_pt(1, apothem).z, 0.0, 0.0)) } else { d };
+        d = if s2 == want { min_f(d, dist_seg2(x, z, bob_edge_pt(2, apothem).x, bob_edge_pt(2, apothem).z, 0.0, 0.0)) } else { d };
+        d = if s3 == want { min_f(d, dist_seg2(x, z, bob_edge_pt(3, apothem).x, bob_edge_pt(3, apothem).z, 0.0, 0.0)) } else { d };
+        d = if s4 == want { min_f(d, dist_seg2(x, z, bob_edge_pt(4, apothem).x, bob_edge_pt(4, apothem).z, 0.0, 0.0)) } else { d };
+        d = if s5 == want { min_f(d, dist_seg2(x, z, bob_edge_pt(5, apothem).x, bob_edge_pt(5, apothem).z, 0.0, 0.0)) } else { d };
+        d
+    }
 }
 
-fn river_mouth_water_surface(seed: int, water_mask: int, vert_mask: int, apothem: float) -> Surface {
-    gridmesh(res_u: 44, res_v: 44, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
+fn bob_water_surface(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: int, apothem: float) -> Surface {
+    gridmesh(res_u: 40, res_v: 40, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
         p = uv_to_hex(u, v, apothem);
-        y_bed = river_mouth_height(seed, p.x, p.z, water_mask, vert_mask, apothem);
-        wy_base = river_mouth_water_y(p.x, apothem);
-        tuck = smoothstep(wy_base + 0.01, wy_base + 0.08, y_bed);
+        y_bed = bob_height(seed, p.x, p.z, s0, s1, s2, s3, s4, s5, apothem);
+        has_n = bob_has(s0, s1, s2, s3, s4, s5, 3);
+        has_w = bob_has(s0, s1, s2, s3, s4, s5, 4);
+        wl_ch = if has_n && has_w {
+            lerp(0.14, 0.06, smoothstep(-0.8, 0.8, bob_ch_dist(p.x, p.z, s0, s1, s2, s3, s4, s5, 3, apothem) - bob_ch_dist(p.x, p.z, s0, s1, s2, s3, s4, s5, 4, apothem)))
+        } else if has_w {
+            0.06
+        } else {
+            0.14
+        };
+        d_sea = 999.0;
+        d_sea = if s0 == 5 { min_f(d_sea, apothem - (p.x * edge_normal(0).x + p.z * edge_normal(0).z)) } else { d_sea };
+        d_sea = if s1 == 5 { min_f(d_sea, apothem - (p.x * edge_normal(1).x + p.z * edge_normal(1).z)) } else { d_sea };
+        d_sea = if s2 == 5 { min_f(d_sea, apothem - (p.x * edge_normal(2).x + p.z * edge_normal(2).z)) } else { d_sea };
+        d_sea = if s3 == 5 { min_f(d_sea, apothem - (p.x * edge_normal(3).x + p.z * edge_normal(3).z)) } else { d_sea };
+        d_sea = if s4 == 5 { min_f(d_sea, apothem - (p.x * edge_normal(4).x + p.z * edge_normal(4).z)) } else { d_sea };
+        d_sea = if s5 == 5 { min_f(d_sea, apothem - (p.x * edge_normal(5).x + p.z * edge_normal(5).z)) } else { d_sea };
+        wl = lerp(wl_ch, WATER_Y, 1.0 - smoothstep(0.0, 2.5, d_sea));
+        tuck = smoothstep(wl + 0.01, wl + 0.08, y_bed);
         rim_scale = lerp(1.0, 0.95, tuck);
         x = p.x * rim_scale;
         z = p.z * rim_scale;
         hn = hex_norm(p.x, p.z, apothem);
         rim_pin_w = smoothstep(0.55, 0.92, hn);
         ripple = 0.0035 * sin(x * 2.8 + z * 2.0) * cos(z * 2.4 - x * 1.6) * (1.0 - rim_pin_w);
-        water_y = river_mouth_water_y(x, apothem) + ripple - tuck * 0.06;
+        water_y = wl + ripple - tuck * 0.06;
 
-        flare_t = smoothstep(-apothem * 0.55, apothem * 0.55, p.x);
-        bed_ref = lerp(RIVER_BED_Y, BED_Y, flare_t);
-        shallow = smoothstep(bed_ref + 0.02, wy_base - 0.01, y_bed);
-        coast_t = smoothstep(-apothem * 0.80, -apothem * 0.05, p.x);
-        deep_r = lerp(0.055, 0.024, coast_t);
-        deep_g = lerp(0.115, 0.130, coast_t);
-        deep_b = lerp(0.095, 0.155, coast_t);
-        shal_r = lerp(0.150, 0.105, coast_t);
-        shal_g = lerp(0.220, 0.355, coast_t);
-        shal_b = lerp(0.160, 0.355, coast_t);
-        water_r = lerp(deep_r, shal_r, shallow);
-        water_g = lerp(deep_g, shal_g, shallow);
-        water_b = lerp(deep_b, shal_b, shallow);
-
-        // Turbid muddy plume in the bay shallows near the channel exit,
-        // grading to clear teal offshore (vanishes at every rim).
-        plume_w = smoothstep(-0.8, 2.2, p.x) * (0.35 + 0.65 * shallow) * (1.0 - smoothstep(3.2, 5.2, p.x)) * smoothstep(0.0, 1.5, mud_coast_dist(p.x, p.z, water_mask, vert_mask, apothem));
-        water_r = lerp(water_r, 0.165, plume_w * 0.55);
-        water_g = lerp(water_g, 0.175, plume_w * 0.55);
-        water_b = lerp(water_b, 0.095, plume_w * 0.55);
+        sea_w = 1.0 - smoothstep(0.0, 2.5, d_sea);
+        shallow_ch = smoothstep(wl - 0.45, wl - 0.02, y_bed);
+        shallow_db = smoothstep(-0.34, -0.04, y_bed);
+        chan_r = lerp(0.030, 0.150, shallow_ch);
+        chan_g = lerp(0.115, 0.220, shallow_ch);
+        chan_b = lerp(0.115, 0.160, shallow_ch);
+        sea_r = lerp(0.024, 0.105, shallow_db);
+        sea_g = lerp(0.130, 0.355, shallow_db);
+        sea_b = lerp(0.155, 0.355, shallow_db);
+        water_r = lerp(chan_r, sea_r, sea_w);
+        water_g = lerp(chan_g, sea_g, sea_w);
+        water_b = lerp(chan_b, sea_b, sea_w);
 
         foam_cell = worley(seed + 91, x * 2.6 + 0.7, z * 2.6 - 1.3);
-        foam_band = smoothstep(wy_base - 0.055, wy_base - 0.015, y_bed) * (1.0 - smoothstep(wy_base - 0.008, wy_base + 0.006, y_bed));
+        foam_band = smoothstep(wl - 0.055, wl - 0.015, y_bed) * (1.0 - smoothstep(wl - 0.008, wl + 0.006, y_bed));
         foam = foam_band * lerp(smoothstep(0.38, 0.68, foam_cell.d1), 0.18, rim_pin_w) * 0.30;
         (
             position: (x: x, y: water_y, z: z),
@@ -928,27 +432,35 @@ fn river_mouth_water_surface(seed: int, water_mask: int, vert_mask: int, apothem
     }) |> material(roughness: 0.12, metallic: 0.06, name: "receiver_water")
 }
 
-fn build_river_mouth_tile(seed: int, water_mask: int, vert_mask: int) -> Surface {
-    tile_seed = seed + water_mask * 211 + vert_mask * 307 + 901;
+fn build_bab_tile(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: int) -> Surface {
+    tile_seed = seed + s0 * 31 + s1 * 37 + s2 * 41 + s3 * 43 + s4 * 47 + s5 * 53 + 1103;
     apothem = APOTHEM;
     golden = 2.39996323;
 
-    ground = river_mouth_ground_top(seed: tile_seed, water_mask: water_mask, vert_mask: vert_mask, apothem: apothem);
-    water = river_mouth_water_surface(seed: tile_seed, water_mask: water_mask, vert_mask: vert_mask, apothem: apothem);
+    ground = bob_ground_top(seed: tile_seed, s0: s0, s1: s1, s2: s2, s3: s3, s4: s4, s5: s5, apothem: apothem);
+
+    has_ch = bob_has(s0, s1, s2, s3, s4, s5, 3) || bob_has(s0, s1, s2, s3, s4, s5, 4);
+    has_s = bob_has(s0, s1, s2, s3, s4, s5, 5);
+    water = if has_ch {
+        bob_water_surface(seed: tile_seed, s0: s0, s1: s1, s2: s2, s3: s3, s4: s4, s5: s5, apothem: apothem)
+    } else if has_s {
+        dual_water_mesh(seed, bob_s_mask(s0, s1, s2, s3, s4, s5), bob_v_mask(s0, s1, s2, s3, s4, s5), apothem, 40, 0)
+    } else {
+        combine([])
+    };
 
     max_r = apothem * 0.95;
 
-    grass = range(0, 180) |>> fn(i: int) -> Surface {
-        frac = (i + 0.5) / 180.0;
+    grass = range(0, 160) |>> fn(i: int) -> Surface {
+        frac = (i + 0.5) / 160.0;
         dist = max_r * sqrt(frac) + (rand(tile_seed, i, 159, 0) - 0.5) * 0.7;
         ang = i * golden + 2.3 + (rand(tile_seed, i, 160, 0) - 0.5) * 0.8;
         px = cos(ang) * dist;
         pz = sin(ang) * dist;
         hn = hex_norm(px, pz, apothem);
-        py = river_mouth_height(tile_seed, px, pz, water_mask, vert_mask, apothem);
-        wy = river_mouth_water_y(px, apothem);
+        py = bob_height(tile_seed, px, pz, s0, s1, s2, s3, s4, s5, apothem);
         patch = worley(tile_seed + 163, px * 0.34 - 0.9, pz * 0.34 + 2.1);
-        if hn < 0.97 && py >= wy + 0.03 && patch.d1 < 0.64 {
+        if hn < 0.97 && py >= 0.24 && py <= 0.34 && patch.d1 < 0.60 {
             yaw = rand(tile_seed, i, 161, 0) * 2.0 * pi;
             clump = coastal_grass_clump(seed: tile_seed, idx: i, px: 0.0, py: 0.0, pz: 0.0, yaw: yaw);
             place(model: clump, on: ground_frame(px, py, pz, yaw: 0.0, scl: 1.0))
@@ -957,16 +469,16 @@ fn build_river_mouth_tile(seed: int, water_mask: int, vert_mask: int) -> Surface
         }
     };
 
-    arthro = range(0, 100) |>> fn(i: int) -> Surface {
-        frac = (i + 0.5) / 100.0;
+    arthro = range(0, 90) |>> fn(i: int) -> Surface {
+        frac = (i + 0.5) / 90.0;
         dist = max_r * sqrt(frac) + (rand(tile_seed, i, 129, 0) - 0.5) * 0.75;
         ang = i * golden + 0.4 + (rand(tile_seed, i, 130, 0) - 0.5) * 0.7;
         px = cos(ang) * dist;
         pz = sin(ang) * dist;
         hn = hex_norm(px, pz, apothem);
-        py = river_mouth_height(tile_seed, px, pz, water_mask, vert_mask, apothem);
+        py = bob_height(tile_seed, px, pz, s0, s1, s2, s3, s4, s5, apothem);
         patch = worley(tile_seed + 133, px * 0.30 + 0.7, pz * 0.30 - 1.1);
-        if hn < 0.97 && py >= GROUND_Y - 0.07 && patch.d1 < 0.50 {
+        if hn < 0.97 && py >= 0.14 && py <= 0.26 && patch.d1 < 0.52 {
             yaw = rand(tile_seed, i, 131, 0) * 2.0 * pi;
             bush = arthrocnemum_bush(seed: tile_seed, idx: i, px: 0.0, py: 0.0, pz: 0.0, yaw: yaw);
             place(model: bush, on: ground_frame(px, py, pz, yaw: 0.0, scl: 0.9))
@@ -975,217 +487,15 @@ fn build_river_mouth_tile(seed: int, water_mask: int, vert_mask: int) -> Surface
         }
     };
 
-    // Dark riparian trees on the coast-side banks, with occasional pale
-    // grey mangroves at the spit roots (as in the reference inlet).
-    trees = range(0, 20) |>> fn(i: int) -> Surface {
-        frac = (i + 0.5) / 20.0;
-        dist = max_r * sqrt(frac) + (rand(tile_seed, i, 241, 0) - 0.5) * 0.7;
-        ang = i * golden + 1.9 + (rand(tile_seed, i, 242, 0) - 0.5) * 0.7;
-        px = cos(ang) * dist;
-        pz = sin(ang) * dist;
-        hn = hex_norm(px, pz, apothem);
-        py = river_mouth_height(tile_seed, px, pz, water_mask, vert_mask, apothem);
-        wy = river_mouth_water_y(px, apothem);
-        patch = worley(tile_seed + 251, px * 0.22 - 2.2, pz * 0.22 + 0.6);
-        if hn < 0.97 && px > -2.0 && py >= wy + 0.04 && py <= GROUND_Y + 0.04 && patch.d1 < 0.50 {
-            yaw = rand(tile_seed, i, 243, 0) * 2.0 * pi;
-            if i % 3 == 0 {
-                leaf = mangrove_leaf(length: 0.38, half_width: 0.13);
-                tree = mangrove_tree(seed: tile_seed, tree_idx: i, leaf: leaf);
-                place(model: tree, on: ground_frame(px, py - 0.02, pz, yaw: yaw, scl: 0.65))
-            } else {
-                tree = river_riparian_tree(seed: tile_seed, idx: i);
-                place(model: tree, on: ground_frame(px, py, pz, yaw: yaw, scl: 0.8 + rand(tile_seed, i, 244, 0) * 0.25))
-            }
-        } else {
-            combine([])
-        }
-    };
-
-    combine([ground, water, combine(grass), combine(arthro), combine(trees)])
-}
-
-// --- Estuary Approach Tiles ---
-// Wide mudflat channel tiles placed on the last river tiles upstream of a
-// mouth. Flow direction is not encoded in the tile: flare widens toward the
-// tile center ((1-hn)^2) and is exactly canonical at every rim crossing, so
-// upstream/downstream edges match inland river and mouth-entry profiles.
-fn estuary_height(seed: int, x: float, z: float, edge_mask: int, apothem: float) -> float {
-    hit = river_hit(x, z, edge_mask, apothem);
-    hn = hex_norm(x, z, apothem);
-    flare_w = 1.0 - hn;
-    d_eff = hit.d / (1.0 + 0.7 * flare_w * flare_w);
-    inactive_lock = dual_land_lock(x, z, edge_mask, 0, apothem);
-    edge_blend = smoothstep(0.70, 0.94, hn);
-    raw_bank = river_bank_profile(d_eff, 1);
-    bank = lerp(1.0, raw_bank, inactive_lock);
-    und = 0.09 * sin(x * 0.52 + 0.3) * cos(z * 0.48 - 0.5) * (1.0 - edge_blend);
-    y0 = lerp(RIVER_BED_Y, GROUND_Y, bank) + und * bank;
-
-    wy = RIVER_WATER_Y;
-    mud_zone = smoothstep(wy + 0.02, wy + 0.10, y0) * (1.0 - smoothstep(wy + 0.16, wy + 0.30, y0));
-    channel_band = smoothstep(0.5, 1.4, d_eff) * (1.0 - smoothstep(2.6, 3.4, d_eff));
-    mud_patch = worley(seed + 61, x * 0.55 + 4.0, z * 0.55 - 2.0);
-    plateau_y = wy + 0.045 - 0.055 * smoothstep(0.55, 0.75, mud_patch.d1);
-    blend = mud_zone * channel_band * inactive_lock * mud_active_fade(x, z, edge_mask, apothem) * 0.85;
-    y1 = lerp(y0, plateau_y, blend);
-    y1 = y1 - mud_creek(x, z, 63 - edge_mask, apothem) * 0.08 * blend;
-    y1
-}
-
-fn estuary_ground_top(seed: int, edge_mask: int, apothem: float) -> Surface {
-    gridmesh(res_u: 56, res_v: 56, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
-        p = uv_to_hex(u, v, apothem);
-        x = p.x;
-        z = p.z;
-        y = estuary_height(seed, x, z, edge_mask, apothem);
-        hn = hex_norm(x, z, apothem);
-        rim_blend = smoothstep(0.55, 0.88, hn);
-
-        cell = worley(seed + 1, x * 1.15, z * 1.15);
-        mottle = worley(seed + 7, x * 2.3, z * 2.3);
-        silt_raw = 0.80 + 0.12 * cell.hash + 0.10 * mottle.d1;
-        inactive_lock = dual_land_lock(x, z, edge_mask, 0, apothem);
-        bank_rim_pin = max_f(rim_blend * max_f(1.0 - inactive_lock, 1.0 - smoothstep(GROUND_Y - 0.03, GROUND_Y, y)), smoothstep(0.96, 1.0, hn));
-        silt = lerp(silt_raw, 0.90, bank_rim_pin);
-
-        asym = river_asym(x, z, edge_mask, apothem);
-        inner_s = clamp(asym, 0.0, 1.0);
-        outer_s = clamp(-asym, 0.0, 1.0);
-
-        wet = smoothstep(0.28, -0.08, y);
-        wet_r = lerp(0.038, 0.40, inner_s);
-        wet_g = lerp(0.030, 0.34, inner_s);
-        wet_b = lerp(0.021, 0.23, inner_s);
-
-        fringe_cell = worley(seed + 43, x * 1.6 + 1.1, z * 1.6 - 0.9);
-        band_lo = 0.17 - inner_s * 0.05;
-        bank_band = smoothstep(band_lo, band_lo + 0.09, y) * (1.0 - smoothstep(band_lo + 0.08, GROUND_Y, y));
-        fringe_amp = clamp(0.34 + inner_s * 0.45 - outer_s * 0.18, 0.10, 0.90);
-        fringe = bank_band * lerp(smoothstep(0.25, 0.62, fringe_cell.d1), 0.35, bank_rim_pin) * fringe_amp;
-
-        base_r = lerp(0.34, wet_r, wet) * silt;
-        base_g = lerp(0.26, wet_g, wet) * silt;
-        base_b = lerp(0.14, wet_b, wet) * silt;
-
-        outer_mud = outer_s * smoothstep(0.30, 0.17, y) * (1.0 - bank_rim_pin * 0.7);
-        base_r = lerp(base_r, 0.065, outer_mud * 0.75);
-        base_g = lerp(base_g, 0.052, outer_mud * 0.75);
-        base_b = lerp(base_b, 0.038, outer_mud * 0.75);
-
-        // Mud/pool level sets by elevation, then pale salt fringe above.
-        wy = RIVER_WATER_Y;
-        mud_amt = mud_level_band(y, wy) * 0.95;
-        r_final = lerp(base_r, 0.085, mud_amt * 0.90);
-        g_final = lerp(base_g, 0.072, mud_amt * 0.90);
-        b_final = lerp(base_b, 0.058, mud_amt * 0.90);
-
-        pool_amt = mud_amt * (1.0 - smoothstep(wy - 0.06, wy + 0.20, y));
-        r_final = lerp(r_final, 0.055, pool_amt * 0.50);
-        g_final = lerp(g_final, 0.048, pool_amt * 0.50);
-        b_final = lerp(b_final, 0.040, pool_amt * 0.50);
-
-        r_final = lerp(r_final, 0.46, fringe);
-        g_final = lerp(g_final, 0.39, fringe);
-        b_final = lerp(b_final, 0.27, fringe);
-
-        submerged_mask = smoothstep(RIVER_WATER_Y + 0.06, RIVER_WATER_Y - 0.08, y);
-        feature_mask = clamp(max_f(max_f(fringe * 1.25, submerged_mask), max_f(outer_mud * 0.8, max_f(0.82 * smoothstep(0.05, 0.85, mud_amt), pool_amt * 1.2))), 0.0, 1.0);
-        bw = 1.0 - feature_mask;
-        (
-            position: (x: x, y: y, z: z),
-            color: (r: r_final, g: g_final, b: b_final),
-            biome_weight: bw,
-        )
-    }) |> material(roughness: 0.86, metallic: 0.0, name: "receiver_ground")
-}
-
-fn estuary_water_surface(seed: int, edge_mask: int, apothem: float) -> Surface {
-    gridmesh(res_u: 40, res_v: 40, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
-        p = uv_to_hex(u, v, apothem);
-        y_bed = estuary_height(seed, p.x, p.z, edge_mask, apothem);
-        tuck = smoothstep(RIVER_WATER_Y + 0.01, RIVER_WATER_Y + 0.08, y_bed);
-        rim_scale = lerp(1.0, 0.95, tuck);
-        x = p.x * rim_scale;
-        z = p.z * rim_scale;
-        hn = hex_norm(p.x, p.z, apothem);
-        rim_pin_w = smoothstep(0.55, 0.92, hn);
-        ripple = 0.0028 * sin(x * 3.1 + z * 2.2) * cos(z * 2.7 - x * 1.8) * (1.0 - rim_pin_w);
-        water_y = RIVER_WATER_Y + ripple - tuck * 0.06;
-
-        shallow = smoothstep(RIVER_BED_Y + 0.05, RIVER_WATER_Y - 0.02, y_bed);
-        water_r = lerp(0.055, 0.150, shallow);
-        water_g = lerp(0.115, 0.220, shallow);
-        water_b = lerp(0.095, 0.160, shallow);
-
-        foam_cell = worley(seed + 91, x * 3.0 + 0.7, z * 3.0 - 1.3);
-        foam_band = smoothstep(RIVER_WATER_Y - 0.045, RIVER_WATER_Y - 0.015, y_bed) * (1.0 - smoothstep(RIVER_WATER_Y - 0.008, RIVER_WATER_Y + 0.006, y_bed));
-        foam = foam_band * lerp(smoothstep(0.35, 0.65, foam_cell.d1), 0.18, rim_pin_w) * 0.12;
-        (
-            position: (x: x, y: water_y, z: z),
-            color: (
-                r: lerp(water_r, 0.72, foam),
-                g: lerp(water_g, 0.80, foam),
-                b: lerp(water_b, 0.78, foam),
-            ),
-        )
-    }) |> material(roughness: 0.14, metallic: 0.05, name: "receiver_water")
-}
-
-fn build_estuary_tile(seed: int, edge_mask: int) -> Surface {
-    tile_seed = seed + edge_mask * 193 + 509;
-    apothem = APOTHEM;
-    golden = 2.39996323;
-
-    ground = estuary_ground_top(seed: tile_seed, edge_mask: edge_mask, apothem: apothem);
-    water = estuary_water_surface(seed: tile_seed, edge_mask: edge_mask, apothem: apothem);
-
-    max_r = apothem * 0.95;
-
-    pebbles = range(0, 70) |>> fn(i: int) -> Surface {
-        frac = (i + 0.5) / 70.0;
-        dist = max_r * sqrt(frac) + (rand(tile_seed, i, 210, 0) - 0.5) * 0.6;
-        ang = i * golden + 0.9 + (rand(tile_seed, i, 211, 0) - 0.5) * 0.6;
-        px = cos(ang) * dist;
-        pz = sin(ang) * dist;
-        hn = hex_norm(px, pz, apothem);
-        py = estuary_height(tile_seed, px, pz, edge_mask, apothem);
-        if hn < 0.96 && py >= RIVER_WATER_Y - 0.04 && py <= RIVER_WATER_Y + 0.06 {
-            yaw = rand(tile_seed, i, 212, 0) * 2.0 * pi;
-            peb = river_pebble(tile_seed, i);
-            place(model: peb, on: ground_frame(px, py - 0.01, pz, yaw: yaw, scl: 1.0))
-        } else {
-            combine([])
-        }
-    };
-
-    grass = range(0, 220) |>> fn(i: int) -> Surface {
-        frac = (i + 0.5) / 220.0;
-        dist = max_r * sqrt(frac) + (rand(tile_seed, i, 159, 0) - 0.5) * 0.7;
-        ang = i * golden + 2.3 + (rand(tile_seed, i, 160, 0) - 0.5) * 0.8;
-        px = cos(ang) * dist;
-        pz = sin(ang) * dist;
-        hn = hex_norm(px, pz, apothem);
-        py = estuary_height(tile_seed, px, pz, edge_mask, apothem);
-        patch = worley(tile_seed + 163, px * 0.34 - 0.9, pz * 0.34 + 2.1);
-        if hn < 0.97 && py >= RIVER_WATER_Y + 0.07 && patch.d1 < 0.60 {
-            yaw = rand(tile_seed, i, 161, 0) * 2.0 * pi;
-            clump = coastal_grass_clump(seed: tile_seed, idx: i, px: 0.0, py: 0.0, pz: 0.0, yaw: yaw);
-            place(model: clump, on: ground_frame(px, py, pz, yaw: 0.0, scl: 1.0))
-        } else {
-            combine([])
-        }
-    };
-
-    tussocks = range(0, 45) |>> fn(i: int) -> Surface {
-        frac = (i + 0.5) / 45.0;
+    tussocks = range(0, 40) |>> fn(i: int) -> Surface {
+        frac = (i + 0.5) / 40.0;
         dist = max_r * sqrt(frac) + (rand(tile_seed, i, 220, 0) - 0.5) * 0.7;
         ang = i * golden + 1.1 + (rand(tile_seed, i, 221, 0) - 0.5) * 0.7;
         px = cos(ang) * dist;
         pz = sin(ang) * dist;
         hn = hex_norm(px, pz, apothem);
-        py = estuary_height(tile_seed, px, pz, edge_mask, apothem);
-        if hn < 0.97 && py >= GROUND_Y - 0.05 {
+        py = bob_height(tile_seed, px, pz, s0, s1, s2, s3, s4, s5, apothem);
+        if hn < 0.97 && py >= 0.27 {
             yaw = rand(tile_seed, i, 222, 0) * 2.0 * pi;
             tus = tussock_savanna(seed: tile_seed, idx: i);
             place(model: tus, on: ground_frame(px, py, pz, yaw: yaw, scl: 0.72))
@@ -1194,42 +504,5 @@ fn build_estuary_tile(seed: int, edge_mask: int) -> Surface {
         }
     };
 
-    arthro = range(0, 110) |>> fn(i: int) -> Surface {
-        frac = (i + 0.5) / 110.0;
-        dist = max_r * sqrt(frac) + (rand(tile_seed, i, 129, 0) - 0.5) * 0.75;
-        ang = i * golden + 0.4 + (rand(tile_seed, i, 130, 0) - 0.5) * 0.7;
-        px = cos(ang) * dist;
-        pz = sin(ang) * dist;
-        hn = hex_norm(px, pz, apothem);
-        py = estuary_height(tile_seed, px, pz, edge_mask, apothem);
-        patch = worley(tile_seed + 133, px * 0.30 + 0.7, pz * 0.30 - 1.1);
-        if hn < 0.97 && py >= GROUND_Y - 0.06 && patch.d1 < 0.52 {
-            yaw = rand(tile_seed, i, 131, 0) * 2.0 * pi;
-            bush = arthrocnemum_bush(seed: tile_seed, idx: i, px: 0.0, py: 0.0, pz: 0.0, yaw: yaw);
-            place(model: bush, on: ground_frame(px, py, pz, yaw: 0.0, scl: 0.9))
-        } else {
-            combine([])
-        }
-    };
-
-    trees = range(0, 20) |>> fn(i: int) -> Surface {
-        frac = (i + 0.5) / 20.0;
-        dist = max_r * sqrt(frac) + (rand(tile_seed, i, 231, 0) - 0.5) * 0.7;
-        ang = i * golden + 0.7 + (rand(tile_seed, i, 232, 0) - 0.5) * 0.7;
-        px = cos(ang) * dist;
-        pz = sin(ang) * dist;
-        hn = hex_norm(px, pz, apothem);
-        py = estuary_height(tile_seed, px, pz, edge_mask, apothem);
-        asym = river_asym(px, pz, edge_mask, apothem);
-        patch = worley(tile_seed + 211, px * 0.20 + 3.1, pz * 0.20 - 1.7);
-        if hn < 0.97 && py >= RIVER_WATER_Y + 0.04 && py <= GROUND_Y + 0.04 && asym <= -0.22 && patch.d1 < 0.50 {
-            yaw = rand(tile_seed, i, 233, 0) * 2.0 * pi;
-            tree = river_riparian_tree(seed: tile_seed, idx: i);
-            place(model: tree, on: ground_frame(px, py, pz, yaw: yaw, scl: 0.8 + rand(tile_seed, i, 234, 0) * 0.3))
-        } else {
-            combine([])
-        }
-    };
-
-    combine([ground, water, combine(pebbles), combine(grass), combine(tussocks), combine(arthro), combine(trees)])
+    combine([ground, water, combine(grass), combine(arthro), combine(tussocks)])
 }

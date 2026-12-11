@@ -1,3 +1,0 @@
-#!/usr/bin/env -S ulam ../dualblob/common.ulam common.ulam estuary_01_straight.ulam
-// Estuary 1: Straight Approach (E-W edges {0, 3})
-fn main(seed: int) -> Surface = build_estuary_tile(seed: seed, edge_mask: 9);

@@ -1,0 +1,3 @@
+#!/usr/bin/env -S ulam ../dualblob/common.ulam common.ulam bab_10.ulam
+// Bab-el-Mandeb archetype 10: spec edges F0..F5 = LLMMMM (engine order e0..e5 = LMMMML).
+fn main(seed: int) -> Surface = build_bab_tile(seed: seed, s0: 0, s1: 2, s2: 2, s3: 2, s4: 2, s5: 0);
