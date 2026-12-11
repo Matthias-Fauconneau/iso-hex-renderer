@@ -341,13 +341,14 @@ impl App {
 				proj_rect_b: rect_b,
 				proj_height_ids: [tex_a_height, tex_b_height],
 				proj_shadow_ids: [tex_a_shadow, tex_b_shadow],
+				height_scale: renderer.height_scale_for(c.variant_index),
 				decal_slice: c.decal_slice,
 			});
 		}
 		Ok(mesh_cells)
 	}
 
-	pub(super) fn make_shadow_caster(caster_pos: [f32; 3], caster_height: f32, caster_tex_id: u32, sun_meta: &TileMeta, yaw_radians: f32, sin_sun_elev: f32) -> ShadowCasterInstance {
+	pub(super) fn make_shadow_caster(caster_pos: [f32; 3], caster_height: f32, caster_tex_id: u32, sun_meta: &TileMeta, yaw_radians: f32, sin_sun_elev: f32, height_scale: f32) -> ShadowCasterInstance {
 		let sun_base_res = sun_meta.base_resolution.max(1) as f32;
 		let sun_world_scale = 3f32.sqrt() / sun_base_res;
 		// Sun-view vertical axis is foreshortened by sin(sun_elev); unscale to world Z on Y=0.
@@ -360,6 +361,7 @@ impl App {
 			caster_tex_id,
 			receiver_h_tex_id: u32::MAX,
 			yaw_radians,
+			height_scale,
 		}
 	}
 
@@ -373,7 +375,8 @@ impl App {
 			let wz = wx0 * sin_v + wz0 * cos_v;
 			let sun_rel = cell.yaw_index % 6;
 			let (caster_tex_id, sun_meta) = renderer.ensure_sun_caster(context, commands, cell.variant_index, sun_rel)?;
-			casters.push(Self::make_shadow_caster([wx, cell.world_pos[1], wz], cell.caster_height, caster_tex_id, &sun_meta, view_angle, sin_sun_elev));
+			let height_scale = renderer.height_scale_for(cell.variant_index);
+			casters.push(Self::make_shadow_caster([wx, cell.world_pos[1], wz], cell.caster_height, caster_tex_id, &sun_meta, view_angle, sin_sun_elev, height_scale));
 		}
 		Ok(casters)
 	}

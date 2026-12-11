@@ -20,7 +20,7 @@ struct ScatterUniforms {
     has_impostor_depth: u32,
     shadow_flags: u32,
     caster_rot_sin_cos: vec2<f32>,
-    height_scale: f32,
+    height_scale: f32,             // Global normalization for the shadow buffer's encoded caster height
     tex_lod: f32,
     view_sin_cos: vec2<f32>,
     biome_map_tex_id: u32,
@@ -41,9 +41,9 @@ struct ScatterTile {
     prefix_end: u32,
     variant_yaw: u32,
     biome_mask_id: u32,
+    height_scale: f32,
     _pad_biome0: u32,
     _pad_biome1: u32,
-    _pad_biome2: u32,
 };
 
 @group(0) @binding(0) var<uniform> u: ScatterUniforms;
@@ -113,7 +113,7 @@ fn project_texel(gid: vec3<u32>) -> ProjectedTexel {
     );
 
     let h_raw = textureSampleLevel(textures[tile.tex_ids.z], linear_sampler, uv, mip_f).r;
-    let local_y = h_raw * u.height_scale;
+    let local_y = h_raw * tile.height_scale;
 
     // Local screen offset from tile center in the baked sprite
     let local_px = (uv - 0.5) * tile.sprite_size + tile.center_offset;

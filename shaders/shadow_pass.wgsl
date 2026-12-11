@@ -4,7 +4,7 @@ struct Uniforms {
     world_to_shadow_uv: vec4<f32>, // xy = scale, zw = offset to map world XZ -> [0, 1] shadow buffer
     sun_dir: vec3<f32>,            // Normalized direction TOWARD the sun
     penumbra_scale: f32,           // Softness multiplier based on caster-receiver height gap
-    height_scale: f32,
+    height_scale: f32,             // Global normalization for the shadow buffer's encoded caster height
     _pad0: f32,
     _pad1: f32,
     _pad2: f32,
@@ -24,6 +24,7 @@ struct VertexInput {
     @location(5) caster_tex_id: u32,      // Bindless index for sun_caster.ktx2 (R=coverage, G=sun_world_y)
     @location(6) receiver_h_tex_id: u32,  // Bindless index for ground/tile height.ktx2 (or 0xFFFFFFFF if flat)
     @location(7) yaw_radians: f32,        // Tile rotation around Y-axis
+    @location(8) height_scale: f32,       // Per-tile world-Y headroom for height/caster textures
 };
 
 struct VertexOutput {
@@ -36,6 +37,7 @@ struct VertexOutput {
     @location(5) @interpolate(flat) receiver_h_tex_id: u32,
     @location(6) yaw_radians: f32,
     @location(7) @interpolate(flat) quad_size: vec2<f32>,
+    @location(8) @interpolate(flat) height_scale: f32,
 };
 
 @vertex
@@ -68,6 +70,7 @@ fn vertex(in: VertexInput) -> VertexOutput {
     out.receiver_h_tex_id = in.receiver_h_tex_id;
     out.yaw_radians = in.yaw_radians;
     out.quad_size = in.quad_size;
+    out.height_scale = in.height_scale;
 
     return out;
 }
@@ -93,12 +96,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec2<f32> {
     // 1. Sample Sun-View Caster BC5 (R = precomputed supersampled coverage, G = dilated sun-view world Y)
     let caster_sample = textureSample(textures[in.caster_tex_id], linear_sampler, rot_uv);
     let coverage = caster_sample.r;
-    let caster_top_y = in.caster_base_y + caster_sample.g * u.height_scale;
+    let caster_top_y = in.caster_base_y + caster_sample.g * in.height_scale;
 
     // 2. Sample Receiver World Y (0.0 if flat ground plane)
     var receiver_y = 0.0;
     if (in.receiver_h_tex_id != 0xFFFFFFFFu) {
-        receiver_y = textureSample(textures[in.receiver_h_tex_id], linear_sampler, in.uv).r * u.height_scale;
+        receiver_y = textureSample(textures[in.receiver_h_tex_id], linear_sampler, in.uv).r * in.height_scale;
     }
 
     // 3. Height comparison: shadow only lands if caster is higher than receiver

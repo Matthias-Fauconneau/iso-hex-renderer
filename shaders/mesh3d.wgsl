@@ -10,7 +10,7 @@ struct Mesh3dUniforms {
     sky_ambient: vec3<f32>,
     glb_to_world: f32,
     ground_ambient: vec3<f32>,
-    height_scale: f32,
+    height_scale: f32,             // Global normalization for the shadow buffer's encoded caster height
     world_to_shadow_uv: vec4<f32>,
     sun_view: vec3<f32>,
     use_caster_shadow: u32,
@@ -71,6 +71,7 @@ struct VertexInput {
     @location(11) mat_id: u32,
     @location(12) biome_weight: f32,
     @location(13) decal_slice: u32,
+    @location(14) inst_height_scale: f32,
 };
 
 struct VertexOutput {
@@ -89,6 +90,7 @@ struct VertexOutput {
     @location(11) @interpolate(flat) mat_id: u32,
     @location(12) biome_weight: f32,
     @location(13) @interpolate(flat) decal_slice: u32,
+    @location(14) @interpolate(flat) inst_height_scale: f32,
 };
 
 fn rotate_y(v: vec3<f32>, cos_yaw: f32, sin_yaw: f32) -> vec3<f32> {
@@ -134,6 +136,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.mat_id = in.mat_id;
     out.biome_weight = in.biome_weight;
     out.decal_slice = in.decal_slice;
+    out.inst_height_scale = in.inst_height_scale;
     return out;
 }
 
@@ -243,6 +246,7 @@ fn vs_shadow(in: VertexInput) -> VertexOutput {
     out.mat_id = in.mat_id;
     out.biome_weight = in.biome_weight;
     out.decal_slice = in.decal_slice;
+    out.inst_height_scale = in.inst_height_scale;
     return out;
 }
 
@@ -337,7 +341,7 @@ fn shade_main(in: VertexOutput, is_front: bool) -> vec4<f32> {
             if (in_a && t_a > 0.0) {
                 let samp_a = textureSampleLevel(proj_textures[in.proj_tex_ids.x], proj_sampler, uv_a, 0.0);
                 if (samp_a.a >= 0.5) {
-                    let h_a = textureSampleLevel(proj_textures[in.proj_height_ids.x], proj_sampler, uv_a, 0.0).r * u.height_scale;
+                    let h_a = textureSampleLevel(proj_textures[in.proj_height_ids.x], proj_sampler, uv_a, 0.0).r * in.inst_height_scale;
                     if (abs(h_a - in.local_world_pos.y) <= 0.06) {
                         proj_sum = proj_sum + samp_a.rgb * w_a;
                         if (u.lighting_mode >= 2u) {
@@ -350,7 +354,7 @@ fn shade_main(in: VertexOutput, is_front: bool) -> vec4<f32> {
             if (in_b && t_b > 0.0) {
                 let samp_b = textureSampleLevel(proj_textures[in.proj_tex_ids.y], proj_sampler, uv_b, 0.0);
                 if (samp_b.a >= 0.5) {
-                    let h_b = textureSampleLevel(proj_textures[in.proj_height_ids.y], proj_sampler, uv_b, 0.0).r * u.height_scale;
+                    let h_b = textureSampleLevel(proj_textures[in.proj_height_ids.y], proj_sampler, uv_b, 0.0).r * in.inst_height_scale;
                     if (abs(h_b - in.local_world_pos.y) <= 0.06) {
                         proj_sum = proj_sum + samp_b.rgb * w_b;
                         if (u.lighting_mode >= 2u) {

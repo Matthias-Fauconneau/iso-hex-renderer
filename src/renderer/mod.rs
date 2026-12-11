@@ -109,6 +109,8 @@ pub struct ShadowCasterInstance {
 	pub receiver_h_tex_id: u32,
 	#[format(R32_SFLOAT)]
 	pub yaw_radians: f32,
+	#[format(R32_SFLOAT)]
+	pub height_scale: f32,
 }
 
 #[repr(C)]
@@ -134,6 +136,8 @@ pub struct HexTileInstance {
 	pub biome_mask_tex_id: u32,
 	#[format(R32_UINT)]
 	pub decal_slice: u32,
+	#[format(R32_SFLOAT)]
+	pub height_scale: f32,
 }
 
 #[repr(C)]
@@ -142,6 +146,7 @@ pub struct ShadowUniforms {
 	pub world_to_shadow_uv: [f32; 4],
 	pub sun_dir: [f32; 3],
 	pub penumbra_scale: f32,
+	/// Global normalization for the shadow buffer's encoded caster height.
 	pub height_scale: f32,
 	pub _pad: [f32; 3],
 }
@@ -162,6 +167,7 @@ pub struct HexTileUniforms {
 	pub _pad0: u32,
 	pub px_per_world: f32,
 	pub sin_pitch: f32,
+	/// Global normalization for the shadow buffer's encoded caster height.
 	pub height_scale: f32,
 	pub cos_pitch: f32,
 	pub view_sin_cos: [f32; 2],
@@ -192,6 +198,7 @@ pub struct ScatterUniforms {
 	pub has_impostor_depth: u32,
 	pub shadow_flags: u32,
 	pub caster_rot_sin_cos: [f32; 2],
+	/// Global normalization for the shadow buffer's encoded caster height.
 	pub height_scale: f32,
 	pub tex_lod: f32,
 	pub view_sin_cos: [f32; 2],
@@ -215,7 +222,8 @@ pub struct ScatterTile {
 	pub prefix_end: u32,
 	pub variant_yaw: u32,
 	pub biome_mask_id: u32,
-	pub _pad_biome: [u32; 3],
+	pub height_scale: f32,
+	pub _pad_biome: [u32; 2],
 }
 
 #[repr(C)]
@@ -641,6 +649,7 @@ pub struct HexRenderer {
 	pub sun_elev: f32,
 	pub debug_sun_elev: f32,
 	pub height_scale: f32,
+	height_scales: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1011,7 +1020,7 @@ impl HexRenderer {
 		let mut pitch = None;
 		let mut sun_elev: Option<f32> = None;
 		let mut debug_sun_elev: Option<f32> = None;
-		let mut height_scale: Option<f32> = None;
+		let mut height_scales = Vec::with_capacity(TILE_VARIANT_DIRS.len());
 
 		for dir_name in TILE_VARIANT_DIRS {
 			let asset_dir = asset_root.join(dir_name);
@@ -1038,17 +1047,15 @@ impl HexRenderer {
 			let hs_str = std::fs::read_to_string(&hs_path).map_err(|e| format!("Failed to read {}: {e}", hs_path.display()))?;
 			let hs = hs_str.trim().parse::<f32>().map_err(|e| format!("Failed to parse {}: {e}", hs_path.display()))?;
 			assert!(hs > 0. && hs.is_finite(), "Invalid height_scale in {}: {hs}", hs_path.display());
-			if let Some(expected) = height_scale {
-				assert!((hs - expected).abs() < 1e-4, "Mismatched height_scale in {}: {hs} vs {expected}", hs_path.display(),);
-			} else {
-				height_scale = Some(hs);
-			}
+			height_scales.push(hs);
 		}
 
 		let pitch = pitch.ok_or("No tile variants configured")?;
 		let sun_elev = sun_elev.ok_or("No tile variants configured")?;
 		let debug_sun_elev = debug_sun_elev.unwrap_or(sun_elev);
-		let height_scale = height_scale.ok_or("No tile variants configured")?;
+		// The shared shadow buffer stores caster heights normalized by a single
+		// global scale, while each variant's height textures use their own scale.
+		let height_scale = height_scales.iter().copied().reduce(f32::max).ok_or("No tile variants configured")?;
 
 		let dummy_depth_img = Image::new(
 			&context.memory_allocator,
@@ -1119,6 +1126,7 @@ impl HexRenderer {
 			sun_elev,
 			debug_sun_elev,
 			height_scale,
+			height_scales,
 		})
 	}
 
@@ -1569,6 +1577,8 @@ impl HexRenderer {
 	}
 
 	pub fn water_plane(&self, variant_index: usize) -> Option<[f32; 7]> { self.water_planes.get(variant_index).copied().flatten() }
+
+	pub fn height_scale_for(&self, variant_index: usize) -> f32 { self.height_scales.get(variant_index).copied().unwrap_or(self.height_scale) }
 
 	pub fn align_y_offset(&self) -> f32 { self.align_y_offset }
 

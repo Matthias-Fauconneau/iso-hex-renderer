@@ -14,7 +14,7 @@ struct Uniforms {
     _pad0: u32,
     px_per_world: f32,
     sin_pitch: f32,
-    height_scale: f32,
+    height_scale: f32,             // Global normalization for the shadow buffer's encoded caster height
     cos_pitch: f32,
     view_sin_cos: vec2<f32>,
     biome_map_tex_id: u32,
@@ -51,6 +51,7 @@ struct VertexInput {
     @location(8) shadow_tex_id: u32,       // Bindless index for _shadow.ktx2 (BC4, 1=lit, 0=shadow)
     @location(9) biome_mask_tex_id: u32,   // Bindless index for _biome_mask.ktx2 (BC4)
     @location(10) decal_slice: u32,        // Packed (offset | (count << 24)) into decal_indices
+    @location(11) height_scale: f32,       // Per-tile height_scale for _height.ktx2
 };
 
 struct VertexOutput {
@@ -65,6 +66,7 @@ struct VertexOutput {
     @location(7) rel_px: vec2<f32>,
     @location(8) @interpolate(flat) biome_mask_tex_id: u32,
     @location(9) @interpolate(flat) decal_slice: u32,
+    @location(10) @interpolate(flat) height_scale: f32,
 };
 
 @vertex
@@ -92,6 +94,7 @@ fn vertex(in: VertexInput) -> VertexOutput {
     out.rel_px = sprite_world_px - tile_origin_px;
     out.biome_mask_tex_id = in.biome_mask_tex_id;
     out.decal_slice = in.decal_slice;
+    out.height_scale = in.height_scale;
 
     return out;
 }
@@ -198,7 +201,7 @@ fn shade_subpixel(
 ) -> vec4<f32> {
     // 1. Sample Albedo (BC7 sRGB -> hardware automatically decodes to linear RGB) & Biome Mask
     let raw_albedo = textureSample(textures[in.albedo_tex_id], linear_sampler, uv);
-    let local_y = textureSampleLevel(textures[in.height_tex_id], linear_sampler, uv, 0.0).r * u.height_scale;
+    let local_y = textureSampleLevel(textures[in.height_tex_id], linear_sampler, uv, 0.0).r * in.height_scale;
     let dx_view = in.rel_px.x / max(u.px_per_world, 1e-4);
     let dz_view = (in.rel_px.y + local_y * u.y_scale) / (max(u.px_per_world, 1e-4) * max(u.sin_pitch, 1e-4));
     let view_xz = in.world_base.xz + vec2<f32>(dx_view, dz_view);
@@ -288,7 +291,7 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
         color.a = 1.0;
     }
 
-    let local_y = textureSampleLevel(textures[in.height_tex_id], linear_sampler, in.uv, 0.0).r * u.height_scale;
+    let local_y = textureSampleLevel(textures[in.height_tex_id], linear_sampler, in.uv, 0.0).r * in.height_scale;
     var pixel_world_y = in.world_base.y + local_y;
     if (!is_feature && abs(in.world_base.y) < 0.001 && pixel_world_y < WATER_LEVEL) {
         let dx_view = in.rel_px.x / max(u.px_per_world, 1e-4);

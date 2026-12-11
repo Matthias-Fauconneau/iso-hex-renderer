@@ -365,7 +365,7 @@ impl App {
 
 			if need_scatter_casters {
 				let (caster_tex_id, sun_meta) = self.renderer.ensure_sun_caster(context, commands, cell.variant_index, sun_rel)?;
-				shadow_casters.push(Self::make_shadow_caster(view_world_pos, cell.caster_height, caster_tex_id, &sun_meta, frame.view_angle, self.sun_dir[1]));
+				shadow_casters.push(Self::make_shadow_caster(view_world_pos, cell.caster_height, caster_tex_id, &sun_meta, frame.view_angle, self.sun_dir[1], self.renderer.height_scale_for(cell.variant_index)));
 			}
 
 			if use_a {
@@ -388,7 +388,8 @@ impl App {
 						prefix_end: 0,
 						variant_yaw: ((cell.variant_index as u32) << 8) | (yaw_a as u32),
 						biome_mask_id: tex_a.biome_mask_id,
-						_pad_biome: [0, 0, 0],
+						height_scale: self.renderer.height_scale_for(cell.variant_index),
+						_pad_biome: [0, 0],
 					});
 				}
 			}
@@ -413,7 +414,8 @@ impl App {
 						prefix_end: 0,
 						variant_yaw: ((cell.variant_index as u32) << 8) | (yaw_b as u32),
 						biome_mask_id: tex_b.biome_mask_id,
-						_pad_biome: [0, 0, 0],
+						height_scale: self.renderer.height_scale_for(cell.variant_index),
+						_pad_biome: [0, 0],
 					});
 				}
 			}
@@ -511,7 +513,7 @@ impl App {
 			let tex = self.renderer.ensure_sprite_textures(context, commands, cell.variant_index, (cell.yaw_index + frame.yaw_a_idx) % 6, sun_rel)?;
 
 			let yaw_radians = (cell.yaw_index as f32) * FRAC_PI_3 + frame.view_angle;
-			shadow_casters.push(Self::make_shadow_caster(view_world_pos, cell.caster_height, caster_tex_id, &sun_meta, frame.view_angle, self.sun_dir[1]));
+			shadow_casters.push(Self::make_shadow_caster(view_world_pos, cell.caster_height, caster_tex_id, &sun_meta, frame.view_angle, self.sun_dir[1], self.renderer.height_scale_for(cell.variant_index)));
 
 			let meta_scale = frame.tile_px / tex.meta.base_resolution.max(1) as f32;
 			let sprite_w = tex.meta.width as f32 * meta_scale;
@@ -530,6 +532,7 @@ impl App {
 				shadow_tex_id: tex.shadow_id,
 				biome_mask_tex_id: tex.biome_mask_id,
 				decal_slice: cell.decal_slice | if cell.variant_index >= FEATURE_VARIANT_START { 0x8000_0000 } else { 0 },
+				height_scale: self.renderer.height_scale_for(cell.variant_index),
 			});
 		}
 

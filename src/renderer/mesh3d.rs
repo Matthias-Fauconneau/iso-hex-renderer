@@ -68,6 +68,8 @@ pub struct Mesh3dInstance {
 	pub proj_height_ids: [u32; 2],
 	#[format(R32G32_UINT)]
 	pub proj_shadow_ids: [u32; 2],
+	#[format(R32_SFLOAT)]
+	pub inst_height_scale: f32,
 	#[format(R32_UINT)]
 	pub decal_slice: u32,
 }
@@ -130,6 +132,7 @@ pub struct Mesh3dCell {
 	pub proj_rect_b: [f32; 4],
 	pub proj_height_ids: [u32; 2],
 	pub proj_shadow_ids: [u32; 2],
+	pub height_scale: f32,
 	pub decal_slice: u32,
 }
 
@@ -767,6 +770,7 @@ impl Mesh3dRenderer {
 				proj_rect_b: cell.proj_rect_b,
 				proj_height_ids: cell.proj_height_ids,
 				proj_shadow_ids: cell.proj_shadow_ids,
+				inst_height_scale: cell.height_scale,
 				decal_slice: cell.decal_slice | if cell.variant_index >= super::FEATURE_VARIANT_START { 0x8000_0000 } else { 0 },
 			}));
 			total += 1;
@@ -1089,6 +1093,7 @@ mod tests {
 			proj_rect_b: [0.; 4],
 			proj_height_ids: [0, 0],
 			proj_shadow_ids: [0, 0],
+			height_scale: 1.,
 			decal_slice: 0,
 		};
 		let loaded = [false, true, false, false];
