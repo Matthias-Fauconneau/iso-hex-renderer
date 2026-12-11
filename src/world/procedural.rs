@@ -593,7 +593,7 @@ fn river_mouth_height(seed: u64, x: f64, z: f64, water_mask: u8, vert_mask: u8, 
 	let channel_protect = smoothstep_f64(0.6, 1.8, d_river);
 	let (mud_d1, _) = ulam_worley_2d(seed + 61, (x * 0.55 + 4.0) as f32, (z * 0.55 - 2.0) as f32);
 	let plateau_y = wy + 0.045 - 0.055 * smoothstep_f64(0.55, 0.75, mud_d1 as f64);
-	let blend = mud_zone * (1. - rim_t) * coast_side * channel_protect * 0.85;
+	let blend = mud_zone * (1. - rim_t) * coast_side * channel_protect * river_lock * 0.85;
 	lerp(y_combined, plateau_y, blend)
 }
 
@@ -703,7 +703,7 @@ fn estuary_height_mirror(seed: u64, x: f64, z: f64, edge_mask: u8, apothem: f64)
 	let channel_protect = smoothstep_f64(0.6, 1.8, d_eff);
 	let (mud_d1, _) = ulam_worley_2d(seed + 61, (x * 0.55 + 4.0) as f32, (z * 0.55 - 2.0) as f32);
 	let plateau_y = wy + 0.045 - 0.055 * smoothstep_f64(0.55, 0.75, mud_d1 as f64);
-	let blend = mud_zone * (1. - rim_t) * channel_protect * 0.85;
+	let blend = mud_zone * (1. - rim_t) * channel_protect * inactive_lock * 0.85;
 	(lerp(y0, plateau_y, blend), asym)
 }
 
@@ -1281,12 +1281,12 @@ impl ProceduralWorld {
 				}
 
 				if tree.len() >= MIN_RIVER_TILES {
-					// Mark up to two degree-2 tiles upstream of the mouth as
+					// Mark up to three degree-2 tiles upstream of the mouth as
 					// estuary approach tiles (wide mudflat channel).
 					{
 						let mut cur = (mouth.0 + HEX_DIRS[inland_dir].0, mouth.1 + HEX_DIRS[inland_dir].1);
 						let mut from_dir = (inland_dir + 3) % 6;
-						for _ in 0..2 {
+						for _ in 0..3 {
 							let Some(&mask) = tree.get(&cur) else { break };
 							if river_bit_count(mask) != 2 {
 								break;
