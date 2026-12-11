@@ -734,8 +734,13 @@ fn mud_coast_dist_mirror(x: f64, z: f64, water_mask: u8, vert_mask: u8, apothem:
 }
 
 /// Mirror of `mud_shoulder_height` in `assets/river/common.ulam`.
-fn mud_shoulder_height_mirror(seed: u64, x: f64, z: f64, mud_mask: u8, apothem: f64) -> f64 {
+fn mud_shoulder_height_mirror(seed: u64, x: f64, z: f64, mud_mask: u8, style: u8, apothem: f64) -> f64 {
 	let base = dual_blob_height(seed, x, z, 0, 0, apothem);
+	let (dep_out0, dep_out1, dip) = match style {
+		1 => (2.1, 3.5, 0.050),
+		2 => (3.1, 4.9, 0.015),
+		_ => (2.6, 4.2, 0.030),
+	};
 	let mut dep = 0f64;
 	for e in 0..6 {
 		if (mud_mask >> e) & 1 != 0 {
@@ -743,12 +748,12 @@ fn mud_shoulder_height_mirror(seed: u64, x: f64, z: f64, mud_mask: u8, apothem: 
 			let (tx, tz) = (-nz, nx);
 			let d_in = apothem - (x * nx + z * nz);
 			let u = x * tx + z * tz;
-			let w = mud_edge_along(u) * (1. - smoothstep_f64(2.6, 4.2, d_in));
+			let w = mud_edge_along(u) * (1. - smoothstep_f64(dep_out0, dep_out1, d_in));
 			dep = dep.max(w);
 		}
 	}
 	let (mud_d1, _) = ulam_worley_2d(seed + 61, (x * 0.55 + 4.0) as f32, (z * 0.55 - 2.0) as f32);
-	let plateau_y = GLB_MUD_RIM_PLATEAU - 0.030 * smoothstep_f64(0.40, 0.90, mud_d1 as f64) * (1. - mud_rim_w_mirror(x, z, mud_mask, apothem));
+	let plateau_y = GLB_MUD_RIM_PLATEAU - dip * smoothstep_f64(0.40, 0.90, mud_d1 as f64) * (1. - mud_rim_w_mirror(x, z, mud_mask, apothem));
 	lerp(base, plateau_y, dep)
 }
 
@@ -1483,18 +1488,27 @@ impl ProceduralWorld {
 				let lvl = self.relief_level(q, r);
 				if lvl == 0 {
 					// Mud-shoulder tile: land hexes adjacent to estuary/mouth
-					// tiles share the codesigned mudflat rim profile.
-					let mut shoulder_mask = 0u8;
-					for (dir, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
-						let nc = (q + dq, r + dr);
-						if self.estuary_tiles.contains(&nc) || self.mouth_tiles.contains(&nc) {
-							shoulder_mask |= 1 << dir;
+					// tiles share the codesigned mudflat rim profile. Not
+					// applied everywhere: a low-frequency world patch field
+					// gates shoulder reaches so swales appear in stretches
+					// (outside patches the dry land rim is a small accepted
+					// step against the mud rim).
+					let (wx, wz) = hex_center_f64(q, r);
+					let patch01 = (fbm2(wx * 0.035 + 5.1, wz * 0.035 - 2.7, self.params.seed ^ 0x5348_4F55, 3) * 0.5 + 0.5).clamp(0., 1.);
+					if patch01 >= 0.40 {
+						let mut shoulder_mask = 0u8;
+						for (dir, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
+							let nc = (q + dq, r + dr);
+							if self.estuary_tiles.contains(&nc) || self.mouth_tiles.contains(&nc) {
+								shoulder_mask |= 1 << dir;
+							}
 						}
-					}
-					if shoulder_mask != 0 {
-						if let Some(res) = resolve_shoulder_variant(shoulder_mask) {
-							self.resolved_tiles.insert((q, r), res);
-							return res;
+						if shoulder_mask != 0 {
+							let style_roll = ((h >> 16) % 100) as u8;
+							if let Some(res) = resolve_shoulder_variant(shoulder_mask, style_roll) {
+								self.resolved_tiles.insert((q, r), res);
+								return res;
+							}
 						}
 					}
 				}
@@ -1606,7 +1620,7 @@ impl ProceduralWorld {
 	/// clump survival probability) before density thinning. Shared by the
 	/// standard coastal pass and the boosted river/mouth mud-bank pass so
 	/// both use one global candidate grid (spacing stays consistent).
-	fn mangrove_candidate_raw(&self, gx: i32, gz: i32) -> (f64, f64, u64, f64, f64) {
+	fn mangrove_candidate_raw(&self, gx: i32, gz: i32) -> (f64, f64, u64, f64, f64, f64) {
 		let p = &self.params;
 		let h = hash_2d(gx, gz, p.seed ^ 0x4D4E_4752);
 		let jx = ((h & 0xFFFF_FFFF) as f64) / 4_294_967_296.;
@@ -1624,7 +1638,7 @@ impl ProceduralWorld {
 		let h2 = splitmix64(h ^ 0x9E37_79B9_7F4A_7C15);
 		let u_thin = ((h2 & 0xFFFF_FFFF) as f64) / 4_294_967_296.;
 		let prio = splitmix64(h2);
-		(wx, wz, prio, u_thin, survival_prob)
+		(wx, wz, prio, u_thin, survival_prob, t)
 	}
 
 	fn valid_ground_cover_candidate(&mut self, gx: i32, gz: i32) -> Option<(f64, f64, u64, ())> {
@@ -1680,15 +1694,15 @@ impl ProceduralWorld {
 	}
 
 	fn shoulder_surface_glb_y(&self, q: i32, r: i32, variant_index: usize, yaw_index: usize, wx: f64, wz: f64) -> f64 {
-		let mud_mask = CANONICAL_SHOULDER_SPECS[variant_index - SHOULDER_VARIANT_START].1;
-		// 47 is ulam's default `seed`; shoulder tile_seed = seed + mask*193 + 701.
-		let tile_seed = 47 + mud_mask as u64 * 193 + 701;
+		let (_, mud_mask, style) = CANONICAL_SHOULDER_SPECS[variant_index - SHOULDER_VARIANT_START];
+		// 47 is ulam's default `seed`; shoulder tile_seed = seed + mask*193 + 701 + style*791.
+		let tile_seed = 47 + mud_mask as u64 * 193 + 701 + style as u64 * 791;
 		let (lx, lz) = tile_local_glb(q, r, yaw_index, wx, wz);
-		mud_shoulder_height_mirror(tile_seed, lx, lz, mud_mask, GLB_APOTHEM)
+		mud_shoulder_height_mirror(tile_seed, lx, lz, mud_mask, style, GLB_APOTHEM)
 	}
 
 	fn valid_mangrove_candidate(&mut self, gx: i32, gz: i32) -> Option<(f64, f64, u64, f64)> {
-		let (wx, wz, prio, u_thin, survival) = self.mangrove_candidate_raw(gx, gz);
+		let (wx, wz, prio, u_thin, survival, clump_t) = self.mangrove_candidate_raw(gx, gz);
 		let (nq, nr) = world_to_nearest_hex(wx, wz);
 		let (variant_index, yaw_index) = self.resolve_tile(nq, nr);
 		// Coastal dual-blob shores keep the standard density/height window.
@@ -1725,7 +1739,16 @@ impl ProceduralWorld {
 		if py_glb < min_h || py_glb > max_h {
 			return None;
 		}
-		if u_thin >= (survival * boost).min(1.0) {
+		// Concentrated stands (reference): river-inlet mangroves cluster
+		// in macro-clump patches instead of lining every bank; coastal
+		// stands get a milder gate. Avoids boost saturation washing out
+		// the clump field.
+		let clustered = if (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) {
+			0.45 + 0.55 * smoothstep_f64(0.40, 0.70, clump_t)
+		} else {
+			0.10 + 0.90 * smoothstep_f64(0.50, 0.80, clump_t)
+		};
+		if u_thin >= (survival * boost * clustered).min(1.0) {
 			return None;
 		}
 		Some((wx, wz, prio, py_glb))

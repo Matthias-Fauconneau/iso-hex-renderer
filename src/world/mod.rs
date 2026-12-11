@@ -262,32 +262,58 @@ pub fn resolve_estuary_variant(river_edge_mask: u8) -> Option<(usize, usize)> {
 /// Canonical `(variant_index, mud_edge_mask)` pairs at yaw = 0 for
 /// mud-shoulder tiles (land hexes adjacent to estuary/mouth tiles;
 /// mud edges share the codesigned mudflat rim profile).
-pub const CANONICAL_SHOULDER_SPECS: [(usize, u8); SHOULDER_VARIANT_COUNT] = [
-	(SHOULDER_VARIANT_START, 1),     // mud_shoulder_01_single (bit0)
-	(SHOULDER_VARIANT_START + 1, 3), // mud_shoulder_02_adjacent_pair (bits0,1)
-	(SHOULDER_VARIANT_START + 2, 9), // mud_shoulder_03_opposite_pair (bits0,3)
-	(SHOULDER_VARIANT_START + 3, 7), // mud_shoulder_04_triple (bits0,1,2)
-	(SHOULDER_VARIANT_START + 4, 21), // mud_shoulder_05_alternating_triple (bits0,2,4)
+pub const CANONICAL_SHOULDER_SPECS: [(usize, u8, u8); SHOULDER_VARIANT_COUNT] = [
+	(SHOULDER_VARIANT_START, 1, 0),     // mud_shoulder_01_single (bit0, style 0)
+	(SHOULDER_VARIANT_START + 1, 3, 0), // mud_shoulder_02_adjacent_pair (bits0,1, style 0)
+	(SHOULDER_VARIANT_START + 2, 9, 0), // mud_shoulder_03_opposite_pair (bits0,3, style 0)
+	(SHOULDER_VARIANT_START + 3, 7, 0), // mud_shoulder_04_triple (bits0,1,2, style 0)
+	(SHOULDER_VARIANT_START + 4, 21, 0), // mud_shoulder_05_alternating_triple (bits0,2,4, style 0)
+	(SHOULDER_VARIANT_START + 5, 1, 1), // mud_shoulder_06_single_b (bit0, style 1)
+	(SHOULDER_VARIANT_START + 6, 1, 2), // mud_shoulder_07_single_c (bit0, style 2)
+	(SHOULDER_VARIANT_START + 7, 3, 1), // mud_shoulder_08_adjacent_pair_b (bits0,1, style 1)
+	(SHOULDER_VARIANT_START + 8, 9, 1), // mud_shoulder_09_opposite_pair_b (bits0,3, style 1)
 ];
 
 /// Resolve a `mud_edge_mask` (edges facing estuary/mouth tiles) to
 /// `(variant_index, yaw_index)`: exact dihedral match first, otherwise
 /// the rotation maximizing covered mud edges (rim profile is canonical
 /// for every edge, so a fallback never breaks seams).
-pub fn resolve_shoulder_variant(mud_edge_mask: u8) -> Option<(usize, usize)> {
+pub fn resolve_shoulder_variant(mud_edge_mask: u8, style_roll: u8) -> Option<(usize, usize)> {
 	let m_target = mud_edge_mask & 0b11_1111;
 	if m_target == 0 {
 		return None;
 	}
-	for &(variant_index, m_canon) in &CANONICAL_SHOULDER_SPECS {
-		for yaw_index in 0..6 {
-			if rot6_left(m_canon, yaw_index) == m_target {
-				return Some((variant_index, yaw_index));
+	// Exact dihedral matches grouped by style; pick by roll so repeated
+	// reaches mix swale styles instead of one identical tile.
+	let want_style = if m_target.count_ones() == 1 {
+		if style_roll >= 80 { 2 } else if style_roll >= 45 { 1 } else { 0 }
+	} else if m_target.count_ones() == 2 {
+		if style_roll >= 55 { 1 } else { 0 }
+	} else {
+		0
+	};
+	for pass in 0..3 {
+		for &(variant_index, m_canon, style) in &CANONICAL_SHOULDER_SPECS {
+			if pass == 0 && style != want_style {
+				continue;
+			}
+			if pass == 1 && style != 0 {
+				continue;
+			}
+			for yaw_index in 0..6 {
+				if rot6_left(m_canon, yaw_index) == m_target {
+					return Some((variant_index, yaw_index));
+				}
 			}
 		}
 	}
+	// Fallback: style-0 rotation maximizing covered mud edges (rim
+	// profile is canonical for every edge, so this never breaks seams).
 	let mut best: Option<(usize, usize, u32)> = None;
-	for &(variant_index, m_canon) in &CANONICAL_SHOULDER_SPECS {
+	for &(variant_index, m_canon, style) in &CANONICAL_SHOULDER_SPECS {
+		if style != 0 {
+			continue;
+		}
 		for yaw_index in 0..6 {
 			let covered = (rot6_left(m_canon, yaw_index) & m_target).count_ones();
 			if best.is_none_or(|(_, _, bc)| covered > bc) {
@@ -327,18 +353,18 @@ pub fn resolve_mouth_variant(river_edge_mask: u8, water_edge_mask: u8) -> Option
 
 /// Canonical `(low_edge_mask, low_vert_mask)` pairs at yaw = 0 for `slope_01..slope_12`.
 pub const CANONICAL_SLOPE_SPECS: [(u8, u8); SLOPE_VARIANT_COUNT] = [
-	(7, 39),  // 102: slope_01_half_plane
-	(3, 35),  // 103: slope_02_concave_bay
-	(15, 47), // 99: slope_03_convex_ridge
-	(1, 33),  // 100: slope_04_low_pocket
-	(5, 39),  // 101: slope_05_bend120
-	(36, 54), // 102: slope_06_double_bends
-	(52, 62), // 103: slope_07_bifurcation_left
-	(44, 62), // 99: slope_08_dogleg_right
-	(42, 63), // 100: slope_09_birdsfoot
-	(54, 63), // 101: slope_10_straight_channel
-	(58, 63), // 102: slope_11_dogleg_left
-	(55, 63), // 103: slope_12_high_tongue
+	(7, 39),  // 106: slope_01_half_plane
+	(3, 35),  // 107: slope_02_concave_bay
+	(15, 47), // 107: slope_03_convex_ridge
+	(1, 33),  // 104: slope_04_low_pocket
+	(5, 39),  // 105: slope_05_bend120
+	(36, 54), // 106: slope_06_double_bends
+	(52, 62), // 107: slope_07_bifurcation_left
+	(44, 62), // 107: slope_08_dogleg_right
+	(42, 63), // 104: slope_09_birdsfoot
+	(54, 63), // 105: slope_10_straight_channel
+	(58, 63), // 106: slope_11_dogleg_left
+	(55, 63), // 107: slope_12_high_tongue
 ];
 
 /// Resolve a slope `(low_edge_mask, low_vert_mask)` pair to `(variant_index, yaw_index)`.
