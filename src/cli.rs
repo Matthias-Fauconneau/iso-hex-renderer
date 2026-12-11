@@ -7,6 +7,7 @@ use crate::{modes::{ImpostorShadingMode, LightingMode, RendererMode, Shadow3dMod
 const INTERACTIVE_CONTROLS_HELP: &str = "\
 Interactive controls:
   WASD / Left-drag                  Pan camera
+  Left-click                        Pick tile under cursor (drag to pan instead)
   q / e / Right-drag                Rotate view yaw
   + / - / Scroll                    Zoom
   m                                 Cycle lighting mode

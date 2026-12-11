@@ -13,6 +13,17 @@ use crate::{
 pub const REF_HEIGHT: f32 = 2400.;
 pub const REF_TILE_PX: f32 = 512.;
 const MAX_ZOOM_RATE_PER_SEC: f32 = std::f32::consts::E;
+/// Max pointer travel (window px) between press and release for a left-click
+/// to count as a pick instead of a pan drag.
+const PICK_CLICK_SLOP_PX: f32 = 4.0;
+
+/// True when `position` is within click slop of the press point `start` —
+/// i.e. the press/release pair was an undragged left-click, not a pan drag.
+fn is_undragged_click(start: int2, position: int2) -> bool {
+	let dx = (position.x - start.x) as f32;
+	let dy = (position.y - start.y) as f32;
+	dx * dx + dy * dy <= PICK_CLICK_SLOP_PX * PICK_CLICK_SLOP_PX
+}
 
 /// Caps how quickly `zoom` can change across rapid zoom-in and zoom-out events.
 fn throttle_zoom_factor(factor: f32, last_zoom: &mut Option<Instant>, now: Instant) -> f32 {
@@ -122,6 +133,9 @@ pub struct App {
 	free_yaw: f32,
 	yaw_transition: Option<YawTransition>,
 	dragging: bool,
+	/// Left-button press point; a pick fires on release only when the pointer
+	/// stayed within `PICK_CLICK_SLOP_PX` of it (undragged click).
+	drag_start: Option<int2>,
 	rotating: bool,
 	drag_angle: f32,
 	last_pointer: Option<int2>,
@@ -207,6 +221,7 @@ impl App {
 			free_yaw: drag_angle,
 			yaw_transition: None,
 			dragging: false,
+			drag_start: None,
 			rotating: !is_exact_step && !cfg.renderer_mode.has_free_yaw(),
 			drag_angle,
 			last_pointer: None,
@@ -495,14 +510,23 @@ impl Widget for App {
 				}
 			},
 			Event::Button { position, button: 0, state } => {
-				self.dragging = state != 0;
-				self.last_pointer = if self.dragging || self.rotating { Some(position) } else { None };
 				if state != 0 {
-					let px = [position.x as f32, position.y as f32];
-					if let Some(pick) = self.view_px_to_tile(size.x as f32, size.y as f32, px, 0.) {
-						println!("{}", pick.format_pick(px));
+					self.dragging = true;
+					self.drag_start = Some(position);
+				} else {
+					self.dragging = false;
+					// Pick only on release of an undragged click; a press that
+					// turned into a pan drag must not emit a spurious pick.
+					if let Some(start) = self.drag_start.take() {
+						if is_undragged_click(start, position) {
+							let px = [position.x as f32, position.y as f32];
+							if let Some(pick) = self.view_px_to_tile(size.x as f32, size.y as f32, px, 0.) {
+								println!("{}", pick.format_pick(px));
+							}
+						}
 					}
 				}
+				self.last_pointer = if self.dragging || self.rotating { Some(position) } else { None };
 				Ok(false)
 			},
 			Event::Button { position, button: 1, state } => {
@@ -737,5 +761,18 @@ mod tests {
 		// Slow zoom-out after a long pause is unthrottled.
 		let slow = throttle_zoom_factor(1. / 1.1, &mut last_zoom, zoom_in_start + Duration::from_secs(2));
 		assert!((slow - 1. / 1.1).abs() < 1e-6);
+	}
+
+	#[test]
+	fn pick_fires_only_on_undragged_clicks() {
+		let start = int2 { x: 100, y: 100 };
+		// Stationary click and sub-slop jitter count as clicks.
+		assert!(is_undragged_click(start, int2 { x: 100, y: 100 }));
+		assert!(is_undragged_click(start, int2 { x: 103, y: 102 }));
+		assert!(is_undragged_click(start, int2 { x: 104, y: 100 }));
+		// Diagonal travel beyond the slop radius is a drag, not a click.
+		assert!(!is_undragged_click(start, int2 { x: 103, y: 103 }));
+		assert!(!is_undragged_click(start, int2 { x: 105, y: 100 }));
+		assert!(!is_undragged_click(start, int2 { x: 100, y: 95 }));
 	}
 }
