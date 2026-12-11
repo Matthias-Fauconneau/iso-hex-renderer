@@ -58,6 +58,7 @@ Always use `./scripts/bake.fish <assets/3d/tile.glb>` (which uses `target/releas
 - **Lights (intra-tile shadows)**: 6 world-relative sun directions `0..300` at `sun_elev = 77°` (`90 - 13`, or `45°` for `debug_tile`). Each direction renders a `2048×2048` (`SHADOW_MAP_SIZE`) `D32_SFLOAT` light depth map; `{yaw}_shadow_{sun_rel}.ktx2` (`RenderMode::Shadow`) then renders directly at `fit.width × fit.height` (`512×512` nominal, `ss = 1`) sampling that light depth map (not 2K→512 downscaled).
 - **Sun-caster pass (`--sun-out`)**: `--sun-view 0,<sun_elev>` at `--sun-resolution 1024` across all 6 `sun_rel` tile rotations (`0..5`).
 - **Foliage pass (`--mode foliage`)**: Enabled automatically when `assets/impostors/<tile>.glb` (or `assets/impostors/features/<name>.glb`) exists, passing `--impostor <IMPOSTOR.GLB>`.
+- **Per-variant `height_scale` fit**: `--fit-world-y` derives the world-Y headroom from the model's maximum vertex Y (converted from `.glb` metres to engine units via `sqrt(3) * ortho_scale`) and writes it to `assets/baked/<tile>/height_scale` (`--height-scale-out`), so `height.ktx2` / `sun_caster.ktx2` are encoded with the tallest point just below `1.0` instead of a fixed `2.0`.
 - **Compression & mipmaps**: `--zstd` (Zstandard supercompression), `--mipmap --mipmap-count 7` for view passes:
   - `Albedo`: alpha-weighted 2×2 box RGB in linear space with coverage-preserving alpha scaling (7 mip levels).
   - `Normals` & `Shadow`: alpha-weighted 2×2 box (7 mip levels).

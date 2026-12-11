@@ -58,12 +58,10 @@ end
 # Shared constants
 set -l res 512
 set -l scale 6 # center to side of 3d glb hexagons (allows ulam scripts to keep their own spatial scale, in this case 6 meters)
-set -l height_scale 2 # max world-Y headroom encoded into R8_UNORM height/caster textures
 set -l pitch 45
 # set -l pitch (math "asin(1 / sqrt(3)) * 180 / pi") #~35
 # set -l pitch 60 #pi/3
 set -l yaws (seq 0 60 300)
-set -l world_y_scale (math "sqrt(3)/($height_scale*2*$scale)")
 
 # Returns 0 (true) if the tile's baked output is complete and newer than all inputs
 function _is_up_to_date -a glb impostor_glb target baker_bin --no-scope-shadowing
@@ -195,13 +193,12 @@ for input in $inputs
     run $baker_bin $glb --ortho $view_args $light_args \
         --mode albedo --mode normals --mode world-y --mode shadow --mode biome-mask $extra_modes \
         $extra_args $fit_args \
-        --output $base.ktx2 --scale "1/2/$scale" --world-y-scale $world_y_scale --resolution $res \
+        --output $base.ktx2 --scale "1/2/$scale" --fit-world-y --height-scale-out $target/height_scale --resolution $res \
         --zstd --mipmap --mipmap-count 7 --mipmap-filter lanczos3 \
         --sun-view $sun --sun-resolution 1024 --sun-out $target
 
     echo $pitch > $target/pitch
     echo $light_pitch > $target/sun_elev
-    echo $height_scale > $target/height_scale
 
     for yaw in $yaws
         set -l view_prefix {$base}-{$yaw},{$pitch}

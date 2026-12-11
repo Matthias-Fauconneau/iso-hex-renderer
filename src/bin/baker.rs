@@ -248,6 +248,14 @@ struct CliArgs {
 	#[arg(long = "world-y-scale", allow_hyphen_values = true, value_parser = parse_scale)]
 	world_y_scale: Option<f32>,
 
+	/// Fit `height_scale` to the model's maximum world Y instead of using `--world-y-scale`.
+	#[arg(long, requires_all = ["ortho", "scale"], conflicts_with = "world_y_scale")]
+	fit_world_y: bool,
+
+	/// Write the effective `height_scale` to FILE (engine world-Y units).
+	#[arg(long, value_name = "FILE", requires = "fit_world_y")]
+	height_scale_out: Option<PathBuf>,
+
 	#[arg(long, value_name = "FORMAT", value_parser = parse_ktx2_format)]
 	ktx2_format: Option<String>,
 
@@ -439,6 +447,26 @@ fn compute_ortho_fit(points: &[[f32; 3]], rotation: Quat, base_resolution: u32, 
 	let center_vy = center_px_y / ppu;
 
 	OrthoFit { width, height, base_resolution, center_offset_px: [center_px_x, -center_px_y], exact_world_width, exact_world_height, center_vx, center_vy }
+}
+
+/// Engine world-Y units per `.glb` metre for an ortho framing with `ortho_scale`.
+///
+/// `ortho_scale` frames a half-extent of `0.5 / ortho_scale`, i.e. the `.glb`
+/// tile's centre-to-side radius is `0.5 / ortho_scale` and its width is
+/// `1 / ortho_scale`. The engine sizes a hex to a `sqrt(3)` width.
+fn engine_world_y_per_meter(ortho_scale: f32) -> f32 { 3f32.sqrt() * ortho_scale }
+
+/// Floor for a fitted `height_scale` (engine units) so a perfectly flat asset
+/// still writes a positive, finite headroom.
+const MIN_FITTED_HEIGHT_SCALE: f32 = 1e-3;
+
+/// World-Y headroom (engine units) covering `max_world_y` (`.glb` metres).
+///
+/// The 0.01% margin keeps the highest vertex off the `clamp(..., 1)` boundary
+/// without measurably costing R8/BC4 precision.
+fn fit_height_scale(max_world_y: f32, ortho_scale: f32) -> f32 {
+	let headroom = max_world_y.max(0.) * engine_world_y_per_meter(ortho_scale);
+	(headroom * (1. + 1e-4)).max(MIN_FITTED_HEIGHT_SCALE)
 }
 
 // ---------------------------------------------------------------------------
@@ -1806,6 +1834,25 @@ fn run_baker(args: CliArgs) -> Result {
 		}
 		model.radius = max_r2.sqrt().max(1e-4);
 	}
+
+	let fitted_height_scale = if args.fit_world_y {
+		let max_world_y = model.points.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max);
+		let ortho_scale = args.scale.expect("--fit-world-y requires --scale");
+		Some(fit_height_scale(max_world_y, ortho_scale))
+	} else {
+		None
+	};
+	if let (Some(height_scale), Some(path)) = (fitted_height_scale, args.height_scale_out.as_ref()) {
+		if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+			fs::create_dir_all(parent)?;
+		}
+		fs::write(path, format!("{height_scale}\n"))?;
+	}
+	let world_y_scale = match fitted_height_scale {
+		Some(height_scale) => engine_world_y_per_meter(args.scale.expect("--fit-world-y requires --scale")) / height_scale,
+		None => args.world_y_scale.or(args.scale).unwrap_or(1.),
+	};
+
 	let impostor_model = if modes.contains(&RenderMode::Foliage) { args.impostor.as_ref().map(|path| load_glb(path, &queue, &mem, &cmd_alloc, &ds_alloc, &mat_layout, &tex_sampler, &args.ignore_materials, mat4_identity())) } else { None };
 
 	// Pre-render shadow map per unique light angle
@@ -1858,7 +1905,7 @@ fn run_baker(args: CliArgs) -> Result {
 				view_right: [1., 0., 0., 0.],
 				view_up: [0., 1., 0., 0.],
 				view_fwd: [0., 0., 1., 0.],
-				world_y_scale: args.world_y_scale.or(args.scale).unwrap_or(1.),
+				world_y_scale,
 				_pad0: 0.,
 				_pad1: 0.,
 				_pad2: 0.,
@@ -1942,7 +1989,7 @@ fn run_baker(args: CliArgs) -> Result {
 				view_right: [view_right[0], view_right[1], view_right[2], 0.],
 				view_up: [view_up[0], view_up[1], view_up[2], 0.],
 				view_fwd: [view_fwd[0], view_fwd[1], view_fwd[2], 0.],
-				world_y_scale: args.world_y_scale.or(args.scale).unwrap_or(1.),
+				world_y_scale,
 				_pad0: 0.,
 				_pad1: 0.,
 				_pad2: 0.,
@@ -2211,6 +2258,29 @@ mod tests {
 		let p = mat4_mul_point(vp, [0., 2.5, 0.]);
 		assert!((p[1] - 0.5).abs() < 1e-5, "expected +0.5, got {}", p[1]);
 		assert!(p[2] > 0. && p[2] < 1., "depth out of [0,1]: {}", p[2]);
+	}
+
+	#[test]
+	fn engine_world_y_per_meter_matches_tile_width_mapping() {
+		// A 1/12 ortho scale frames a 12 m wide .glb hex as sqrt(3) engine units.
+		assert!((engine_world_y_per_meter(1. / 12.) * 12. - 3f32.sqrt()).abs() < 1e-6);
+	}
+
+	#[test]
+	fn fit_height_scale_covers_max_world_y_with_margin() {
+		let scale = 1. / 12.;
+		let headroom = fit_height_scale(2., scale);
+		let expected = 2. * 3f32.sqrt() * scale;
+		assert!(headroom >= expected && headroom < expected * 1.001, "unexpected headroom {headroom}");
+		// The encoder maps world Y onto [0, 1]; the tallest vertex must stay <= 1.
+		let raw = 2. * engine_world_y_per_meter(scale) / headroom;
+		assert!((0.999..=1.).contains(&raw), "tallest vertex encodes to {raw}");
+	}
+
+	#[test]
+	fn fit_height_scale_keeps_flat_assets_positive() {
+		assert_eq!(fit_height_scale(0., 1. / 12.), MIN_FITTED_HEIGHT_SCALE);
+		assert_eq!(fit_height_scale(-1., 1. / 12.), MIN_FITTED_HEIGHT_SCALE);
 	}
 
 	#[test]
