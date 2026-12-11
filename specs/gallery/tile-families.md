@@ -64,9 +64,9 @@ After enabling the 2-pass `smooth_water_step` filter in [procedural.rs](../src/w
 
 ---
 
-## 5c. Mud Shoulder Tiles (`mud_shoulder_01`–`mud_shoulder_05`)
+## 5c. Mud Shoulder Tiles (`mud_shoulder_01`–`mud_shoulder_09`)
 
-- **Tiles**: `mud_shoulder_01_single`, `mud_shoulder_02_adjacent_pair`, `mud_shoulder_03_opposite_pair`, `mud_shoulder_04_triple`, `mud_shoulder_05_alternating_triple` (canonical mud-edge masks 1, 3, 9, 7, 21 at yaw 0; placement resolves by dihedral match with max-overlap fallback).
+- **Tiles**: `mud_shoulder_01_single`, `mud_shoulder_02_adjacent_pair`, `mud_shoulder_03_opposite_pair`, `mud_shoulder_04_triple`, `mud_shoulder_05_alternating_triple` (style 0; canonical mud-edge masks 1, 3, 9, 7, 21 at yaw 0), plus style variants `mud_shoulder_06_single_b` / `07_single_c` (single, styles 1/2), `08_adjacent_pair_b`, `09_opposite_pair_b`. Placement resolves by dihedral match + per-hex style roll with max-overlap fallback, gated to low-frequency swale patches (not every adjacent hex).
 - **Contract**: Codesigned with estuary/mouth inactive edges — one canonical mudflat rim profile (plateau `0.185` mid-edge → `GROUND_Y` at corners, pinned mud color, `biome_weight = 0` at rim mid-edge; see `specs/ulam-tiles.md`). Placed on level-0 full-land hexes adjacent to estuary/mouth tiles; mangroves spawn on the shoulder mudflat via the mirrored height. Coastal/slope neighbors remain accepted fallbacks with a small dry rim step.
 
 ## 6. Complex Channel & Non-Contiguous Water Variants (`*_bevel_all`)
