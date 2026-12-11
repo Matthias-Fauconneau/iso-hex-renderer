@@ -665,7 +665,24 @@ fn river_mouth_height(seed: int, x: float, z: float, water_mask: int, vert_mask:
     //    while respecting land_lock on inactive L edges without double-locking y_coast.
     river_lock = dual_land_lock(x, z, 8, 0, apothem);
     y_river_locked = lerp(GROUND_Y, y_river, river_lock);
-    min_f(y_river_locked, y_coast)
+    y_combined = min_f(y_river_locked, y_coast);
+
+    // 4. Mudflat plateau: flatten the seaward intertidal zone toward a low
+    //    mudflat just above sea level (with tidal pool dips), so the mud
+    //    extends laterally as broad flats instead of narrow bank strips.
+    //    Windowed by elevation (mud zone), coast side, distance from the
+    //    channel (protects thalweg/spits/bars), and rim fade (edge profiles
+    //    vs db_* tiles and the upstream entry stay bit-exact).
+    hn = hex_norm(x, z, apothem);
+    rim_t = smoothstep(0.70, 0.95, hn);
+    wy = river_mouth_water_y(x, apothem);
+    mud_zone = smoothstep(wy + 0.02, wy + 0.10, y_combined) * (1.0 - smoothstep(wy + 0.16, wy + 0.30, y_combined));
+    coast_side = smoothstep(-apothem * 0.25, apothem * 0.35, x);
+    channel_protect = smoothstep(0.6, 1.8, d_river);
+    mud_patch = worley(seed + 61, x * 0.55 + 4.0, z * 0.55 - 2.0);
+    plateau_y = wy + 0.045 - 0.055 * smoothstep(0.55, 0.75, mud_patch.d1);
+    blend = mud_zone * (1.0 - rim_t) * coast_side * channel_protect * 0.85;
+    lerp(y_combined, plateau_y, blend)
 }
 
 fn river_mouth_water_y(x: float, apothem: float) -> float {
