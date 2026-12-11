@@ -6,7 +6,7 @@ Architecture and invariants for decoupling water from offline tile baking and re
 
 - **No hex-seam or sprite-dilation artifacts**: Water is stripped during `optimize-3d` and ignored by `baker`, exposing the underlying submerged terrain bed (`BED_Y` / `RIVER_BED_Y`) in `3d`, `impostor`, `scatter`, and `sprite` passes.
 - **Per-tile hex-fan approximation**: Sea/coast tiles (`WATER_Y = -0.03`) and upland rivers (`RIVER_WATER_Y = 0.14`) sit at different elevations, and `river_mouth_*` tiles transition from `0.14` on `W` (`x = -6`) to `-0.03` on `E`/`SE`/`NE` (`x >= 0`). Because a single plane cannot hit `0.14` at `x = -6` and `-0.03` at both `x = 0` (`N`/`S` corners) and `x = +6` (`E`), each tile's water surface is stored as a 7-vertex hex fan `fan_y: [center, c0..c5]` (center + 6 corners in GLB space). Flat/planar tiles evaluate a least-squares plane at those 7 vertices, while `river_mouth_*` slopes along the `W` triangle (`0.531 -> 0.361` aligned) and stays flat (`0.361`) on `E`, `SE`, and `NE`.
-- **Renderer parity**: All four renderers (`3d`, `impostor`, `scatter`, `sprite`) render the same `water_plane.wgsl` hex-fan pass after their opaque terrain pass.
+- **Renderer parity**: All four renderers (`3d`, `impostor`, `scatter`, `sprite`) render the same `water_plane.wgsl` hex-fan pass after their opaque terrain pass. Elevated upland river fans (aligned center height ~0.53 vs sea/slope ~0.36) tint olive-teal in the fragment shader by `fan_center_y`, matching the reference inlet; sea/slope water stays blue-teal.
 
 ## 2. Asset & Pipeline Contract
 
