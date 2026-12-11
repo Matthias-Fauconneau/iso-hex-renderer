@@ -150,7 +150,12 @@ fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight:
     let mud_rgb = albedo_rgb * vec3<f32>(0.56, 0.54, 0.52);
     let savanna_rgb = albedo_rgb * vec3<f32>(1.32, 1.20, 0.84);
     let biome_rgb = mix(mud_rgb, savanna_rgb, smoothstep(0.15, 0.85, savanna_t));
-    return mix(albedo_rgb, biome_rgb, clamp(biome_weight, 0.0, 1.0));
+    var shaded_rgb = mix(albedo_rgb, biome_rgb, clamp(biome_weight, 0.0, 1.0));
+    // World-space mud channel (B): tint follows river-network distance,
+    // independent of tile edges; gated by biome_weight so features/beds keep albedo.
+    let mud_t = textureSampleLevel(textures[u.biome_map_tex_id], linear_sampler, biome_uv, 0.0).b;
+    let mud_w = mud_t * clamp(biome_weight * 2.5, 0.0, 1.0) * 0.9;
+    return mix(shaded_rgb, vec3<f32>(0.085, 0.072, 0.058), mud_w);
 }
 
 fn apply_ground_decals(

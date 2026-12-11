@@ -999,7 +999,7 @@ impl HexRenderer {
 		let shadow_buffer = RefCell::new(ImageView::new_default(&shadow_image)?);
 
 		let fallback_tex = create_solid_texture(context, commands, Format::R8G8B8A8_UNORM, &[0, 0, 0, 0])?;
-		let biome_map_tex = create_solid_texture(context, commands, Format::R8G8_UNORM, &[128, 0])?;
+		let biome_map_tex = create_solid_texture(context, commands, Format::R8G8B8A8_UNORM, &[128, 0, 0, 255])?;
 		let biome_map_tex_id = 1u32;
 		let mut textures = vec![fallback_tex, biome_map_tex];
 		let mut swale_decal_tex_ids = Vec::with_capacity(2);
@@ -1316,7 +1316,7 @@ impl HexRenderer {
 	pub fn world_to_biome_uv(&self) -> [f32; 4] { self.world_to_biome_uv }
 
 	pub fn set_biome_map(&mut self, context: &Context, commands: &mut Commands, width: u32, height: u32, data: &[u8], world_to_biome_uv: [f32; 4]) -> Result {
-		let view = upload_2d_texture(context, commands, Format::R8G8_UNORM, width, height, data)?;
+		let view = upload_2d_texture(context, commands, Format::R8G8B8A8_UNORM, width, height, data)?;
 		self.textures[self.biome_map_tex_id as usize] = view;
 		self.world_to_biome_uv = world_to_biome_uv;
 		self.slot_tracker.bump_generation();
