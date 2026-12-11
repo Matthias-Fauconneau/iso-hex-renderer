@@ -3,7 +3,7 @@ use std::{cell::RefCell, collections::{HashMap, HashSet, VecDeque}, path::Path};
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
-use super::{CANONICAL_DUAL_BLOB_SPECS, CANONICAL_MOUTH_SPECS, HEX_DIRS, HexCell, has_exact_dual_blob_variant, resolve_dual_blob_variant, resolve_mouth_variant, resolve_river_variant};
+use super::{CANONICAL_DUAL_BLOB_SPECS, CANONICAL_MOUTH_SPECS, CANONICAL_RIVER_SPECS, HEX_DIRS, HexCell, has_exact_dual_blob_variant, resolve_dual_blob_variant, resolve_mouth_variant, resolve_river_variant};
 use crate::renderer::{
 	ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, ALGAE_FEATURE_COUNT, ALGAE_FEATURE_START, BAOBAB_FEATURE_COUNT, BAOBAB_FEATURE_START, DEADWOOD_FEATURE_COUNT, DEADWOOD_FEATURE_START, FEVER_TREE_FEATURE_COUNT, FEVER_TREE_FEATURE_START, FISH_SCHOOL_FEATURE_COUNT, FISH_SCHOOL_FEATURE_START, FULL_LAND_VARIANTS, MANGROVE_BUSH_FEATURE_COUNT, MANGROVE_BUSH_FEATURE_START,
 	MANGROVE_FEATURE_COUNT, MANGROVE_FEATURE_START, MANGROVE_ISLET_FEATURE_COUNT, MANGROVE_ISLET_FEATURE_START, PALM_FEATURE_COUNT, PALM_FEATURE_START, SALICORNIA_MAT_FEATURE_COUNT, SALICORNIA_MAT_FEATURE_START, SCRUB_TREE_FEATURE_COUNT, SCRUB_TREE_FEATURE_START, SEA_TURTLE_FEATURE_COUNT, SEA_TURTLE_FEATURE_START, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START,
@@ -571,6 +571,85 @@ fn river_mouth_height(seed: u64, x: f64, z: f64, water_mask: u8, vert_mask: u8, 
 	let river_lock = dual_land_lock(x, z, 8, 0, apothem);
 	let y_river_locked = lerp(GLB_GROUND_Y, y_river, river_lock);
 	y_river_locked.min(y_coast)
+}
+
+fn river_seg_closest(px: f64, pz: f64, ax: f64, az: f64, bx: f64, bz: f64, ta: f64, tb: f64) -> (f64, f64) {
+	let abx = bx - ax;
+	let abz = bz - az;
+	let len2 = abx * abx + abz * abz;
+	let tt = if len2 > 0.000001 { (((px - ax) * abx + (pz - az) * abz) / len2).clamp(0., 1.) } else { 0. };
+	let cx = ax + abx * tt;
+	let cz = az + abz * tt;
+	(((px - cx).powi(2) + (pz - cz).powi(2)).sqrt(), ta + (tb - ta) * tt)
+}
+
+/// Mirror of `river_spoke_hit` in `assets/river/common.ulam` (tilted spoke
+/// from edge `e` toward the center; `along` measured inward from the edge).
+fn river_spoke_hit(x: f64, z: f64, e: usize, apothem: f64) -> (f64, f64) {
+	let n = river_edge_normal(e);
+	let u = river_out_dir(e);
+	let c = (n.0 * apothem, n.1 * apothem);
+	let total = apothem * 1.04;
+	let seg = total / 6.;
+	let pt = |k: f64| (c.0 - u.0 * (k * seg), c.1 - u.1 * (k * seg));
+	let mut best = (f64::INFINITY, 0f64);
+	for k in 0..6 {
+		let qa = pt(k as f64);
+		let qb = pt((k as f64) + 1.);
+		let ta = k as f64 * seg;
+		let tb = if k == 5 { total } else { (k as f64 + 1.) * seg };
+		let (d, along) = river_seg_closest(x, z, qa.0, qa.1, qb.0, qb.1, ta, tb);
+		if d < best.0 {
+			best = (d, along);
+		}
+	}
+	best
+}
+
+fn river_bit_count(edge_mask: u8) -> usize {
+	(0..6).filter(|e| (edge_mask >> e) & 1 != 0).count()
+}
+
+/// Mirror of `river_hit` + `river_height` for inland river tiles (style 1).
+/// Returns `(height_glb, asym)`.
+fn river_height_mirror(x: f64, z: f64, edge_mask: u8, apothem: f64) -> (f64, f64) {
+	let hn = hex_norm(x, z, apothem);
+	let rim_t = smoothstep_f64(0.55, 0.97, hn);
+	let degree = river_bit_count(edge_mask);
+	let (d, asym, along) = if degree == 2 {
+		let ea = (0..6).find(|e| (edge_mask >> e) & 1 != 0).unwrap_or(0);
+		let eb = (ea + 1..6).find(|e| (edge_mask >> e) & 1 != 0).unwrap_or(5);
+		let (d_eff, asym) = river_pair_hit(x, z, ea, eb, apothem, 0.);
+		(d_eff, asym, 0.)
+	} else {
+		let mut d_min = 999f64;
+		let mut d_smooth = 999f64;
+		let mut along = 0f64;
+		for e in 0..6 {
+			if (edge_mask >> e) & 1 == 0 {
+				continue;
+			}
+			let (d_e, along_e) = river_spoke_hit(x, z, e, apothem);
+			if d_e < d_min {
+				d_min = d_e;
+				along = along_e;
+			}
+			d_smooth = smin_f64(d_smooth, d_e, 0.85);
+		}
+		(lerp(d_smooth, d_min, rim_t).max(0.), 0., along)
+	};
+
+	let is_head = degree == 1;
+	let taper = if is_head { smoothstep_f64(0., 2.6, apothem * 1.04 - along) } else { 1. };
+	let d_eff = if is_head { d / lerp(0.5, 1., taper) } else { d };
+	let bed_raise = if is_head { (1. - taper) * 0.12 } else { 0. };
+
+	let inactive_lock = dual_land_lock(x, z, edge_mask, 0, apothem);
+	let edge_blend = smoothstep_f64(0.70, 0.94, hn);
+	let raw_bank = river_bank_profile(d_eff);
+	let bank = lerp(1., raw_bank, inactive_lock);
+	let und = 0.09 * (x * 0.52 + 0.3).sin() * (z * 0.48 - 0.5).cos() * (1. - edge_blend);
+	(lerp(GLB_RIVER_BED_Y + bed_raise, GLB_GROUND_Y, bank) + und * bank, asym)
 }
 
 /// Infinite, deterministic procedural mangrove world that generates hexes just-in-time
@@ -1350,7 +1429,11 @@ impl ProceduralWorld {
 		Some((wx, wz, prio))
 	}
 
-	fn mangrove_candidate(&self, gx: i32, gz: i32) -> Option<(f64, f64, u64)> {
+	/// Raw mangrove grid candidate (position, priority, thinning roll,
+	/// clump survival probability) before density thinning. Shared by the
+	/// standard coastal pass and the boosted river/mouth mud-bank pass so
+	/// both use one global candidate grid (spacing stays consistent).
+	fn mangrove_candidate_raw(&self, gx: i32, gz: i32) -> (f64, f64, u64, f64, f64) {
 		let p = &self.params;
 		let h = hash_2d(gx, gz, p.seed ^ 0x4D4E_4752);
 		let jx = ((h & 0xFFFF_FFFF) as f64) / 4_294_967_296.;
@@ -1367,11 +1450,8 @@ impl ProceduralWorld {
 
 		let h2 = splitmix64(h ^ 0x9E37_79B9_7F4A_7C15);
 		let u_thin = ((h2 & 0xFFFF_FFFF) as f64) / 4_294_967_296.;
-		if u_thin >= survival_prob {
-			return None;
-		}
 		let prio = splitmix64(h2);
-		Some((wx, wz, prio))
+		(wx, wz, prio, u_thin, survival_prob)
 	}
 
 	fn valid_ground_cover_candidate(&mut self, gx: i32, gz: i32) -> Option<(f64, f64, u64, ())> {
@@ -1412,19 +1492,42 @@ impl ProceduralWorld {
 		river_mouth_height(tile_seed, lx, lz, water_mask, vert_mask, GLB_APOTHEM)
 	}
 
+	fn river_surface_glb_y(&self, q: i32, r: i32, variant_index: usize, yaw_index: usize, wx: f64, wz: f64) -> (f64, f64) {
+		let edge_mask = CANONICAL_RIVER_SPECS[variant_index - 71].1;
+		let (lx, lz) = tile_local_glb(q, r, yaw_index, wx, wz);
+		river_height_mirror(lx, lz, edge_mask, GLB_APOTHEM)
+	}
+
 	fn valid_mangrove_candidate(&mut self, gx: i32, gz: i32) -> Option<(f64, f64, u64, f64)> {
-		let (wx, wz, prio) = self.mangrove_candidate(gx, gz)?;
+		let (wx, wz, prio, u_thin, survival) = self.mangrove_candidate_raw(gx, gz);
 		let (nq, nr) = world_to_nearest_hex(wx, wz);
 		let (variant_index, yaw_index) = self.resolve_tile(nq, nr);
-		// Dual-blob shoreline tiles and river-mouth tiles (mud banks/spits).
-		let py_glb = if (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) {
-			self.coastal_surface_glb_y(nq, nr, variant_index, yaw_index, wx, wz)
+		// Coastal dual-blob shores keep the standard density/height window.
+		// River inlets (inland bands + mouth mudflats/spits) get boosted
+		// survival on their mud-bank height windows: mangrove banks line the
+		// inlets in the reference, on the outer (cut) bank inland.
+		let (py_glb, min_h, max_h, boost) = if (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) {
+			(
+				self.coastal_surface_glb_y(nq, nr, variant_index, yaw_index, wx, wz),
+				self.params.mangrove_min_height,
+				self.params.mangrove_max_height,
+				1.0,
+			)
 		} else if (76..=79).contains(&variant_index) {
-			self.mouth_surface_glb_y(nq, nr, variant_index, yaw_index, wx, wz)
+			(self.mouth_surface_glb_y(nq, nr, variant_index, yaw_index, wx, wz), -0.10, 0.22, 1.7)
+		} else if (71..=75).contains(&variant_index) {
+			let (py_glb, asym) = self.river_surface_glb_y(nq, nr, variant_index, yaw_index, wx, wz);
+			if asym > 0.15 {
+				return None;
+			}
+			(py_glb, 0.08, 0.26, 1.7)
 		} else {
 			return None;
 		};
-		if py_glb < self.params.mangrove_min_height || py_glb > self.params.mangrove_max_height {
+		if py_glb < min_h || py_glb > max_h {
+			return None;
+		}
+		if u_thin >= (survival * boost).min(1.0) {
 			return None;
 		}
 		Some((wx, wz, prio, py_glb))
@@ -1679,7 +1782,7 @@ impl ProceduralWorld {
 					}
 				}
 			}
-		} else if (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) || (76..=79).contains(&variant_index) {
+		} else if (2..=79).contains(&variant_index) {
 			let cell_size = self.params.mangrove_cell_size();
 			let min_dist = self.params.mangrove_min_dist.max(0.05);
 			let (uc, vc) = world_to_grid(cx, cz, cell_size, MANGROVE_GRID_ANGLE);
@@ -1876,11 +1979,13 @@ mod tests {
 		assert!(!mangroves.is_empty(), "expected mangrove trees in procedural world");
 		let mouth_mangroves = mangroves.iter().filter(|c| (76..=79).contains(&terrain[&(c.q, c.r)])).count();
 		assert!(mouth_mangroves > 0, "expected mangrove features on river-mouth mud banks (mouth={mouth_mangroves}, total={})", mangroves.len());
+		let river_mangroves = mangroves.iter().filter(|c| (71..=75).contains(&terrain[&(c.q, c.r)])).count();
+		assert!(river_mangroves > 0, "expected mangrove features on inland river mud banks (river={river_mangroves}, mouth={mouth_mangroves}, total={})", mangroves.len());
 
 		let min_mangrove_d2 = (world.params().mangrove_min_dist as f32 - 1e-4).powi(2);
 		for (i, a) in mangroves.iter().enumerate() {
 			let v = terrain[&(a.q, a.r)];
-			assert!((2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&v) || (76..=79).contains(&v), "mangrove on non-shoreline hex ({}, {}) variant {}", a.q, a.r, v);
+			assert!((2..=79).contains(&v), "mangrove on non-shoreline hex ({}, {}) variant {}", a.q, a.r, v);
 			assert_eq!(world_to_nearest_hex(a.world_pos[0] as f64, a.world_pos[2] as f64), (a.q, a.r), "mangrove world_pos does not map to owning hex ({}, {})", a.q, a.r);
 			for b in &mangroves[i + 1..] {
 				let dx = a.world_pos[0] - b.world_pos[0];
@@ -1904,6 +2009,10 @@ mod tests {
 		assert!(river_mouth_spit(2.5, z_spit, GLB_APOTHEM, bow) > 0.9, "spit crest not found at z={z_spit}");
 		let y_spit = river_mouth_height(seed, 2.5, z_spit, 1, 33, GLB_APOTHEM);
 		assert!(y_spit > -0.03 && y_spit < 0.2, "spit height {y_spit} should sit just above sea level");
+
+		// Inland mirror: straight-tile crossing midpoint sits on the river bed.
+		let (y_cross, _) = river_height_mirror(6., 0., 9, GLB_APOTHEM);
+		assert!((y_cross - GLB_RIVER_BED_Y).abs() < 0.02, "entry bed {y_cross} != {GLB_RIVER_BED_Y}");
 	}
 
 	#[test]
@@ -1952,7 +2061,9 @@ mod tests {
 		dense_world.extend_radius(10);
 		let dense_mangroves = dense_world.cells().iter().filter(|c| (MANGROVE_FEATURE_START..MANGROVE_FEATURE_START + MANGROVE_FEATURE_COUNT).contains(&c.variant_index)).count();
 
-		assert!(dense_mangroves > default_mangroves * 3 / 2, "expected dense mangroves ({dense_mangroves}) to be >1.5x default ({default_mangroves})");
+		// River/mouth mud banks get boosted baseline survival, which raises the
+		// default count and compresses this ratio (was >1.5x pre-boost).
+		assert!(dense_mangroves > default_mangroves * 4 / 3, "expected dense mangroves ({dense_mangroves}) to be >1.33x default ({default_mangroves})");
 	}
 
 	#[test]
