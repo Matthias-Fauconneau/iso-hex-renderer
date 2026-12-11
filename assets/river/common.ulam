@@ -284,6 +284,30 @@ fn river_bank_profile(d: float, style: int) -> float =
 fn mud_level_band(y: float, wy: float) -> float =
     smoothstep(wy - 0.08, wy + 0.05, y) * (1.0 - smoothstep(0.13, 0.31, y));
 
+// Meandering tidal creek carved across a mudflat from one mud edge:
+// centerline lateral offset oscillates with distance inside the tile,
+// vanishing at the rim (windowed by d_in) so rim profiles stay canonical.
+fn mud_creek_edge(x: float, z: float, e: int, apothem: float, seed: int) -> float {
+    n = edge_normal(e);
+    t = edge_tangent(e);
+    sv = x * n.x + z * n.z;
+    u = x * t.x + z * t.z;
+    d_in = apothem - sv;
+    center = 1.6 * sin(d_in * 0.85 + e * 2.3 + (seed % 13) * 1.0);
+    dist = abs(u - center);
+    smoothstep(0.95, 0.30, dist) * smoothstep(0.2, 1.6, d_in) * (1.0 - smoothstep(3.2, 4.6, d_in))
+}
+
+fn mud_creek(x: float, z: float, mask: int, apothem: float, seed: int) -> float {
+    c0 = if has_bit(mask, 0) { mud_creek_edge(x, z, 0, apothem, seed) } else { 0.0 };
+    c1 = if has_bit(mask, 1) { mud_creek_edge(x, z, 1, apothem, seed) } else { 0.0 };
+    c2 = if has_bit(mask, 2) { mud_creek_edge(x, z, 2, apothem, seed) } else { 0.0 };
+    c3 = if has_bit(mask, 3) { mud_creek_edge(x, z, 3, apothem, seed) } else { 0.0 };
+    c4 = if has_bit(mask, 4) { mud_creek_edge(x, z, 4, apothem, seed) } else { 0.0 };
+    c5 = if has_bit(mask, 5) { mud_creek_edge(x, z, 5, apothem, seed) } else { 0.0 };
+    max_f(max_f(c0, c1), max_f(max_f(c2, c3), max_f(c4, c5)))
+}
+
 // --- Canonical mudflat rim (estuary/mouth <-> mud-shoulder contract) ---
 // Inactive (land) edges of estuary and mouth tiles are *mud edges*: the
 // mudflat plateau runs right to the rim at plateau level mid-edge and
@@ -801,6 +825,7 @@ fn river_mouth_height(seed: int, x: float, z: float, water_mask: int, vert_mask:
     plateau_y = wy + 0.045 - 0.055 * smoothstep(0.55, 0.75, mud_patch.d1);
     blend = mud_zone * (1.0 - rim_t) * coast_side * channel_protect * river_lock * 0.85;
     y1 = lerp(y_combined, plateau_y, blend);
+    y1 = y1 - mud_creek(x, z, 63 - 8 - water_mask, apothem, seed) * 0.08 * blend;
     // Codesigned mudflat rim on inactive land edges (not river entry,
     // not coastal water edges): plateau to the rim mid-edge, GROUND_Y
     // at corners, matching mud-shoulder tiles across the border.
@@ -1075,6 +1100,7 @@ fn estuary_height(seed: int, x: float, z: float, edge_mask: int, apothem: float)
     plateau_y = wy + 0.045 - 0.055 * smoothstep(0.55, 0.75, mud_patch.d1);
     blend = mud_zone * (1.0 - rim_t) * channel_protect * inactive_lock * 0.85;
     y1 = lerp(y0, plateau_y, blend);
+    y1 = y1 - mud_creek(x, z, 63 - edge_mask, apothem, seed) * 0.08 * blend;
     // Codesigned mudflat rim: inactive edges run at plateau level to the
     // rim (GROUND_Y only at corners), shared with mud-shoulder tiles.
     mud_rim_apply(y1, x, z, 63 - edge_mask, apothem, 1.0)
@@ -1301,9 +1327,11 @@ fn mud_shoulder_edge_dep(seed: int, x: float, z: float, e: int, apothem: float, 
     // shared with the estuary/mouth mud edge) and fades landward with
     // a noise-wobbled fade distance so swale contours meander instead
     // of running parallel to the hex edge. Rim (d_in = 0) unaffected.
-    wob = worley(seed + 91, x * 0.30 + 2.0, z * 0.30 - 1.0);
-    d_eff = d_in + (wob.d1 - 0.5) * amp;
-    mud_edge_along(u) * (1.0 - smoothstep(out0, out1, d_eff))
+    wob = worley(seed + 91, x * 0.18 + 2.0, z * 0.18 - 1.0);
+    shift = (wob.d1 - 0.5) * amp;
+    o0 = max_f(out0 + shift, 0.8);
+    o1 = max_f(out1 + shift, o0 + 0.7);
+    mud_edge_along(u) * (1.0 - smoothstep(o0, o1, d_in))
 }
 
 fn mud_shoulder_depress(seed: int, x: float, z: float, mud_mask: int, apothem: float, out0: float, out1: float, amp: float) -> float {
@@ -1326,13 +1354,13 @@ fn mud_shoulder_height(seed: int, x: float, z: float, mud_mask: int, style: int,
     dep_out0 = if style == 1 { 2.1 } else if style == 2 { 3.1 } else if style == 3 { 2.3 } else { 2.6 };
     dep_out1 = if style == 1 { 3.5 } else if style == 2 { 4.9 } else if style == 3 { 4.8 } else { 4.2 };
     dip = if style == 1 { 0.050 } else if style == 2 { 0.015 } else if style == 3 { 0.065 } else { 0.030 };
-    amp = if style == 1 { 2.4 } else if style == 2 { 1.4 } else if style == 3 { 3.4 } else { 1.8 };
+    amp = if style == 1 { 4.8 } else if style == 2 { 2.8 } else if style == 3 { 6.0 } else { 3.6 };
     dep = mud_shoulder_depress(seed, x, z, mud_mask, apothem, dep_out0, dep_out1, amp);
     mud_patch = worley(seed + 61, x * 0.55 + 4.0, z * 0.55 - 2.0);
     // Pool dips vanish at the rim so the shared edge is exactly the
     // canonical plateau (same window as estuary/mouth rim height).
     plateau_y = MUD_RIM_PLATEAU - dip * smoothstep(0.40, 0.90, mud_patch.d1) * (1.0 - mud_rim_w(x, z, mud_mask, apothem));
-    lerp(base, plateau_y, dep)
+    lerp(base, plateau_y, dep) - mud_creek(x, z, mud_mask, apothem, seed) * 0.10 * dep
 }
 
 // Mud color window along a channel-facing edge: hugs the rim (fading
