@@ -5,7 +5,7 @@
 //   spec F0(top) -> engine e5, F1(NE) -> e0, F2(SE) -> e1, F3(bottom) -> e2, F4(SW) -> e3, F5(NW) -> e4.
 // Entry files pass states in ENGINE order (e0..e5): build_bab_tile(seed, s0, s1, s2, s3, s4, s5).
 // Edge states: 0=L upland limestone (rim +0.28), 1=K sabkha salt crust (rim +0.20),
-//   2=M intertidal mudflat (rim +0.10), 3=N narrow wadi inlet (bed -0.06, water +0.14),
+//   2=M intertidal mudflat (rim +0.10), 3=N narrow wadi inlet (bed -0.06, water +0.075),
 //   4=W estuary channel (bed -0.18, water +0.06), 5=S open sea (dualblob coast, water -0.03).
 // Height = dualblob base (S/L contract) + per-edge rim-level blends (L/K/M levels,
 // dry GROUND_Y shoulders for N/W, corners take the max adjacent level) + channel carve
@@ -210,13 +210,6 @@ fn bob_interior_level(s0: int, s1: int, s2: int, s3: int, s4: int, s5: int) -> f
 
 fn bob_height(seed: int, x: float, z: float, s0: int, s1: int, s2: int, s3: int, s4: int, s5: int, apothem: float, bow: float) -> float {
     y = dual_blob_height_variant(seed, x, z, bob_s_mask(s0, s1, s2, s3, s4, s5), bob_v_mask(s0, s1, s2, s3, s4, s5), apothem, 0);
-    d_close = apothem - max_f(max_f(edge_normal(0).x * x + edge_normal(0).z * z, edge_normal(1).x * x + edge_normal(1).z * z), max_f(max_f(edge_normal(2).x * x + edge_normal(2).z * z, edge_normal(3).x * x + edge_normal(3).z * z), max_f(edge_normal(4).x * x + edge_normal(4).z * z, edge_normal(5).x * x + edge_normal(5).z * z)));
-    // Interior fade completes before the rim-field fade starts (d_in 1.2-2.2):
-    // overlapping opposite lerps would cross at mid height and raise a ridge
-    // ring inset from every K/M rim (the beehive outline).
-    iw = smoothstep(0.3, 1.0, d_close);
-    interior_f = if iw <= 0.0 { 999.0 } else { lerp(GROUND_Y, bob_interior_level(s0, s1, s2, s3, s4, s5), iw) };
-    y = min_f(y, interior_f);
     y = min_f(y, bob_rim_field(x, z, 0, s0, s1, s2, s3, s4, s5, apothem));
     y = min_f(y, bob_rim_field(x, z, 1, s0, s1, s2, s3, s4, s5, apothem));
     y = min_f(y, bob_rim_field(x, z, 2, s0, s1, s2, s3, s4, s5, apothem));
@@ -224,6 +217,15 @@ fn bob_height(seed: int, x: float, z: float, s0: int, s1: int, s2: int, s3: int,
     y = min_f(y, bob_rim_field(x, z, 4, s0, s1, s2, s3, s4, s5, apothem));
     y = min_f(y, bob_rim_field(x, z, 5, s0, s1, s2, s3, s4, s5, apothem));
 y = min_f(y, lerp(GROUND_Y, bob_channel_y(x, z, s0, s1, s2, s3, s4, s5, apothem, bow), bob_carve_w(x, z, s0, s1, s2, s3, s4, s5, apothem)));
+    // Interior cap anchored at the rim-field height itself (not GROUND_Y):
+    // y blends from its rim-consistent height down to the interior level
+    // over 0.8-3.4 m from the closest rim. Anchoring at y makes the blend
+    // monotonic, so wide gentle K/L slopes cannot raise a ridge ring the
+    // way overlapping GROUND_Y lerps did at M rims.
+    d_close = apothem - max_f(max_f(edge_normal(0).x * x + edge_normal(0).z * z, edge_normal(1).x * x + edge_normal(1).z * z), max_f(max_f(edge_normal(2).x * x + edge_normal(2).z * z, edge_normal(3).x * x + edge_normal(3).z * z), max_f(edge_normal(4).x * x + edge_normal(4).z * z, edge_normal(5).x * x + edge_normal(5).z * z)));
+    iw = smoothstep(0.8, 3.4, d_close);
+    interior_level = bob_interior_level(s0, s1, s2, s3, s4, s5);
+    y = if interior_level < y { lerp(y, interior_level, iw) } else { y };
     y = bob_rim_override(y, x, z, 0, s0, s1, s2, s3, s4, s5, apothem);
     y = bob_rim_override(y, x, z, 1, s0, s1, s2, s3, s4, s5, apothem);
     y = bob_rim_override(y, x, z, 2, s0, s1, s2, s3, s4, s5, apothem);
@@ -235,7 +237,7 @@ y = min_f(y, lerp(GROUND_Y, bob_channel_y(x, z, s0, s1, s2, s3, s4, s5, apothem,
 
 fn bob_water_level(s0: int, s1: int, s2: int, s3: int, s4: int, s5: int) -> float =
     if bob_has(s0, s1, s2, s3, s4, s5, 4) { 0.06 }
-    else if bob_has(s0, s1, s2, s3, s4, s5, 3) { 0.14 }
+    else if bob_has(s0, s1, s2, s3, s4, s5, 3) { 0.075 }
     else { WATER_Y };
 
 fn bob_mud_band(y: float, wy: float) -> float =
@@ -258,7 +260,7 @@ fn bob_rim_override(y: float, x: float, z: float, e: int, s0: int, s1: int, s2: 
         lev_next = bob_level(bob_state(s0, s1, s2, s3, s4, s5, (e + 1) % 6));
         corner = if u < 0.0 { max_f(lev, lev_prev) } else { max_f(lev, lev_next) };
         target = lerp(lev, corner, smoothstep(2.2, 3.3, abs(u)));
-        ow = smoothstep(0.78, 0.92, hn) * (1.0 - smoothstep(2.2, 3.3, abs(u)));
+        ow = smoothstep(0.55, 0.95, hn) * (1.0 - smoothstep(2.2, 3.3, abs(u)));
         lerp(y, target, ow)
     }
 }
@@ -330,7 +332,7 @@ fn bob_ground_top(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: in
         // self-contained: inputs x, z, y, wy, s0..s5, apothem, has_ch_t.
         coast_d = bob_coast_dist(x, z, bob_s_mask(s0, s1, s2, s3, s4, s5), bob_v_mask(s0, s1, s2, s3, s4, s5), apothem);
         d_ch = min_f(bob_ch_dist(x, z, s0, s1, s2, s3, s4, s5, 3, apothem), bob_ch_dist(x, z, s0, s1, s2, s3, s4, s5, 4, apothem));
-        chan_gate = 1.0 - smoothstep(5.5, 7.5, d_ch);
+        chan_gate = 1.0 - smoothstep(3.2, 5.2, d_ch);
         sea_gate = smoothstep(0.0, 1.2, coast_d) * (1.0 - smoothstep(3.0, 5.5, coast_d));
         d_nonmk = 999.0;
         d_nonmk = if s0 != 1 && s0 != 2 { min_f(d_nonmk, apothem - (x * edge_normal(0).x + z * edge_normal(0).z)) } else { d_nonmk };
@@ -339,13 +341,30 @@ fn bob_ground_top(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: in
         d_nonmk = if s3 != 1 && s3 != 2 { min_f(d_nonmk, apothem - (x * edge_normal(3).x + z * edge_normal(3).z)) } else { d_nonmk };
         d_nonmk = if s4 != 1 && s4 != 2 { min_f(d_nonmk, apothem - (x * edge_normal(4).x + z * edge_normal(4).z)) } else { d_nonmk };
         d_nonmk = if s5 != 1 && s5 != 2 { min_f(d_nonmk, apothem - (x * edge_normal(5).x + z * edge_normal(5).z)) } else { d_nonmk };
-        rim_keep = 1.0 - smoothstep(1.2, 2.6, bob_d_close(x, z, apothem));
+        d_landmin = 999.0;
+        d_landmin = if s0 == 0 || s0 == 1 || s0 == 2 { min_f(d_landmin, apothem - (x * edge_normal(0).x + z * edge_normal(0).z)) } else { d_landmin };
+        d_landmin = if s1 == 0 || s1 == 1 || s1 == 2 { min_f(d_landmin, apothem - (x * edge_normal(1).x + z * edge_normal(1).z)) } else { d_landmin };
+        d_landmin = if s2 == 0 || s2 == 1 || s2 == 2 { min_f(d_landmin, apothem - (x * edge_normal(2).x + z * edge_normal(2).z)) } else { d_landmin };
+        d_landmin = if s3 == 0 || s3 == 1 || s3 == 2 { min_f(d_landmin, apothem - (x * edge_normal(3).x + z * edge_normal(3).z)) } else { d_landmin };
+        d_landmin = if s4 == 0 || s4 == 1 || s4 == 2 { min_f(d_landmin, apothem - (x * edge_normal(4).x + z * edge_normal(4).z)) } else { d_landmin };
+        d_landmin = if s5 == 0 || s5 == 1 || s5 == 2 { min_f(d_landmin, apothem - (x * edge_normal(5).x + z * edge_normal(5).z)) } else { d_landmin };
+        // Land-rim proximity for the biome=1 rim blend (see bw below):
+        // near L/K/M rim planes, away from water features, and only where
+        // the closest rim actually is a land-contract edge (so W/S rim
+        // corner bins near land edges keep canonical bed/coast biome).
+        d_close_v = bob_d_close(x, z, apothem);
+        land_rim_prox = (1.0 - smoothstep(0.0, 2.4, d_landmin)) * smoothstep(0.0, 1.2, coast_d) * (1.0 - smoothstep(d_close_v + 0.15, d_close_v + 0.55, d_landmin));
+        rim_keep = 1.0 - smoothstep(0.15, 2.4, d_close_v);
+        // Baked ground colour is neutral land everywhere (canonical):
+        // wet/mud/salt baked darkening is removed entirely — the
+        // world-space mud/bed fields (biome map B) supply all darkening
+        // smoothly across seams. Detail preservation comes later.
         // Wet darkening gated like mud: full in the rim zone (canonical rim
         // colours), near channels/sea in interiors, off elsewhere so
         // mudflat interiors bake land-neutral mottled base and the
         // world-space mud field supplies the dark ribbon (~one edge
         // diameter around estuary centerlines) across hex boundaries.
-        wet_gate = max_f(if has_ch_t { max_f(chan_gate, sea_gate) } else { sea_gate }, rim_keep);
+        wet_gate = 0.0;
         // Channel tiles: rim zone stays ungated (canonical per-edge-class mud).
         // Channel-free tiles: mud only in the rim zone or the sea apron,
         // suppressed near non-M/K rim planes so it cannot leak through a
@@ -363,13 +382,13 @@ fn bob_ground_top(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: in
         // No blanket salt floor on channel-free tiles: salt at a shared M/K rim
         // must be canonical across channel and channel-free neighbours. K-rim,
         // sea-coast, and channel-bank proximity above already gate it.
-        salt_amt = smoothstep(0.08, 0.16, y) * (1.0 - smoothstep(0.22, 0.28, y)) * 0.35 * salt_prox;
+        salt_amt = smoothstep(0.08, 0.16, y) * (1.0 - smoothstep(0.22, 0.28, y)) * 0.22 * salt_prox;
         salt_amt = salt_amt;
-        salt_amt = clamp(salt_amt, 0.0, 1.0);
+        salt_amt = 0.0;
         wet = (if has_ch_t { smoothstep(0.24, 0.04, y) } else { smoothstep(0.23, 0.04, y) }) * wet_gate;
-        mud_amt = bob_mud_band(y, wy) * 0.95 * smoothstep(0.0, 2.5, coast_d);
+        mud_amt = bob_mud_band(y, wy) * 0.95 * smoothstep(0.0, 0.9, coast_d);
         mud_amt = if bob_has(s0, s1, s2, s3, s4, s5, 2) { max_f(mud_amt, smoothstep(0.04, 0.09, y) * (1.0 - smoothstep(0.11, 0.17, y)) * 0.9) } else { mud_amt };
-        mud_amt = if has_ch_t { mud_amt * lerp(1.0, mud_gate, smoothstep(0.8, 2.2, bob_d_close(x, z, apothem))) } else { mud_amt * mud_gate * smoothstep(0.0, 1.2, d_nonmk) };
+        mud_amt = 0.0;
         pool_amt = mud_amt * (1.0 - smoothstep(wy - 0.06, wy + 0.20, y));
         // END TRACE GATES
         base_r = lerp(0.34, 0.052, wet) * silt;
@@ -391,8 +410,13 @@ fn bob_ground_top(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: in
         // biome fields (savanna + mud channels, sampled by distance to the
         // estuary network) tint mudflats smoothly across hex boundaries
         // instead of every mudzone hex reading as a dark panel.
-        feature_mask = clamp(max_f(max_f(salt_amt * 0.8, submerged_mask), max_f(0.65 * smoothstep(0.05, 0.85, mud_amt), pool_amt * 1.2)) * rim_keep, 0.0, 1.0);
-        bw = 1.0 - feature_mask;
+        feature_mask = clamp(max_f(max_f(salt_amt * 0.8, submerged_mask), max_f(0.35 * smoothstep(0.05, 0.85, mud_amt), pool_amt * 0.35)) * rim_keep, 0.0, 1.0);
+        // Biome weight reaches 1.0 at land-contract rims (dualblob land
+        // rims are exactly 1.0 mid-edge), blending widely over 2.4 m so
+        // world tinting is continuous across seams and no bw contour
+        // prints inside the tile at the rim_keep transition. Coast and
+        // channel-crossing rims keep canonical biome (land_rim_prox = 0).
+        bw = lerp(1.0 - feature_mask, 1.0, land_rim_prox);
         (
             position: (x: x, y: y, z: z),
             color: (r: r_final, g: g_final, b: b_final),
@@ -453,12 +477,14 @@ fn bob_water_surface(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5:
         y_bed = bob_height(seed, p.x, p.z, s0, s1, s2, s3, s4, s5, apothem, bow);
         has_n = bob_has(s0, s1, s2, s3, s4, s5, 3);
         has_w = bob_has(s0, s1, s2, s3, s4, s5, 4);
+        d_n_ch = if has_n { bob_ch_dist(p.x, p.z, s0, s1, s2, s3, s4, s5, 3, apothem) } else { 999.0 };
+        d_w_ch = if has_w { bob_ch_dist(p.x, p.z, s0, s1, s2, s3, s4, s5, 4, apothem) } else { 999.0 };
         wl_ch = if has_n && has_w {
-            lerp(0.14, 0.06, smoothstep(-0.8, 0.8, bob_ch_dist(p.x, p.z, s0, s1, s2, s3, s4, s5, 3, apothem) - bob_ch_dist(p.x, p.z, s0, s1, s2, s3, s4, s5, 4, apothem)))
+            lerp(0.075, 0.06, smoothstep(-0.8, 0.8, d_n_ch - d_w_ch))
         } else if has_w {
             0.06
         } else {
-            0.14
+            0.075
         };
         d_sea = 999.0;
         d_sea = if s0 == 5 { min_f(d_sea, apothem - (p.x * edge_normal(0).x + p.z * edge_normal(0).z)) } else { d_sea };
@@ -468,16 +494,27 @@ fn bob_water_surface(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5:
         d_sea = if s4 == 5 { min_f(d_sea, apothem - (p.x * edge_normal(4).x + p.z * edge_normal(4).z)) } else { d_sea };
         d_sea = if s5 == 5 { min_f(d_sea, apothem - (p.x * edge_normal(5).x + p.z * edge_normal(5).z)) } else { d_sea };
         wl = lerp(wl_ch, WATER_Y, 1.0 - smoothstep(0.0, 2.5, d_sea));
+        // Far from any channel the water level must tuck under the bed;
+        // otherwise the N level (0.14) floods M-level (0.10) mudflat rims
+        // on the far side of the tile (water rims at tile bottoms).
+        sea_w = 1.0 - smoothstep(0.0, 2.5, d_sea);
+        // Far from any channel the level caps toward the W level (0.06) so
+        // the N level (0.14) cannot flood M-level (0.10) mudflat rims on
+        // the far side of the tile; within 1.6 m of a centerline the level
+        // (and crossing heights) stay canonical.
+        wl = min_f(wl, lerp(wl_ch, 0.06, smoothstep(0.9, 1.7, min_f(d_n_ch, d_w_ch))));
         tuck = smoothstep(wl + 0.01, wl + 0.08, y_bed);
-        rim_scale = lerp(1.0, 0.95, tuck);
+        // Pull tucked (over-bank) verts well below bed and inward so the
+        // water surface cannot peek over bank crests near rim corners in
+        // baked sprites (leaking teal wedges into neighbouring tiles).
+        rim_scale = lerp(1.0, 0.82, tuck);
         x = p.x * rim_scale;
         z = p.z * rim_scale;
         hn = hex_norm(p.x, p.z, apothem);
         rim_pin_w = smoothstep(0.55, 0.92, hn);
         ripple = 0.0035 * sin(x * 2.8 + z * 2.0) * cos(z * 2.4 - x * 1.6) * (1.0 - rim_pin_w);
-        water_y = wl + ripple - tuck * 0.06;
+        water_y = wl + ripple - tuck * 0.22;
 
-        sea_w = 1.0 - smoothstep(0.0, 2.5, d_sea);
         shallow_ch = smoothstep(wl - 0.45, wl - 0.02, y_bed);
         shallow_db = smoothstep(-0.34, -0.04, y_bed);
         chan_r = lerp(0.030, 0.150, shallow_ch);

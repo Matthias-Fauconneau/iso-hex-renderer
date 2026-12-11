@@ -26,6 +26,7 @@ import re
 import struct
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -69,8 +70,8 @@ fn trace_top(s0: int, s1: int, s2: int, s3: int, s4: int, s5: int, bow: float) -
         has_ch_t = bob_has(s0, s1, s2, s3, s4, s5, 3) || bob_has(s0, s1, s2, s3, s4, s5, 4);
 __GATE_BLOCK__
         submerged_mask = smoothstep(wy + 0.06, wy - 0.08, y);
-        feature_mask = clamp(max_f(max_f(salt_amt * 0.8, submerged_mask), max_f(0.65 * smoothstep(0.05, 0.85, mud_amt), pool_amt * 1.2)) * rim_keep, 0.0, 1.0);
-        bw = 1.0 - feature_mask;
+        feature_mask = clamp(max_f(max_f(salt_amt * 0.8, submerged_mask), max_f(0.35 * smoothstep(0.05, 0.85, mud_amt), pool_amt * 0.35)) * rim_keep, 0.0, 1.0);
+        bw = lerp(1.0 - feature_mask, 1.0, land_rim_prox);
         fv = __FIELD_EXPR__;
         (position: (x: x, y: fv, z: z), color: (r: 0.0, g: 0.0, b: 0.0), biome_weight: 1.0)
     }) |> material(roughness: 0.86, metallic: 0.0, name: "receiver_ground")
@@ -229,6 +230,7 @@ def compile_field(tile: str, states: list[int], bow: str, field: str) -> np.ndar
         entry = entry.replace("__BOW__", bow)
         tmp_entry = ROOT / "assets/river/trace_debug.ulam"
         tmp_entry.write_text(entry)
+        t0 = time.time()
         try:
             r = subprocess.run(
                 [
@@ -247,6 +249,7 @@ def compile_field(tile: str, states: list[int], bow: str, field: str) -> np.ndar
                 raise RuntimeError(f"ulam failed for field {field}:\n{r.stdout}\n{r.stderr}")
         finally:
             tmp_entry.unlink(missing_ok=True)
+        print(f"    compiled {field} in {time.time() - t0:.1f}s")
     js, bb = read_glb(out_glb)
     prim = ground_prim(js)
     pos = accessor(js, bb, prim["attributes"]["POSITION"])[ :, [0, 2]]

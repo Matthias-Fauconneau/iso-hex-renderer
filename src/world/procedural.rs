@@ -584,15 +584,17 @@ fn bob_carve_w_mirror(x: f64, z: f64, states: [u8; 6], apothem: f64) -> f64 {
 fn bob_height_mirror(seed: u64, x: f64, z: f64, states: [u8; 6], bow: f64, apothem: f64) -> f64 {
 	let mut y = dual_blob_height(seed, x, z, bob_s_mask_mirror(states), bob_v_mask_mirror(states), apothem);
 	let interior = (0..6).map(|e| bob_level_mirror(states[e])).fold(f64::INFINITY, f64::min);
-	let d_close = apothem - (0..6).map(|e| { let (nx, nz) = river_edge_normal(e); x * nx + z * nz }).fold(f64::NEG_INFINITY, f64::max);
-	// Mirror of common.ulam: fade completes before rim-field fade (1.2-2.2).
-	let iw = smoothstep_f64(0.3, 1.0, d_close);
-	let interior_f = if iw <= 0. { 999. } else { lerp(GLB_GROUND_Y, interior, iw) };
-	y = y.min(interior_f);
 	for e in 0..6 {
 		y = y.min(bob_rim_field_mirror(x, z, e, states, apothem));
 	}
 	let mut y = y.min(lerp(GLB_GROUND_Y, bob_channel_y_mirror(x, z, states, apothem, bow), bob_carve_w_mirror(x, z, states, apothem)));
+	// Mirror of common.ulam: interior cap anchored at rim-field height,
+	// wide gentle fade (0.8-3.4 m) with no ridge crossing.
+	let d_close = apothem - (0..6).map(|e| { let (nx, nz) = river_edge_normal(e); x * nx + z * nz }).fold(f64::NEG_INFINITY, f64::max);
+	let iw = smoothstep_f64(0.8, 3.4, d_close);
+	if interior < y {
+		y = lerp(y, interior, iw);
+	}
 	for e in 0..6 {
 		let st = states[e];
 		if st == 1 || st == 2 {
@@ -604,7 +606,7 @@ fn bob_height_mirror(seed: u64, x: f64, z: f64, states: [u8; 6], bow: f64, apoth
 			let lev_next = bob_level_mirror(states[(e + 1) % 6]);
 			let corner = if u < 0. { lev.max(lev_prev) } else { lev.max(lev_next) };
 			let target = lerp(lev, corner, smoothstep_f64(2.2, 3.3, u.abs()));
-			let ow = smoothstep_f64(0.78, 0.92, hex_norm(x, z, apothem)) * (1. - smoothstep_f64(2.2, 3.3, u.abs()));
+			let ow = smoothstep_f64(0.55, 0.95, hex_norm(x, z, apothem)) * (1. - smoothstep_f64(2.2, 3.3, u.abs()));
 			y = lerp(y, target, ow);
 		}
 	}
@@ -621,6 +623,7 @@ pub struct WorldMapCell {
 	pub yaw_index: usize,
 	pub classification: u8,
 	pub world_x: f32,
+	pub world_y: f32,
 	pub world_z: f32,
 	pub savanna: f32,
 	pub shelf: f32,
@@ -707,14 +710,20 @@ impl ProceduralWorld {
 	/// Snapshot of resolved cells with classification and biome factors at
 	/// hex centres, for `--export-world-map` (scripts/trace_tile.py companion).
 	pub fn world_map_data(&mut self) -> Vec<WorldMapCell> {
-		let cells: Vec<(i32, i32, usize, usize, f32, f32)> = self
-			.cells
-			.iter()
-			.map(|c| (c.q, c.r, c.variant_index, c.yaw_index, c.world_pos[0], c.world_pos[2]))
-			.collect();
+		// self.cells can contain duplicate (q, r) entries from streaming
+		// generation (early placeholder pushes with world_y = 0, later
+		// resolved pushes). The renderer draws in push order, so the last
+		// occurrence per hex is the effective tile: keep last, sorted.
+		use crate::renderer::FEATURE_VARIANT_START;
+		let mut by_hex: std::collections::HashMap<(i32, i32), (i32, i32, usize, usize, f32, f32, f32)> = std::collections::HashMap::new();
+		for c in self.cells.iter().filter(|c| c.variant_index < FEATURE_VARIANT_START) {
+			by_hex.insert((c.q, c.r), (c.q, c.r, c.variant_index, c.yaw_index, c.world_pos[0], c.world_pos[1], c.world_pos[2]));
+		}
+		let mut cells: Vec<(i32, i32, usize, usize, f32, f32, f32)> = by_hex.into_values().collect();
+		cells.sort_by_key(|c| (c.0, c.1));
 		cells
 			.into_iter()
-			.map(|(q, r, variant_index, yaw_index, wx, wz)| {
+			.map(|(q, r, variant_index, yaw_index, wx, wy, wz)| {
 				let classification = self.classify_hex(q, r);
 				let field = self.sample_water_field(wx as f64, wz as f64);
 				WorldMapCell {
@@ -724,6 +733,7 @@ impl ProceduralWorld {
 					yaw_index,
 					classification,
 					world_x: wx,
+					world_y: wy,
 					world_z: wz,
 					savanna: self.biome_savanna_factor_from_field(wx as f64, wz as f64, field),
 					shelf: self.coastal_shelf_factor_from_field(wx as f64, wz as f64, field),
@@ -795,7 +805,7 @@ impl ProceduralWorld {
 		let n = (fbm2(x * 0.055 + 3.7, z * 0.055 - 5.1, p.seed ^ 0xF7, 3) * 0.5 + 0.5).clamp(0., 1.);
 		let base = (coast_factor * 0.45 + n * 0.55).clamp(0., 1.);
 		let swale = self.swale_factor_from_field(x, z, field) as f64;
-		(base * (1. - swale * 0.75)).clamp(0., 1.) as f32
+		(base * (1. - swale * 0.45)).clamp(0., 1.) as f32
 	}
 
 	pub fn build_biome_map(cells: &[HexCell], world: Option<&Self>, size: u32, short_wavelength: bool) -> (Vec<u8>, [f32; 4]) {
@@ -936,7 +946,12 @@ impl ProceduralWorld {
 		let elev = field.0;
 		let gate = smoothstep_f64(thr - 0.35, thr - 0.05, elev) * (1. - smoothstep_f64(thr + 0.30, thr + 0.60, elev));
 		let n = (fbm2(x * 0.33 + 7.7, z * 0.33 - 3.9, self.params.seed ^ 0xB10E, 2) * 0.5 + 0.5).clamp(0., 1.);
-		((1. - smoothstep_f64(0.9, 2.6, d2min.sqrt())) * gate * (0.65 + 0.35 * n)).clamp(0., 1.) as f32
+		let mud = (1. - smoothstep_f64(0.1, 0.25, d2min.sqrt())) * gate * (0.65 + 0.35 * n);
+		// Bed factor: below-waterline proximity to any river segment, so
+		// river/sea beds tint via the biome map (bw can stay 1.0 there).
+		let bed_gate = 1. - smoothstep_f64(thr - 0.30, thr + 0.02, elev);
+		let bed = (1. - smoothstep_f64(0.1, 0.3, d2min.sqrt())) * bed_gate * (0.65 + 0.35 * n);
+		mud.max(bed).clamp(0., 1.) as f32
 	}
 
 	fn rebuild_mud_segments(&mut self) {
@@ -946,12 +961,12 @@ impl ProceduralWorld {
 			let (bx, bz) = hex_center_f64(b.0, b.1);
 			segs.push((ax, az, bx, bz));
 		};
-		for &coord in &self.estuary_tiles {
-			if let Some(&mask) = self.river_masks.get(&coord) {
-				for dir in 0..6 {
-					if (mask >> dir) & 1 != 0 {
-						push_seg(&mut self.mud_segments, coord, (coord.0 + HEX_DIRS[dir].0, coord.1 + HEX_DIRS[dir].1));
-					}
+		// All river tiles (estuary subset included): bank mud tint and the
+		// below-waterline bed factor follow the whole river network.
+		for (&coord, &mask) in &self.river_masks {
+			for dir in 0..6 {
+				if (mask >> dir) & 1 != 0 {
+					push_seg(&mut self.mud_segments, coord, (coord.0 + HEX_DIRS[dir].0, coord.1 + HEX_DIRS[dir].1));
 				}
 			}
 		}
