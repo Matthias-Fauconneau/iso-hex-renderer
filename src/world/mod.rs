@@ -287,6 +287,21 @@ pub const CANONICAL_BAB_SPECS: [(usize, [u8; 6], f32); BAB_VARIANT_COUNT] = [
 	(132, [4, 2, 0, 3, 2, 2], -1.2), // bab_48 straight estuary pair, bowed -
 	(133, [4, 2, 2, 3, 2, 2], 1.2), // bab_49 straight wadi pair, bowed +
 	(134, [4, 2, 2, 3, 2, 2], -1.2), // bab_50 straight wadi pair, bowed -
+	(135, [3, 2, 2, 3, 2, 2], 0.0), // bab_51 straight wadi pair, mudflat sides
+	(136, [3, 2, 2, 3, 2, 2], 1.2), // bab_52 straight wadi pair, mudflat sides, bowed +
+	(137, [3, 2, 2, 3, 2, 2], -1.2), // bab_53 straight wadi pair, mudflat sides, bowed -
+	(138, [3, 0, 0, 3, 0, 0], 0.0), // bab_54 straight wadi pair, limestone sides
+	(139, [3, 0, 0, 3, 0, 0], 1.2), // bab_55 straight wadi pair, limestone sides, bowed +
+	(140, [3, 0, 0, 3, 0, 0], -1.2), // bab_56 straight wadi pair, limestone sides, bowed -
+	(141, [4, 2, 2, 4, 2, 2], 0.0), // bab_57 straight estuary pair, mudflat sides
+	(142, [4, 2, 2, 4, 2, 2], 1.2), // bab_58 straight estuary pair, mudflat sides, bowed +
+	(143, [4, 2, 2, 4, 2, 2], -1.2), // bab_59 straight estuary pair, mudflat sides, bowed -
+	(144, [4, 2, 3, 2, 2, 2], 0.0), // bab_60 bend120 estuary-wadi pair, mudflat sides
+	(145, [4, 3, 2, 2, 2, 2], 0.0), // bab_61 bend60 estuary-wadi pair, mudflat sides
+	(146, [3, 4, 2, 2, 2, 2], 0.0), // bab_62 bend60 wadi-estuary pair (mirror chirality), mudflat sides
+	(147, [3, 2, 4, 2, 2, 2], 0.0), // bab_63 bend120 wadi-estuary pair (mirror chirality), mudflat sides
+	(148, [3, 2, 4, 2, 3, 2], 0.0), // bab_64 alternating triple confluence, one estuary channel, mudflat sides
+	(149, [4, 2, 4, 2, 3, 2], 0.0), // bab_65 alternating triple confluence, one wadi channel, mudflat sides
 ];
 
 /// Rotate canonical bab edge states by `yaw` steps (state at canonical edge e lands at e+yaw).
@@ -433,18 +448,18 @@ pub fn bab_mouth_candidate(water_mask: u8, river_dir: usize) -> bool {
 
 /// Canonical `(low_edge_mask, low_vert_mask)` pairs at yaw = 0 for `slope_01..slope_12`.
 pub const CANONICAL_SLOPE_SPECS: [(u8, u8); SLOPE_VARIANT_COUNT] = [
-	(7, 39),  // 139: slope_01_half_plane
-	(3, 35),  // 140: slope_02_concave_bay
-	(15, 47), // 141: slope_03_convex_ridge
-	(1, 33),  // 142: slope_04_low_pocket
-	(5, 39),  // 143: slope_05_bend120
-	(36, 54), // 144: slope_06_double_bends
-	(52, 62), // 145: slope_07_bifurcation_left
-	(44, 62), // 146: slope_08_dogleg_right
-	(42, 63), // 147: slope_09_birdsfoot
-	(54, 63), // 148: slope_10_straight_channel
-	(58, 63), // 149: slope_11_dogleg_left
-	(55, 63), // 150: slope_12_high_tongue
+	(7, 39),  // 154: slope_01_half_plane
+	(3, 35),  // 155: slope_02_concave_bay
+	(15, 47), // 156: slope_03_convex_ridge
+	(1, 33),  // 157: slope_04_low_pocket
+	(5, 39),  // 158: slope_05_bend120
+	(36, 54), // 159: slope_06_double_bends
+	(52, 62), // 160: slope_07_bifurcation_left
+	(44, 62), // 161: slope_08_dogleg_right
+	(42, 63), // 162: slope_09_birdsfoot
+	(54, 63), // 163: slope_10_straight_channel
+	(58, 63), // 164: slope_11_dogleg_left
+	(55, 63), // 165: slope_12_high_tongue
 ];
 
 /// Resolve a slope `(low_edge_mask, low_vert_mask)` pair to `(variant_index, yaw_index)`.
@@ -594,6 +609,23 @@ pub fn validate_connectivity(cells: &[HexCell]) -> Result<(), String> {
 					"edge mismatch at ({}, {}) [{} yaw {}] dir {} ({:?}) vs ({}, {}) [{} yaw {}] dir {} ({:?})",
 					cell.q, cell.r, TILE_VARIANT_DIRS[cell.variant_index], cell.yaw_index, dir, ea, neighbor.q, neighbor.r, TILE_VARIANT_DIRS[neighbor.variant_index], neighbor.yaw_index, opp, eb,
 				));
+			}
+
+			// Bab channel subtype (N wadi vs W estuary) must agree across
+			// a shared edge: bed depth and water level differ by subtype,
+			// so an N|W join (only possible via fallback resolution)
+			// steps the channel bed and fan surface at the seam.
+			if (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&cell.variant_index)
+				&& (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&neighbor.variant_index)
+			{
+				let sa = bab_rotate_states(CANONICAL_BAB_SPECS[cell.variant_index - BAB_VARIANT_START].1, cell.yaw_index);
+				let sb = bab_rotate_states(CANONICAL_BAB_SPECS[neighbor.variant_index - BAB_VARIANT_START].1, neighbor.yaw_index);
+				if (sa[dir] == 3 || sa[dir] == 4) && (sb[opp] == 3 || sb[opp] == 4) && sa[dir] != sb[opp] {
+					return Err(format!(
+						"channel subtype mismatch at ({}, {}) [{} yaw {}] dir {} (state {}) vs ({}, {}) [{} yaw {}] dir {} (state {})",
+						cell.q, cell.r, TILE_VARIANT_DIRS[cell.variant_index], cell.yaw_index, dir, sa[dir], neighbor.q, neighbor.r, TILE_VARIANT_DIRS[neighbor.variant_index], neighbor.yaw_index, opp, sb[opp],
+					));
+				}
 			}
 
 			if is_slope_cell(cell) || is_slope_cell(neighbor) {

@@ -2201,7 +2201,7 @@ mod tests {
 
 		let mangroves: Vec<&HexCell> = world.cells().iter().filter(|c| (MANGROVE_FEATURE_START..MANGROVE_FEATURE_START + MANGROVE_FEATURE_COUNT).contains(&c.variant_index)).collect();
 		assert!(!mangroves.is_empty(), "expected mangrove trees in procedural world");
-		let bab_has = |v: usize, st: u8| (71..=134).contains(&v) && CANONICAL_BAB_SPECS[v - 71].1.iter().any(|&x| x == st);
+		let bab_has = |v: usize, st: u8| (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&v) && CANONICAL_BAB_SPECS[v - 71].1.iter().any(|&x| x == st);
 		let mouth_mangroves = mangroves.iter().filter(|c| bab_has(terrain[&(c.q, c.r)], 4) && bab_has(terrain[&(c.q, c.r)], 5)).count();
 		assert!(mouth_mangroves > 0, "expected mangrove features on river-mouth mud banks (mouth={mouth_mangroves}, total={})", mangroves.len());
 		let river_mangroves = mangroves.iter().filter(|c| bab_has(terrain[&(c.q, c.r)], 4) && !bab_has(terrain[&(c.q, c.r)], 5)).count();
@@ -2212,7 +2212,7 @@ mod tests {
 		let min_mangrove_d2 = (world.params().mangrove_min_dist as f32 - 1e-4).powi(2);
 		for (i, a) in mangroves.iter().enumerate() {
 			let v = terrain[&(a.q, a.r)];
-			assert!((2..=70).contains(&v) || (71..=134).contains(&v), "mangrove on non-shoreline hex ({}, {}) variant {}", a.q, a.r, v);
+			assert!((2..=70).contains(&v) || (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&v), "mangrove on non-shoreline hex ({}, {}) variant {}", a.q, a.r, v);
 			assert_eq!(world_to_nearest_hex(a.world_pos[0] as f64, a.world_pos[2] as f64), (a.q, a.r), "mangrove world_pos does not map to owning hex ({}, {})", a.q, a.r);
 			for b in &mangroves[i + 1..] {
 				let dx = a.world_pos[0] - b.world_pos[0];
@@ -2346,8 +2346,8 @@ mod tests {
 
 		assert_eq!(validate_connectivity(world.cells()), Ok(()));
 
-		let is_inland_river = |v: usize| (71..=134).contains(&v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && !tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
-		let is_mouth = |v: usize| (71..=134).contains(&v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
+		let is_inland_river = |v: usize| (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && !tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
+		let is_mouth = |v: usize| (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
 
 		let terrain: HashMap<(i32, i32), HexCell> = world.cells().iter().filter(|c| c.variant_index < FEATURE_VARIANT_START).map(|c| ((c.q, c.r), c.clone())).collect();
 
@@ -2407,7 +2407,7 @@ mod tests {
 		let mut world = ProceduralWorld::with_params(params);
 		world.extend_radius(15);
 
-		let has_any_river = world.cells().iter().any(|c| c.variant_index < FEATURE_VARIANT_START && (71..=82).contains(&c.variant_index));
+		let has_any_river = world.cells().iter().any(|c| c.variant_index < FEATURE_VARIANT_START && (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&c.variant_index));
 		assert!(!has_any_river, "expected no rivers when there is no ocean");
 	}
 
@@ -2421,8 +2421,8 @@ mod tests {
 			let mut world = ProceduralWorld::with_params(params);
 			world.extend_radius(30);
 
-			let is_inland_river = |v: usize| (71..=134).contains(&v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && !tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
-			let is_mouth = |v: usize| (71..=134).contains(&v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
+			let is_inland_river = |v: usize| (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && !tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
+			let is_mouth = |v: usize| (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
 			let terrain: HashMap<(i32, i32), HexCell> = world.cells().iter().filter(|c| c.variant_index < FEATURE_VARIANT_START).map(|c| ((c.q, c.r), c.clone())).collect();
 
 			for (&coord, cell) in &terrain {

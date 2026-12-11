@@ -372,45 +372,45 @@ pub struct ResolvedTileTextures {
 }
 
 pub const WATER_VARIANT_INDEX: usize = 0;
-pub const FULL_LAND_VARIANTS: [usize; 4] = [1, 135, 136, 137];
+pub const FULL_LAND_VARIANTS: [usize; 4] = [1, 150, 151, 152];
 pub const BAB_VARIANT_START: usize = 71;
-pub const BAB_VARIANT_COUNT: usize = 64;
-pub const DEBUG_VARIANT_INDEX: usize = 138;
-pub const SLOPE_VARIANT_START: usize = 139;
+pub const BAB_VARIANT_COUNT: usize = 79;
+pub const DEBUG_VARIANT_INDEX: usize = 153;
+pub const SLOPE_VARIANT_START: usize = 154;
 pub const SLOPE_VARIANT_COUNT: usize = 12;
-pub const FEATURE_VARIANT_START: usize = 151;
-pub const ACACIA_FEATURE_START: usize = 151;
+pub const FEATURE_VARIANT_START: usize = 166;
+pub const ACACIA_FEATURE_START: usize = 166;
 pub const ACACIA_FEATURE_COUNT: usize = 7;
-pub const MANGROVE_FEATURE_START: usize = 158;
+pub const MANGROVE_FEATURE_START: usize = 173;
 pub const MANGROVE_FEATURE_COUNT: usize = 6;
-pub const MANGROVE_BUSH_FEATURE_START: usize = 164;
+pub const MANGROVE_BUSH_FEATURE_START: usize = 179;
 pub const MANGROVE_BUSH_FEATURE_COUNT: usize = 4;
-pub const MANGROVE_ISLET_FEATURE_START: usize = 168;
+pub const MANGROVE_ISLET_FEATURE_START: usize = 183;
 pub const MANGROVE_ISLET_FEATURE_COUNT: usize = 3;
-pub const SCRUB_TREE_FEATURE_START: usize = 171;
+pub const SCRUB_TREE_FEATURE_START: usize = 186;
 pub const SCRUB_TREE_FEATURE_COUNT: usize = 4;
-pub const DEADWOOD_FEATURE_START: usize = 175;
+pub const DEADWOOD_FEATURE_START: usize = 190;
 pub const DEADWOOD_FEATURE_COUNT: usize = 4;
-pub const TUSSOCK_FEATURE_START: usize = 179;
+pub const TUSSOCK_FEATURE_START: usize = 194;
 pub const TUSSOCK_FEATURE_COUNT: usize = 4;
-pub const SALICORNIA_MAT_FEATURE_START: usize = 183;
+pub const SALICORNIA_MAT_FEATURE_START: usize = 198;
 pub const SALICORNIA_MAT_FEATURE_COUNT: usize = 4;
-pub const PALM_FEATURE_START: usize = 187;
+pub const PALM_FEATURE_START: usize = 202;
 pub const PALM_FEATURE_COUNT: usize = 4;
-pub const FEVER_TREE_FEATURE_START: usize = 191;
+pub const FEVER_TREE_FEATURE_START: usize = 206;
 pub const FEVER_TREE_FEATURE_COUNT: usize = 4;
-pub const BAOBAB_FEATURE_START: usize = 195;
+pub const BAOBAB_FEATURE_START: usize = 210;
 pub const BAOBAB_FEATURE_COUNT: usize = 4;
-pub const ALGAE_FEATURE_START: usize = 199;
+pub const ALGAE_FEATURE_START: usize = 214;
 pub const ALGAE_FEATURE_COUNT: usize = 6;
-pub const UNDERWATER_ROCK_FEATURE_START: usize = 205;
+pub const UNDERWATER_ROCK_FEATURE_START: usize = 220;
 pub const UNDERWATER_ROCK_FEATURE_COUNT: usize = 3;
-pub const FISH_SCHOOL_FEATURE_START: usize = 208;
+pub const FISH_SCHOOL_FEATURE_START: usize = 223;
 pub const FISH_SCHOOL_FEATURE_COUNT: usize = 2;
-pub const SEA_TURTLE_FEATURE_START: usize = 210;
+pub const SEA_TURTLE_FEATURE_START: usize = 225;
 pub const SEA_TURTLE_FEATURE_COUNT: usize = 3;
 
-pub const TILE_VARIANT_DIRS: [&str; 213] = [
+pub const TILE_VARIANT_DIRS: [&str; 228] = [
 	"db_01_full_water",
 	"db_02_full_land",
 	"db_03_half_plane",
@@ -546,6 +546,21 @@ pub const TILE_VARIANT_DIRS: [&str; 213] = [
 	"bab_48",
 	"bab_49",
 	"bab_50",
+	"bab_51",
+	"bab_52",
+	"bab_53",
+	"bab_54",
+	"bab_55",
+	"bab_56",
+	"bab_57",
+	"bab_58",
+	"bab_59",
+	"bab_60",
+	"bab_61",
+	"bab_62",
+	"bab_63",
+	"bab_64",
+	"bab_65",
 	"db_02b_full_land_grove",
 	"db_02d_full_land_meadow",
 	"db_02c_full_land_tallgrass",

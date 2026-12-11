@@ -1,0 +1,3 @@
+#!/usr/bin/env -S ulam ../dualblob/common.ulam common.ulam bab_61.ulam
+// Bab archetype 61: bend60 estuary-wadi pair, mudflat sides (engine states [4, 3, 2, 2, 2, 2], bow 0.0).
+fn main(seed: int) -> Surface = build_bab_tile(seed: seed, s0: 4, s1: 3, s2: 2, s3: 2, s4: 2, s5: 2, bow: 0.0);

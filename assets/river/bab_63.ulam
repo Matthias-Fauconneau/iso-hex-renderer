@@ -1,0 +1,3 @@
+#!/usr/bin/env -S ulam ../dualblob/common.ulam common.ulam bab_63.ulam
+// Bab archetype 63: bend120 wadi-estuary pair (mirror chirality), mudflat sides (engine states [3, 2, 4, 2, 2, 2], bow 0.0).
+fn main(seed: int) -> Surface = build_bab_tile(seed: seed, s0: 3, s1: 2, s2: 4, s3: 2, s4: 2, s5: 2, bow: 0.0);
