@@ -3,7 +3,7 @@ use std::{cell::RefCell, collections::{HashMap, HashSet, VecDeque}, path::Path};
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
-use super::{CANONICAL_DUAL_BLOB_SPECS, HEX_DIRS, HexCell, has_exact_dual_blob_variant, resolve_dual_blob_variant, resolve_mouth_variant, resolve_river_variant};
+use super::{CANONICAL_DUAL_BLOB_SPECS, CANONICAL_MOUTH_SPECS, HEX_DIRS, HexCell, has_exact_dual_blob_variant, resolve_dual_blob_variant, resolve_mouth_variant, resolve_river_variant};
 use crate::renderer::{
 	ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, ALGAE_FEATURE_COUNT, ALGAE_FEATURE_START, BAOBAB_FEATURE_COUNT, BAOBAB_FEATURE_START, DEADWOOD_FEATURE_COUNT, DEADWOOD_FEATURE_START, FEVER_TREE_FEATURE_COUNT, FEVER_TREE_FEATURE_START, FISH_SCHOOL_FEATURE_COUNT, FISH_SCHOOL_FEATURE_START, FULL_LAND_VARIANTS, MANGROVE_BUSH_FEATURE_COUNT, MANGROVE_BUSH_FEATURE_START,
 	MANGROVE_FEATURE_COUNT, MANGROVE_FEATURE_START, MANGROVE_ISLET_FEATURE_COUNT, MANGROVE_ISLET_FEATURE_START, PALM_FEATURE_COUNT, PALM_FEATURE_START, SALICORNIA_MAT_FEATURE_COUNT, SALICORNIA_MAT_FEATURE_START, SCRUB_TREE_FEATURE_COUNT, SCRUB_TREE_FEATURE_START, SEA_TURTLE_FEATURE_COUNT, SEA_TURTLE_FEATURE_START, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START,
@@ -22,6 +22,9 @@ const UNDERWATER_GRID_ANGLE: f64 = 0.785_398_163_397_448_3;
 const GLB_APOTHEM: f64 = 6.;
 const GLB_GROUND_Y: f64 = 0.28;
 const GLB_BED_Y: f64 = -0.36;
+const GLB_RIVER_BED_Y: f64 = -0.18;
+/// Canonical river crossing tilt (rad), mirroring `RIVER_CROSS_TILT` in `assets/river/common.ulam`.
+const RIVER_CROSS_TILT: f64 = 0.18;
 
 /// High-level procedural landmass layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
@@ -406,6 +409,168 @@ fn dual_blob_height(seed: u64, x: f64, z: f64, edge_mask: u8, vert_mask: u8, apo
 		let und = 0.08 * (x * 0.55 + 0.4).sin() * (z * 0.50 - 0.3).cos() * land_lock * (1. - edge_blend);
 		lerp(GLB_BED_Y, GLB_GROUND_Y, bank) + und * bank
 	}
+}
+
+/// World point -> tile-local GLB coordinates (inverse yaw rotation about the hex center).
+fn tile_local_glb(q: i32, r: i32, yaw_index: usize, wx: f64, wz: f64) -> (f64, f64) {
+	let (cx, cz) = hex_center_f64(q, r);
+	let inv_scale = 1. / GLB_TO_WORLD_SCALE as f64;
+	let theta = (yaw_index as f64) * std::f64::consts::FRAC_PI_3;
+	let (sin_t, cos_t) = theta.sin_cos();
+	let dx = (wx - cx) * inv_scale;
+	let dz = (wz - cz) * inv_scale;
+	(dx * cos_t + dz * sin_t, -dx * sin_t + dz * cos_t)
+}
+
+fn dual_land_lock(x: f64, z: f64, edge_mask: u8, vert_mask: u8, apothem: f64) -> f64 {
+	let mut d_land = 999f64;
+	for e in 0..6 {
+		d_land = d_land.min(dual_edge_land_dist(x, z, edge_mask, vert_mask, e, apothem));
+	}
+	smoothstep_f64(0., 0.85, d_land)
+}
+
+/// Mirror of the river tilted-crossing contract in `assets/river/common.ulam`
+/// (keep in sync): constant-sign crossing tilt, cubic pair centerlines with
+/// optional bow, curvature-windowed bank asymmetry, canonical bank profile.
+fn river_edge_normal(e: usize) -> (f64, f64) {
+	let ang = e as f64 * std::f64::consts::FRAC_PI_3;
+	let (s, c) = ang.sin_cos();
+	(c, s)
+}
+
+fn river_out_dir(e: usize) -> (f64, f64) {
+	let (nx, nz) = river_edge_normal(e);
+	let (tx, tz) = (-nz, nx);
+	let ct = RIVER_CROSS_TILT.cos();
+	let st = RIVER_CROSS_TILT.sin();
+	(nx * ct + tx * st, nz * ct + tz * st)
+}
+
+fn river_bank_profile(d: f64) -> f64 {
+	// Style 1 canonical cross-section (all shipped river tiles use style 1).
+	smoothstep_f64(0.30, 1.30, d) * 0.72 + smoothstep_f64(1.30, 2.20, d) * 0.28
+}
+
+fn river_bez_pt(p0: (f64, f64), p1: (f64, f64), p2: (f64, f64), p3: (f64, f64), t: f64) -> (f64, f64) {
+	let mt = 1. - t;
+	let w0 = mt * mt * mt;
+	let w1 = 3. * mt * mt * t;
+	let w2 = 3. * mt * t * t;
+	let w3 = t * t * t;
+	(w0 * p0.0 + w1 * p1.0 + w2 * p2.0 + w3 * p3.0, w0 * p0.1 + w1 * p1.1 + w2 * p2.1 + w3 * p3.1)
+}
+
+fn river_bez_d1(p0: (f64, f64), p1: (f64, f64), p2: (f64, f64), p3: (f64, f64), t: f64) -> (f64, f64) {
+	let mt = 1. - t;
+	let a = 3. * mt * mt;
+	let b = 6. * mt * t;
+	let c = 3. * t * t;
+	(a * (p1.0 - p0.0) + b * (p2.0 - p1.0) + c * (p3.0 - p2.0), a * (p1.1 - p0.1) + b * (p2.1 - p1.1) + c * (p3.1 - p2.1))
+}
+
+fn river_bez_d2(p0: (f64, f64), p1: (f64, f64), p2: (f64, f64), p3: (f64, f64), t: f64) -> (f64, f64) {
+	let a = 6. * (1. - t);
+	let b = 6. * t;
+	(
+		a * (p2.0 - 2. * p1.0 + p0.0) + b * (p3.0 - 2. * p2.0 + p1.0),
+		a * (p2.1 - 2. * p1.1 + p0.1) + b * (p3.1 - 2. * p2.1 + p1.1),
+	)
+}
+
+/// Returns `(effective_distance, asym)` mirroring `river_pair_hit` + the
+/// degree-2 branch of `river_hit` in `assets/river/common.ulam`.
+fn river_pair_hit(x: f64, z: f64, ea: usize, eb: usize, apothem: f64, bow: f64) -> (f64, f64) {
+	let n0 = river_edge_normal(ea);
+	let n3 = river_edge_normal(eb);
+	let p0 = (n0.0 * apothem, n0.1 * apothem);
+	let p3 = (n3.0 * apothem, n3.1 * apothem);
+	let ua = river_out_dir(ea);
+	let ub = river_out_dir(eb);
+	let tl = apothem * 0.72;
+	let p1 = (p0.0 - ua.0 * tl, p0.1 - ua.1 * tl);
+	let p2 = (p3.0 - ub.0 * tl, p3.1 - ub.1 * tl);
+	let chord_len = ((p3.0 - p0.0).powi(2) + (p3.1 - p0.1).powi(2)).sqrt();
+	let perp = (-(p3.1 - p0.1) / chord_len, (p3.0 - p0.0) / chord_len);
+	let pair_pt = |t: f64| {
+		let b = river_bez_pt(p0, p1, p2, p3, t);
+		let s = (std::f64::consts::PI * t).sin();
+		let off = bow * s * s;
+		(b.0 + perp.0 * off, b.1 + perp.1 * off)
+	};
+
+	let mut best = (f64::INFINITY, 0f64, 0f64, 0f64);
+	for k in 0..14 {
+		let t0 = k as f64 / 14.;
+		let t1 = (k as f64 + 1.) / 14.;
+		let qa = pair_pt(t0);
+		let qb = pair_pt(t1);
+		let abx = qb.0 - qa.0;
+		let abz = qb.1 - qa.1;
+		let len2 = abx * abx + abz * abz;
+		let tt = if len2 > 0.000001 { (((x - qa.0) * abx + (z - qa.1) * abz) / len2).clamp(0., 1.) } else { 0. };
+		let cx = qa.0 + abx * tt;
+		let cz = qa.1 + abz * tt;
+		let d = ((x - cx).powi(2) + (z - cz).powi(2)).sqrt();
+		if d < best.0 {
+			best = (d, t0 + (t1 - t0) * tt, cx, cz);
+		}
+	}
+
+	let d1 = river_bez_d1(p0, p1, p2, p3, best.1);
+	let d2 = river_bez_d2(p0, p1, p2, p3, best.1);
+	let cross_curv = d1.0 * d2.1 - d1.1 * d2.0;
+	let plen = (d1.0 * d1.0 + d1.1 * d1.1).sqrt();
+	let kappa = cross_curv / (plen * plen * plen + 0.000001);
+	let side_cross = d1.0 * (z - best.3) - d1.1 * (x - best.2);
+	let sgn_side = if side_cross >= 0. { 1. } else { -1. };
+	let sgn_curv = if cross_curv >= 0. { 1. } else { -1. };
+	let wt = (std::f64::consts::PI * best.1).sin();
+	let mut asym = sgn_side * sgn_curv * (kappa.abs() * 2.4).clamp(0., 1.) * wt * wt;
+	let hn = hex_norm(x, z, apothem);
+	let rim_t = smoothstep_f64(0.55, 0.97, hn);
+	asym *= 1. - rim_t;
+	((best.0 * (1. - asym * 0.38)).max(0.), asym)
+}
+
+fn river_mouth_bow(water_mask: u8) -> f64 {
+	let bit1 = water_mask & (1 << 1) != 0;
+	let bit5 = water_mask & (1 << 5) != 0;
+	if bit1 && !bit5 {
+		-1.5
+	} else if bit5 && !bit1 {
+		1.5
+	} else if water_mask == 1 {
+		-0.9
+	} else {
+		0.
+	}
+}
+
+fn river_mouth_spit(x: f64, z: f64, apothem: f64, bow: f64) -> f64 {
+	let tt = ((x + apothem) / (2. * apothem)).clamp(0., 1.);
+	let s = (std::f64::consts::PI * tt).sin();
+	let cz = (z + bow * s * s).abs();
+	let band_z = smoothstep_f64(0.9, 1.9, cz) * (1. - smoothstep_f64(2.4, 3.4, cz));
+	let band_x = smoothstep_f64(-0.8, 1.8, x) * (1. - smoothstep_f64(3.4, 5.4, x));
+	band_z * band_x
+}
+
+/// Mirror of `river_mouth_height` in `assets/river/common.ulam`.
+fn river_mouth_height(seed: u64, x: f64, z: f64, water_mask: u8, vert_mask: u8, apothem: f64) -> f64 {
+	let bow = river_mouth_bow(water_mask);
+	let (d_r, _) = river_pair_hit(x, z, 0, 3, apothem, bow);
+	let flare_t = smoothstep_f64(-apothem * 0.55, apothem * 0.55, x);
+	let d_river = d_r / (1. + 3.0 * flare_t);
+	let river_bank = river_bank_profile(d_river);
+	let river_bed_y = lerp(GLB_RIVER_BED_Y, GLB_BED_Y, flare_t);
+	let mut y_river = lerp(river_bed_y, GLB_GROUND_Y, river_bank);
+	let spit = river_mouth_spit(x, z, apothem, bow);
+	y_river += spit * 0.34 * (1. - river_bank * 0.5);
+	let y_coast = dual_blob_height(seed, x, z, water_mask, vert_mask, apothem);
+	let river_lock = dual_land_lock(x, z, 8, 0, apothem);
+	let y_river_locked = lerp(GLB_GROUND_Y, y_river, river_lock);
+	y_river_locked.min(y_coast)
 }
 
 /// Infinite, deterministic procedural mangrove world that generates hexes just-in-time
@@ -1235,25 +1400,30 @@ impl ProceduralWorld {
 	fn coastal_surface_glb_y(&self, q: i32, r: i32, variant_index: usize, yaw_index: usize, wx: f64, wz: f64) -> f64 {
 		let (edge_mask, vert_mask) = CANONICAL_DUAL_BLOB_SPECS[variant_index];
 		let tile_seed = 1 + edge_mask as u64 * 137 + vert_mask as u64 * 251;
-		let (cx, cz) = hex_center_f64(q, r);
-		let inv_scale = 1. / GLB_TO_WORLD_SCALE as f64;
-		let theta = (yaw_index as f64) * std::f64::consts::FRAC_PI_3;
-		let (sin_t, cos_t) = theta.sin_cos();
-		let dx = (wx - cx) * inv_scale;
-		let dz = (wz - cz) * inv_scale;
-		let lx = dx * cos_t + dz * sin_t;
-		let lz = -dx * sin_t + dz * cos_t;
+		let (lx, lz) = tile_local_glb(q, r, yaw_index, wx, wz);
 		dual_blob_height(tile_seed, lx, lz, edge_mask, vert_mask, GLB_APOTHEM)
+	}
+
+	fn mouth_surface_glb_y(&self, q: i32, r: i32, variant_index: usize, yaw_index: usize, wx: f64, wz: f64) -> f64 {
+		let &(_, _, water_mask, vert_mask) = &CANONICAL_MOUTH_SPECS[variant_index - 76];
+		// 47 is ulam's default `seed` for `main(seed: int)` (ulam/src/main.rs).
+		let tile_seed = 47 + water_mask as u64 * 211 + vert_mask as u64 * 307 + 901;
+		let (lx, lz) = tile_local_glb(q, r, yaw_index, wx, wz);
+		river_mouth_height(tile_seed, lx, lz, water_mask, vert_mask, GLB_APOTHEM)
 	}
 
 	fn valid_mangrove_candidate(&mut self, gx: i32, gz: i32) -> Option<(f64, f64, u64, f64)> {
 		let (wx, wz, prio) = self.mangrove_candidate(gx, gz)?;
 		let (nq, nr) = world_to_nearest_hex(wx, wz);
 		let (variant_index, yaw_index) = self.resolve_tile(nq, nr);
-		if !(2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) {
+		// Dual-blob shoreline tiles and river-mouth tiles (mud banks/spits).
+		let py_glb = if (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) {
+			self.coastal_surface_glb_y(nq, nr, variant_index, yaw_index, wx, wz)
+		} else if (76..=79).contains(&variant_index) {
+			self.mouth_surface_glb_y(nq, nr, variant_index, yaw_index, wx, wz)
+		} else {
 			return None;
-		}
-		let py_glb = self.coastal_surface_glb_y(nq, nr, variant_index, yaw_index, wx, wz);
+		};
 		if py_glb < self.params.mangrove_min_height || py_glb > self.params.mangrove_max_height {
 			return None;
 		}
@@ -1509,7 +1679,7 @@ impl ProceduralWorld {
 					}
 				}
 			}
-		} else if (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) {
+		} else if (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) || (76..=79).contains(&variant_index) {
 			let cell_size = self.params.mangrove_cell_size();
 			let min_dist = self.params.mangrove_min_dist.max(0.05);
 			let (uc, vc) = world_to_grid(cx, cz, cell_size, MANGROVE_GRID_ANGLE);
@@ -1704,11 +1874,13 @@ mod tests {
 
 		let mangroves: Vec<&HexCell> = world.cells().iter().filter(|c| (MANGROVE_FEATURE_START..MANGROVE_FEATURE_START + MANGROVE_FEATURE_COUNT).contains(&c.variant_index)).collect();
 		assert!(!mangroves.is_empty(), "expected mangrove trees in procedural world");
+		let mouth_mangroves = mangroves.iter().filter(|c| (76..=79).contains(&terrain[&(c.q, c.r)])).count();
+		assert!(mouth_mangroves > 0, "expected mangrove features on river-mouth mud banks (mouth={mouth_mangroves}, total={})", mangroves.len());
 
 		let min_mangrove_d2 = (world.params().mangrove_min_dist as f32 - 1e-4).powi(2);
 		for (i, a) in mangroves.iter().enumerate() {
 			let v = terrain[&(a.q, a.r)];
-			assert!((2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&v), "mangrove on non-shoreline hex ({}, {}) variant {}", a.q, a.r, v);
+			assert!((2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&v) || (76..=79).contains(&v), "mangrove on non-shoreline hex ({}, {}) variant {}", a.q, a.r, v);
 			assert_eq!(world_to_nearest_hex(a.world_pos[0] as f64, a.world_pos[2] as f64), (a.q, a.r), "mangrove world_pos does not map to owning hex ({}, {})", a.q, a.r);
 			for b in &mangroves[i + 1..] {
 				let dx = a.world_pos[0] - b.world_pos[0];
@@ -1716,6 +1888,22 @@ mod tests {
 				assert!(dx * dx + dz * dz >= min_mangrove_d2, "mangroves too close: ({:?}) vs ({:?})", a.world_pos, b.world_pos);
 			}
 		}
+	}
+
+	#[test]
+	fn river_mouth_mirror_entry_bed_and_spit() {
+		// mouth_01 canonical (water=1, vert=33) with ulam's default seed 47.
+		let seed = 47 + 211 + 33 * 307 + 901;
+		let y_entry = river_mouth_height(seed, -6., 0., 1, 33, GLB_APOTHEM);
+		assert!((y_entry - GLB_RIVER_BED_Y).abs() < 0.02, "entry bed {y_entry} != {GLB_RIVER_BED_Y}");
+
+		let bow = river_mouth_bow(1);
+		let tt = ((2.5 + GLB_APOTHEM) / (2. * GLB_APOTHEM)).clamp(0., 1.);
+		let s = (std::f64::consts::PI * tt).sin();
+		let z_spit = -bow * s * s + 2.1;
+		assert!(river_mouth_spit(2.5, z_spit, GLB_APOTHEM, bow) > 0.9, "spit crest not found at z={z_spit}");
+		let y_spit = river_mouth_height(seed, 2.5, z_spit, 1, 33, GLB_APOTHEM);
+		assert!(y_spit > -0.03 && y_spit < 0.2, "spit height {y_spit} should sit just above sea level");
 	}
 
 	#[test]
