@@ -32,6 +32,25 @@ pub struct CompareArgs {
 	/// Skip 'cargo build --release' and use existing target/release/iso-hex-renderer
 	#[arg(long)]
 	pub no_build: bool,
+
+	/// Crop rectangle X,Y,W,H to also stat + save (repeatable, clamped to frame)
+	#[arg(long = "crop", value_name = "X,Y,W,H", value_parser = parse_crop)]
+	pub crop: Vec<[u32; 4]>,
+}
+
+fn parse_crop(s: &str) -> Result<[u32; 4], String> {
+	let parts: Vec<&str> = s.split(',').collect();
+	if parts.len() != 4 {
+		return Err(format!("Invalid --crop '{s}'. Expected X,Y,W,H"));
+	}
+	let mut out = [0u32; 4];
+	for (i, p) in parts.iter().enumerate() {
+		out[i] = p.trim().parse().map_err(|_| format!("Invalid --crop '{s}'. Expected X,Y,W,H as unsigned integers"))?;
+	}
+	if out[2] == 0 || out[3] == 0 {
+		return Err(format!("Invalid --crop '{s}'. W and H must be > 0"));
+	}
+	Ok(out)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -212,5 +231,21 @@ pub fn run(args: CompareArgs, repo_root: &Path) -> Result<(), String> {
 
 	save_preview(&img_a, &img_b, args.preview_width, &preview_path)?;
 	println!("Saved preview (A | B | 4x diff): {}", preview_path.display());
+
+	let (img_w, img_h) = img_a.dimensions();
+	for (i, crop) in args.crop.iter().enumerate() {
+		let [x, y, w, h] = *crop;
+		if x >= img_w || y >= img_h {
+			return Err(format!("--crop[{i}] {crop:?} starts outside {}x{} frame", img_w, img_h));
+		}
+		let (cw, ch) = (w.min(img_w - x), h.min(img_h - y));
+		let ca = image::imageops::crop_imm(&img_a, x, y, cw, ch).to_image();
+		let cb = image::imageops::crop_imm(&img_b, x, y, cw, ch).to_image();
+		let cs = compute_stats(&ca, &cb)?;
+		println!("Crop[{i}] x={x} y={y} w={cw} h={ch}: bright A={:.2} B={:.2} diff={:.2}% mae={:.2}", cs.bright_a, cs.bright_b, cs.pct_differ, cs.mae);
+		ca.save(args.out_dir.join(format!("crop{i}_a.png"))).map_err(|e| format!("Failed to save crop{i}_a.png: {e}"))?;
+		cb.save(args.out_dir.join(format!("crop{i}_b.png"))).map_err(|e| format!("Failed to save crop{i}_b.png: {e}"))?;
+		save_preview(&ca, &cb, args.preview_width, &args.out_dir.join(format!("crop{i}_preview.png")))?;
+	}
 	Ok(())
 }
