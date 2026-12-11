@@ -262,6 +262,10 @@ struct CliArgs {
 	#[arg(long)]
 	zstd: bool,
 
+	/// Encode KTX2 at UltraFast quality (faster, lower quality; for iteration bakes)
+	#[arg(long)]
+	quick_encode: bool,
+
 	#[arg(long)]
 	mipmap: bool,
 
@@ -331,6 +335,7 @@ struct RenderPassSpec {
 struct Ktx2Options {
 	format: Option<String>,
 	zstd: bool,
+	quick_encode: bool,
 	mipmap: bool,
 	mipmap_modes: Vec<RenderMode>,
 	mipmap_count: Option<usize>,
@@ -539,7 +544,7 @@ struct LoadedModel {
 
 enum SaveKind {
 	Pass { bytes: Vec<u8>, width: u32, height: u32, is_rgba16f: bool, output: PathBuf, mode: RenderMode, ktx2: Ktx2Options, meta: (u32, u32, u32, [f32; 2]), receiver_mask: Option<Arc<Vec<bool>>> },
-	SunCaster { bytes: Vec<u8>, width: u32, height: u32, out_dir: PathBuf, zstd: bool, meta: (u32, u32, u32, [f32; 2]), sun_rel: usize },
+	SunCaster { bytes: Vec<u8>, width: u32, height: u32, out_dir: PathBuf, zstd: bool, quick_encode: bool, meta: (u32, u32, u32, [f32; 2]), sun_rel: usize },
 }
 
 struct SavePool {
@@ -555,7 +560,11 @@ impl SavePool {
 		let rx = Arc::new(Mutex::new(rx));
 		let in_flight = Arc::new(AtomicUsize::new(0));
 		let errors = Arc::new(Mutex::new(Vec::new()));
-		let count = thread::available_parallelism().map_or(4, |n| n.get().clamp(1, 8));
+		let count = std::env::var("BAKER_SAVE_WORKERS")
+			.ok()
+			.and_then(|v| v.parse::<usize>().ok())
+			.map(|n| n.clamp(1, 32))
+			.unwrap_or_else(|| thread::available_parallelism().map_or(4, |n| n.get().clamp(1, 8)));
 		let mut workers = Vec::with_capacity(count);
 		for _ in 0..count {
 			let rx = Arc::clone(&rx);
@@ -844,7 +853,7 @@ fn dilate_rgba16_rgb(w: usize, h: usize, rgba16_bytes: &mut [u8], passes: usize)
 	}
 }
 
-fn encode_ktx2_mips(mips: &[(Vec<u8>, u32, u32)], bytes_per_pixel: u32, in_format: ctt::Format, target_str: &str, zstd: bool) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
+fn encode_ktx2_mips(mips: &[(Vec<u8>, u32, u32)], bytes_per_pixel: u32, in_format: ctt::Format, target_str: &str, zstd: bool, quick: bool) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
 	use ctt::FormatExt as _;
 	let target_format = match ctt::parse_format(target_str)? {
 		ctt::TargetFormat::Compressed { format: f, encoder } => ctt::TargetFormat::Compressed { format: f.with_color_space(ctt::ColorSpace::Linear), encoder },
@@ -853,7 +862,7 @@ fn encode_ktx2_mips(mips: &[(Vec<u8>, u32, u32)], bytes_per_pixel: u32, in_forma
 	let container = if zstd { ctt::Container::ktx2_zstd(0) } else { ctt::Container::ktx2() };
 	let surfaces: Vec<ctt::SurfaceRef<'_>> = mips.iter().map(|(data, width, height)| ctt::SurfaceRef { data, width: *width, height: *height, depth: 1, stride: (*width) * bytes_per_pixel, slice_stride: 0 }).collect();
 	let img = ctt::ImageRef { surfaces: vec![surfaces], kind: ctt::TextureKind::Texture2D, desc: ctt::FormatDesc { format: in_format, color_space: ctt::ColorSpace::Linear, alpha: ctt::AlphaMode::Opaque } };
-	let output = ctt::convert(img, ctt::ConvertSettings { format: Some(target_format), container, allow_discarding_alpha: true, ..Default::default() })?;
+	let output = ctt::convert(img, ctt::ConvertSettings { format: Some(target_format), container, allow_discarding_alpha: true, quality: if quick { ctt::Quality::UltraFast } else { ctt::Quality::Basic }, ..Default::default() })?;
 	let ctt::PipelineOutput::Encoded(bytes) = output else {
 		return Err("ctt did not produce encoded KTX2 bytes".into());
 	};
@@ -1187,7 +1196,7 @@ fn encode_foliage_bin(mips: &[(Vec<u8>, u32, u32)]) -> Vec<u8> {
 }
 
 fn save_sun_caster(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-	let SaveKind::SunCaster { bytes, width, height, out_dir, zstd, meta, sun_rel } = job else { unreachable!() };
+	let SaveKind::SunCaster { bytes, width, height, out_dir, zstd, quick_encode, meta, sun_rel } = job else { unreachable!() };
 	fs::create_dir_all(out_dir)?;
 	write_meta_json(&out_dir.join(format!("sun_meta_{sun_rel}.json")), *meta)?;
 	if *sun_rel == 0 {
@@ -1236,7 +1245,7 @@ fn save_sun_caster(job: &SaveKind) -> Result<(), Box<dyn std::error::Error + Sen
 	}
 
 	let mips = build_sun_caster_mips(pw, ph, base_cov, base_wy);
-	let caster_ktx2 = encode_ktx2_mips(&mips, 4, ctt::Format::R16G16_UNORM, "bc5", *zstd)?;
+	let caster_ktx2 = encode_ktx2_mips(&mips, 4, ctt::Format::R16G16_UNORM, "bc5", *zstd, *quick_encode)?;
 	fs::write(out_dir.join(format!("sun_caster_{sun_rel}.ktx2")), &caster_ktx2)?;
 	if *sun_rel == 0 {
 		fs::write(out_dir.join("sun_caster.ktx2"), caster_ktx2)?;
@@ -1357,7 +1366,7 @@ fn save_ktx2(raw_bytes: &[u8], width: u32, height: u32, is_rgba16f: bool, output
 		};
 		let surfaces: Vec<ctt::SurfaceRef<'_>> = mips.iter().map(|(data, w, h)| ctt::SurfaceRef { data, width: *w, height: *h, depth: 1, stride: (*w) * (stride / width), slice_stride: 0 }).collect();
 		let ctt_image = ctt::ImageRef { surfaces: vec![surfaces], kind: ctt::TextureKind::Texture2D, desc: ctt::FormatDesc { format, color_space, alpha } };
-		let output = ctt::convert(ctt_image, ctt::ConvertSettings { format: Some(target_format), container, allow_discarding_alpha: true, ..Default::default() })?;
+		let output = ctt::convert(ctt_image, ctt::ConvertSettings { format: Some(target_format), container, allow_discarding_alpha: true, quality: if ktx2.quick_encode { ctt::Quality::UltraFast } else { ctt::Quality::Basic }, ..Default::default() })?;
 		let ctt::PipelineOutput::Encoded(bytes) = output else {
 			return Err("ctt did not produce encoded KTX2 bytes".into());
 		};
@@ -1369,6 +1378,7 @@ fn save_ktx2(raw_bytes: &[u8], width: u32, height: u32, is_rgba16f: bool, output
 			format: Some(target_format),
 			container,
 			allow_discarding_alpha: true,
+			quality: if ktx2.quick_encode { ctt::Quality::UltraFast } else { ctt::Quality::Basic },
 			mipmap: generate_mips,
 			mipmap_count: generate_mips.then_some(ktx2.mipmap_count).flatten(),
 			mipmap_filter,
@@ -1723,6 +1733,7 @@ fn run_baker(args: CliArgs) -> Result {
 	let ktx2_opts = Ktx2Options {
 		format: args.ktx2_format,
 		zstd: args.zstd,
+		quick_encode: args.quick_encode,
 		mipmap: args.mipmap || args.mipmap_count.is_some() || !args.mipmap_mode.is_empty(),
 		mipmap_modes: args.mipmap_mode,
 		mipmap_count: args.mipmap_count,
@@ -2228,7 +2239,7 @@ fn run_baker(args: CliArgs) -> Result {
 		let bytes = readback_buf.read().unwrap().to_vec();
 		if let Some(sun_rel) = pass.sun_rel {
 			let out_dir = args.sun_out.as_ref().expect("sun_out set");
-			pool.submit(SaveKind::SunCaster { bytes, width: fit.width, height: fit.height, out_dir: out_dir.clone(), zstd: ktx2_opts.zstd, meta: (fit.width, fit.height, fit.base_resolution, fit.center_offset_px), sun_rel });
+			pool.submit(SaveKind::SunCaster { bytes, width: fit.width, height: fit.height, out_dir: out_dir.clone(), zstd: ktx2_opts.zstd, quick_encode: ktx2_opts.quick_encode, meta: (fit.width, fit.height, fit.base_resolution, fit.center_offset_px), sun_rel });
 		} else {
 			pool.submit(SaveKind::Pass {
 				bytes,
@@ -2520,7 +2531,7 @@ mod tests {
 		assert_eq!(y1, 40000);
 
 		// Encode into BC5 KTX2 and verify all mip levels round-trip in the KTX2 header.
-		let ktx2_bytes = encode_ktx2_mips(&mips, 4, ctt::Format::R16G16_UNORM, "bc5", true).expect("encode_ktx2_mips failed");
+		let ktx2_bytes = encode_ktx2_mips(&mips, 4, ctt::Format::R16G16_UNORM, "bc5", true, false).expect("encode_ktx2_mips failed");
 		let reader = ktx2::Reader::new(&ktx2_bytes).expect("ktx2::Reader failed");
 		assert_eq!(reader.header().level_count, 4);
 		assert_eq!(reader.levels().count(), 4);

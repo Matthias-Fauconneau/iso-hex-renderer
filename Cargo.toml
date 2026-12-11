@@ -11,7 +11,7 @@ default-run = "iso-hex-renderer"
 [dependencies]
 bytemuck= { version='*', features= ['derive'] }
 clap= { version= '*', features= ['derive'] }
-ctt= { version= '*', default-features= false, features= ['encoder-intel', 'encoder-bc7enc','ispc-build-from-source'] }
+ctt= { version= '*', default-features= false, features= ['encoder-intel', 'encoder-bc7enc','ispc-build-from-source', 'rayon'] }
 gltf= '*'
 glob= '*'
 fasteval= '*'
