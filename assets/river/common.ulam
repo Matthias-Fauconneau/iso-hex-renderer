@@ -68,7 +68,7 @@ fn bob_hit_min(a: BobSegHit, b: BobSegHit) -> BobSegHit =
     if a.d < b.d { a } else { b };
 
 // Pair channel: cubic Bezier between tilted crossings, sampled (unrolled) for closest approach.
-fn bob_ch_pair_y(x: float, z: float, ea: int, eb: int, sta: int, stb: int, apothem: float) -> float {
+fn bob_ch_pair_y(x: float, z: float, ea: int, eb: int, sta: int, stb: int, apothem: float, bow: float) -> float {
     p0 = bob_edge_pt(ea, apothem);
     p3 = bob_edge_pt(eb, apothem);
     ua = bob_out_dir(ea);
@@ -76,20 +76,38 @@ fn bob_ch_pair_y(x: float, z: float, ea: int, eb: int, sta: int, stb: int, apoth
     tl = apothem * 0.72;
     p1 = (x: p0.x - ua.x * tl, z: p0.z - ua.z * tl);
     p2 = (x: p3.x - ub.x * tl, z: p3.z - ub.z * tl);
+    chord_x = p3.x - p0.x;
+    chord_z = p3.z - p0.z;
+    chord_len = sqrt(chord_x * chord_x + chord_z * chord_z);
+    perpx = -chord_z / chord_len;
+    perpz = chord_x / chord_len;
     dt = 1.0 / 12.0;
     q0 = bob_bez(p0, p1, p2, p3, 0.0);
+    q0 = (x: q0.x + perpx * bow * sin(pi * (0.0)) * sin(pi * (0.0)), z: q0.z + perpz * bow * sin(pi * (0.0)) * sin(pi * (0.0)));
     q1 = bob_bez(p0, p1, p2, p3, dt);
+    q1 = (x: q1.x + perpx * bow * sin(pi * (dt)) * sin(pi * (dt)), z: q1.z + perpz * bow * sin(pi * (dt)) * sin(pi * (dt)));
     q2 = bob_bez(p0, p1, p2, p3, 2.0 * dt);
+    q2 = (x: q2.x + perpx * bow * sin(pi * (2.0 * dt)) * sin(pi * (2.0 * dt)), z: q2.z + perpz * bow * sin(pi * (2.0 * dt)) * sin(pi * (2.0 * dt)));
     q3 = bob_bez(p0, p1, p2, p3, 3.0 * dt);
+    q3 = (x: q3.x + perpx * bow * sin(pi * (3.0 * dt)) * sin(pi * (3.0 * dt)), z: q3.z + perpz * bow * sin(pi * (3.0 * dt)) * sin(pi * (3.0 * dt)));
     q4 = bob_bez(p0, p1, p2, p3, 4.0 * dt);
+    q4 = (x: q4.x + perpx * bow * sin(pi * (4.0 * dt)) * sin(pi * (4.0 * dt)), z: q4.z + perpz * bow * sin(pi * (4.0 * dt)) * sin(pi * (4.0 * dt)));
     q5 = bob_bez(p0, p1, p2, p3, 5.0 * dt);
+    q5 = (x: q5.x + perpx * bow * sin(pi * (5.0 * dt)) * sin(pi * (5.0 * dt)), z: q5.z + perpz * bow * sin(pi * (5.0 * dt)) * sin(pi * (5.0 * dt)));
     q6 = bob_bez(p0, p1, p2, p3, 6.0 * dt);
+    q6 = (x: q6.x + perpx * bow * sin(pi * (6.0 * dt)) * sin(pi * (6.0 * dt)), z: q6.z + perpz * bow * sin(pi * (6.0 * dt)) * sin(pi * (6.0 * dt)));
     q7 = bob_bez(p0, p1, p2, p3, 7.0 * dt);
+    q7 = (x: q7.x + perpx * bow * sin(pi * (7.0 * dt)) * sin(pi * (7.0 * dt)), z: q7.z + perpz * bow * sin(pi * (7.0 * dt)) * sin(pi * (7.0 * dt)));
     q8 = bob_bez(p0, p1, p2, p3, 8.0 * dt);
+    q8 = (x: q8.x + perpx * bow * sin(pi * (8.0 * dt)) * sin(pi * (8.0 * dt)), z: q8.z + perpz * bow * sin(pi * (8.0 * dt)) * sin(pi * (8.0 * dt)));
     q9 = bob_bez(p0, p1, p2, p3, 9.0 * dt);
+    q9 = (x: q9.x + perpx * bow * sin(pi * (9.0 * dt)) * sin(pi * (9.0 * dt)), z: q9.z + perpz * bow * sin(pi * (9.0 * dt)) * sin(pi * (9.0 * dt)));
     q10 = bob_bez(p0, p1, p2, p3, 10.0 * dt);
+    q10 = (x: q10.x + perpx * bow * sin(pi * (10.0 * dt)) * sin(pi * (10.0 * dt)), z: q10.z + perpz * bow * sin(pi * (10.0 * dt)) * sin(pi * (10.0 * dt)));
     q11 = bob_bez(p0, p1, p2, p3, 11.0 * dt);
+    q11 = (x: q11.x + perpx * bow * sin(pi * (11.0 * dt)) * sin(pi * (11.0 * dt)), z: q11.z + perpz * bow * sin(pi * (11.0 * dt)) * sin(pi * (11.0 * dt)));
     q12 = bob_bez(p0, p1, p2, p3, 12.0 * dt);
+    q12 = (x: q12.x + perpx * bow * sin(pi * (12.0 * dt)) * sin(pi * (12.0 * dt)), z: q12.z + perpz * bow * sin(pi * (12.0 * dt)) * sin(pi * (12.0 * dt)));
     h0 = bob_seg_hit(x, z, q0.x, q0.z, q1.x, q1.z, 0.0, dt);
     h1 = bob_seg_hit(x, z, q1.x, q1.z, q2.x, q2.z, dt, 2.0 * dt);
     h2 = bob_seg_hit(x, z, q2.x, q2.z, q3.x, q3.z, 2.0 * dt, 3.0 * dt);
@@ -131,14 +149,14 @@ fn bob_second_ch(s0: int, s1: int, s2: int, s3: int, s4: int, s5: int, after: in
     else if after < 5 && bob_is_ch(s5) { 5 }
     else { -1 };
 
-fn bob_channel_y(x: float, z: float, s0: int, s1: int, s2: int, s3: int, s4: int, s5: int, apothem: float) -> float {
+fn bob_channel_y(x: float, z: float, s0: int, s1: int, s2: int, s3: int, s4: int, s5: int, apothem: float, bow: float) -> float {
     ea = bob_first_ch(s0, s1, s2, s3, s4, s5);
     eb = bob_second_ch(s0, s1, s2, s3, s4, s5, ea);
     nch = (if bob_is_ch(s0) { 1 } else { 0 }) + (if bob_is_ch(s1) { 1 } else { 0 })
         + (if bob_is_ch(s2) { 1 } else { 0 }) + (if bob_is_ch(s3) { 1 } else { 0 })
         + (if bob_is_ch(s4) { 1 } else { 0 }) + (if bob_is_ch(s5) { 1 } else { 0 });
     if nch == 2 {
-        bob_ch_pair_y(x, z, ea, eb, bob_state(s0, s1, s2, s3, s4, s5, ea), bob_state(s0, s1, s2, s3, s4, s5, eb), apothem)
+        bob_ch_pair_y(x, z, ea, eb, bob_state(s0, s1, s2, s3, s4, s5, ea), bob_state(s0, s1, s2, s3, s4, s5, eb), apothem, bow)
     } else {
         y = 999.0;
         y = if bob_is_ch(s0) { min_f(y, bob_ch_spoke_y(x, z, 0, s0, apothem)) } else { y };
@@ -190,10 +208,13 @@ fn bob_v_mask(s0: int, s1: int, s2: int, s3: int, s4: int, s5: int) -> int =
 fn bob_interior_level(s0: int, s1: int, s2: int, s3: int, s4: int, s5: int) -> float =
     min_f(min_f(bob_level(s0), bob_level(s1)), min_f(min_f(bob_level(s2), bob_level(s3)), min_f(bob_level(s4), bob_level(s5))));
 
-fn bob_height(seed: int, x: float, z: float, s0: int, s1: int, s2: int, s3: int, s4: int, s5: int, apothem: float) -> float {
+fn bob_height(seed: int, x: float, z: float, s0: int, s1: int, s2: int, s3: int, s4: int, s5: int, apothem: float, bow: float) -> float {
     y = dual_blob_height_variant(seed, x, z, bob_s_mask(s0, s1, s2, s3, s4, s5), bob_v_mask(s0, s1, s2, s3, s4, s5), apothem, 0);
-    hn = hex_norm(x, z, apothem);
-    iw = 1.0 - smoothstep(0.78, 0.92, hn);
+    d_close = apothem - max_f(max_f(edge_normal(0).x * x + edge_normal(0).z * z, edge_normal(1).x * x + edge_normal(1).z * z), max_f(max_f(edge_normal(2).x * x + edge_normal(2).z * z, edge_normal(3).x * x + edge_normal(3).z * z), max_f(edge_normal(4).x * x + edge_normal(4).z * z, edge_normal(5).x * x + edge_normal(5).z * z)));
+    // Interior fade completes before the rim-field fade starts (d_in 1.2-2.2):
+    // overlapping opposite lerps would cross at mid height and raise a ridge
+    // ring inset from every K/M rim (the beehive outline).
+    iw = smoothstep(0.3, 1.0, d_close);
     interior_f = if iw <= 0.0 { 999.0 } else { lerp(GROUND_Y, bob_interior_level(s0, s1, s2, s3, s4, s5), iw) };
     y = min_f(y, interior_f);
     y = min_f(y, bob_rim_field(x, z, 0, s0, s1, s2, s3, s4, s5, apothem));
@@ -202,7 +223,7 @@ fn bob_height(seed: int, x: float, z: float, s0: int, s1: int, s2: int, s3: int,
     y = min_f(y, bob_rim_field(x, z, 3, s0, s1, s2, s3, s4, s5, apothem));
     y = min_f(y, bob_rim_field(x, z, 4, s0, s1, s2, s3, s4, s5, apothem));
     y = min_f(y, bob_rim_field(x, z, 5, s0, s1, s2, s3, s4, s5, apothem));
-y = min_f(y, lerp(GROUND_Y, bob_channel_y(x, z, s0, s1, s2, s3, s4, s5, apothem), bob_carve_w(x, z, s0, s1, s2, s3, s4, s5, apothem)));
+y = min_f(y, lerp(GROUND_Y, bob_channel_y(x, z, s0, s1, s2, s3, s4, s5, apothem, bow), bob_carve_w(x, z, s0, s1, s2, s3, s4, s5, apothem)));
     y = bob_rim_override(y, x, z, 0, s0, s1, s2, s3, s4, s5, apothem);
     y = bob_rim_override(y, x, z, 1, s0, s1, s2, s3, s4, s5, apothem);
     y = bob_rim_override(y, x, z, 2, s0, s1, s2, s3, s4, s5, apothem);
@@ -274,12 +295,17 @@ fn bob_carve_w(x: float, z: float, s0: int, s1: int, s2: int, s3: int, s4: int, 
     w
 }
 
-fn bob_ground_top(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: int, apothem: float) -> Surface {
+fn bob_d_close(x: float, z: float, apothem: float) -> float {
+    m = max_f(max_f(edge_normal(0).x * x + edge_normal(0).z * z, edge_normal(1).x * x + edge_normal(1).z * z), max_f(max_f(edge_normal(2).x * x + edge_normal(2).z * z, edge_normal(3).x * x + edge_normal(3).z * z), max_f(edge_normal(4).x * x + edge_normal(4).z * z, edge_normal(5).x * x + edge_normal(5).z * z)));
+    apothem - m
+}
+
+fn bob_ground_top(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: int, apothem: float, bow: float) -> Surface {
     gridmesh(res_u: 56, res_v: 56, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
         p = uv_to_hex(u, v, apothem);
         x = p.x;
         z = p.z;
-        y = bob_height(seed, x, z, s0, s1, s2, s3, s4, s5, apothem);
+        y = bob_height(seed, x, z, s0, s1, s2, s3, s4, s5, apothem, bow);
         hn = hex_norm(x, z, apothem);
         rim_blend = smoothstep(0.55, 0.88, hn);
 
@@ -295,13 +321,40 @@ fn bob_ground_top(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: in
         // Fixed band water level for ground colour: per-tile wy would make
         // N-only and W tiles colour shared rims differently.
         wy = 0.10;
-        wet = smoothstep(0.24, 0.04, y);
+        has_ch_t = bob_has(s0, s1, s2, s3, s4, s5, 3) || bob_has(s0, s1, s2, s3, s4, s5, 4);
+        wet = if has_ch_t { smoothstep(0.24, 0.04, y) } else { smoothstep(0.23, 0.04, y) };
         base_r = lerp(0.34, 0.052, wet) * silt;
         base_g = lerp(0.26, 0.045, wet) * silt;
         base_b = lerp(0.14, 0.038, wet) * silt;
 
-        mud_amt = bob_mud_band(y, wy) * 0.95 * smoothstep(0.0, 2.5, bob_coast_dist(x, z, bob_s_mask(s0, s1, s2, s3, s4, s5), bob_v_mask(s0, s1, s2, s3, s4, s5), apothem));
+        coast_d = bob_coast_dist(x, z, bob_s_mask(s0, s1, s2, s3, s4, s5), bob_v_mask(s0, s1, s2, s3, s4, s5), apothem);
+        mud_amt = bob_mud_band(y, wy) * 0.95 * smoothstep(0.0, 2.5, coast_d);
         mud_amt = if bob_has(s0, s1, s2, s3, s4, s5, 2) { max_f(mud_amt, smoothstep(0.04, 0.09, y) * (1.0 - smoothstep(0.11, 0.17, y)) * 0.9) } else { mud_amt };
+        d_ch = min_f(bob_ch_dist(x, z, s0, s1, s2, s3, s4, s5, 3, apothem), bob_ch_dist(x, z, s0, s1, s2, s3, s4, s5, 4, apothem));
+        chan_gate = 1.0 - smoothstep(5.5, 7.5, d_ch);
+        sea_gate = smoothstep(0.0, 1.2, coast_d) * (1.0 - smoothstep(3.0, 5.5, coast_d));
+        d_mk = 999.0;
+        d_mk = if s0 == 1 || s0 == 2 { min_f(d_mk, apothem - (x * edge_normal(0).x + z * edge_normal(0).z)) } else { d_mk };
+        d_mk = if s1 == 1 || s1 == 2 { min_f(d_mk, apothem - (x * edge_normal(1).x + z * edge_normal(1).z)) } else { d_mk };
+        d_mk = if s2 == 1 || s2 == 2 { min_f(d_mk, apothem - (x * edge_normal(2).x + z * edge_normal(2).z)) } else { d_mk };
+        d_mk = if s3 == 1 || s3 == 2 { min_f(d_mk, apothem - (x * edge_normal(3).x + z * edge_normal(3).z)) } else { d_mk };
+        d_mk = if s4 == 1 || s4 == 2 { min_f(d_mk, apothem - (x * edge_normal(4).x + z * edge_normal(4).z)) } else { d_mk };
+        d_mk = if s5 == 1 || s5 == 2 { min_f(d_mk, apothem - (x * edge_normal(5).x + z * edge_normal(5).z)) } else { d_mk };
+        mk_gate = 1.0 - smoothstep(5.5, 7.5, d_mk);
+        d_nonmk = 999.0;
+        d_nonmk = if s0 != 1 && s0 != 2 { min_f(d_nonmk, apothem - (x * edge_normal(0).x + z * edge_normal(0).z)) } else { d_nonmk };
+        d_nonmk = if s1 != 1 && s1 != 2 { min_f(d_nonmk, apothem - (x * edge_normal(1).x + z * edge_normal(1).z)) } else { d_nonmk };
+        d_nonmk = if s2 != 1 && s2 != 2 { min_f(d_nonmk, apothem - (x * edge_normal(2).x + z * edge_normal(2).z)) } else { d_nonmk };
+        d_nonmk = if s3 != 1 && s3 != 2 { min_f(d_nonmk, apothem - (x * edge_normal(3).x + z * edge_normal(3).z)) } else { d_nonmk };
+        d_nonmk = if s4 != 1 && s4 != 2 { min_f(d_nonmk, apothem - (x * edge_normal(4).x + z * edge_normal(4).z)) } else { d_nonmk };
+        d_nonmk = if s5 != 1 && s5 != 2 { min_f(d_nonmk, apothem - (x * edge_normal(5).x + z * edge_normal(5).z)) } else { d_nonmk };
+        has_ch_t = bob_has(s0, s1, s2, s3, s4, s5, 3) || bob_has(s0, s1, s2, s3, s4, s5, 4);
+        mud_gate = if has_ch_t { max_f(chan_gate, sea_gate) } else { mk_gate };
+        // Channel tiles: rim zone stays ungated (canonical per-edge-class mud).
+        // Channel-free tiles: mud follows the M/K proximity gate, suppressed near
+        // non-M/K rim planes so it cannot leak through a corner onto an L/S rim
+        // (canonical mud there is zero, matching dualblob shores).
+        mud_amt = if has_ch_t { mud_amt * lerp(1.0, mud_gate, smoothstep(0.8, 2.2, bob_d_close(x, z, apothem))) } else { mud_amt * mud_gate * smoothstep(0.0, 1.2, d_nonmk) };
         r_final = lerp(base_r, 0.085, mud_amt * 0.90);
         g_final = lerp(base_g, 0.072, mud_amt * 0.90);
         b_final = lerp(base_b, 0.058, mud_amt * 0.90);
@@ -311,7 +364,19 @@ fn bob_ground_top(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: in
         g_final = lerp(g_final, 0.048, pool_amt * 0.50);
         b_final = lerp(b_final, 0.040, pool_amt * 0.50);
 
-        salt_amt = smoothstep(0.08, 0.16, y) * (1.0 - smoothstep(0.22, 0.28, y)) * 0.35;
+        salt_prox = 0.0;
+        salt_prox = if s0 == 1 { max_f(salt_prox, 1.0 - smoothstep(0.0, 1.2, apothem - (x * edge_normal(0).x + z * edge_normal(0).z))) } else { salt_prox };
+        salt_prox = if s1 == 1 { max_f(salt_prox, 1.0 - smoothstep(0.0, 1.2, apothem - (x * edge_normal(1).x + z * edge_normal(1).z))) } else { salt_prox };
+        salt_prox = if s2 == 1 { max_f(salt_prox, 1.0 - smoothstep(0.0, 1.2, apothem - (x * edge_normal(2).x + z * edge_normal(2).z))) } else { salt_prox };
+        salt_prox = if s3 == 1 { max_f(salt_prox, 1.0 - smoothstep(0.0, 1.2, apothem - (x * edge_normal(3).x + z * edge_normal(3).z))) } else { salt_prox };
+        salt_prox = if s4 == 1 { max_f(salt_prox, 1.0 - smoothstep(0.0, 1.2, apothem - (x * edge_normal(4).x + z * edge_normal(4).z))) } else { salt_prox };
+        salt_prox = if s5 == 1 { max_f(salt_prox, 1.0 - smoothstep(0.0, 1.2, apothem - (x * edge_normal(5).x + z * edge_normal(5).z))) } else { salt_prox };
+        salt_prox = max_f(salt_prox, 1.0 - smoothstep(0.0, 2.5, bob_coast_dist(x, z, bob_s_mask(s0, s1, s2, s3, s4, s5), bob_v_mask(s0, s1, s2, s3, s4, s5), apothem)));
+        salt_prox = max_f(salt_prox, 1.0 - smoothstep(1.2, 2.2, min_f(bob_ch_dist(x, z, s0, s1, s2, s3, s4, s5, 3, apothem), bob_ch_dist(x, z, s0, s1, s2, s3, s4, s5, 4, apothem))));
+        // No blanket salt floor on channel-free tiles: salt at a shared M/K rim
+        // must be canonical across channel and channel-free neighbours. K-rim,
+        // sea-coast, and channel-bank proximity above already gate it.
+        salt_amt = smoothstep(0.08, 0.16, y) * (1.0 - smoothstep(0.22, 0.28, y)) * 0.35 * salt_prox;
         salt_amt = salt_amt;
         salt_amt = clamp(salt_amt, 0.0, 1.0);
         r_final = lerp(r_final, 0.52, salt_amt * 0.85);
@@ -319,7 +384,7 @@ fn bob_ground_top(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: in
         b_final = lerp(b_final, 0.38, salt_amt * 0.85);
 
         submerged_mask = smoothstep(wy + 0.06, wy - 0.08, y);
-        feature_mask = clamp(max_f(max_f(salt_amt * 0.8, submerged_mask), max_f(0.82 * smoothstep(0.05, 0.85, mud_amt), pool_amt * 1.2)), 0.0, 1.0);
+        feature_mask = clamp(max_f(max_f(salt_amt * 0.8, submerged_mask), max_f(0.65 * smoothstep(0.05, 0.85, mud_amt), pool_amt * 1.2)), 0.0, 1.0);
         bw = 1.0 - feature_mask;
         (
             position: (x: x, y: y, z: z),
@@ -375,10 +440,10 @@ fn bob_ch_dist(x: float, z: float, s0: int, s1: int, s2: int, s3: int, s4: int, 
     }
 }
 
-fn bob_water_surface(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: int, apothem: float) -> Surface {
+fn bob_water_surface(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: int, apothem: float, bow: float) -> Surface {
     gridmesh(res_u: 40, res_v: 40, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
         p = uv_to_hex(u, v, apothem);
-        y_bed = bob_height(seed, p.x, p.z, s0, s1, s2, s3, s4, s5, apothem);
+        y_bed = bob_height(seed, p.x, p.z, s0, s1, s2, s3, s4, s5, apothem, bow);
         has_n = bob_has(s0, s1, s2, s3, s4, s5, 3);
         has_w = bob_has(s0, s1, s2, s3, s4, s5, 4);
         wl_ch = if has_n && has_w {
@@ -432,17 +497,17 @@ fn bob_water_surface(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5:
     }) |> material(roughness: 0.12, metallic: 0.06, name: "receiver_water")
 }
 
-fn build_bab_tile(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: int) -> Surface {
+fn build_bab_tile(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: int, bow: float) -> Surface {
     tile_seed = seed + s0 * 31 + s1 * 37 + s2 * 41 + s3 * 43 + s4 * 47 + s5 * 53 + 1103;
     apothem = APOTHEM;
     golden = 2.39996323;
 
-    ground = bob_ground_top(seed: tile_seed, s0: s0, s1: s1, s2: s2, s3: s3, s4: s4, s5: s5, apothem: apothem);
+    ground = bob_ground_top(seed: tile_seed, s0: s0, s1: s1, s2: s2, s3: s3, s4: s4, s5: s5, apothem: apothem, bow: bow);
 
     has_ch = bob_has(s0, s1, s2, s3, s4, s5, 3) || bob_has(s0, s1, s2, s3, s4, s5, 4);
     has_s = bob_has(s0, s1, s2, s3, s4, s5, 5);
     water = if has_ch {
-        bob_water_surface(seed: tile_seed, s0: s0, s1: s1, s2: s2, s3: s3, s4: s4, s5: s5, apothem: apothem)
+        bob_water_surface(seed: tile_seed, s0: s0, s1: s1, s2: s2, s3: s3, s4: s4, s5: s5, apothem: apothem, bow: bow)
     } else if has_s {
         dual_water_mesh(seed, bob_s_mask(s0, s1, s2, s3, s4, s5), bob_v_mask(s0, s1, s2, s3, s4, s5), apothem, 40, 0)
     } else {
@@ -458,7 +523,7 @@ fn build_bab_tile(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: in
         px = cos(ang) * dist;
         pz = sin(ang) * dist;
         hn = hex_norm(px, pz, apothem);
-        py = bob_height(tile_seed, px, pz, s0, s1, s2, s3, s4, s5, apothem);
+        py = bob_height(tile_seed, px, pz, s0, s1, s2, s3, s4, s5, apothem, bow);
         patch = worley(tile_seed + 163, px * 0.34 - 0.9, pz * 0.34 + 2.1);
         if hn < 0.97 && py >= 0.24 && py <= 0.34 && patch.d1 < 0.60 {
             yaw = rand(tile_seed, i, 161, 0) * 2.0 * pi;
@@ -476,7 +541,7 @@ fn build_bab_tile(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: in
         px = cos(ang) * dist;
         pz = sin(ang) * dist;
         hn = hex_norm(px, pz, apothem);
-        py = bob_height(tile_seed, px, pz, s0, s1, s2, s3, s4, s5, apothem);
+        py = bob_height(tile_seed, px, pz, s0, s1, s2, s3, s4, s5, apothem, bow);
         patch = worley(tile_seed + 133, px * 0.30 + 0.7, pz * 0.30 - 1.1);
         if hn < 0.97 && py >= 0.14 && py <= 0.26 && patch.d1 < 0.52 {
             yaw = rand(tile_seed, i, 131, 0) * 2.0 * pi;
@@ -494,7 +559,7 @@ fn build_bab_tile(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: in
         px = cos(ang) * dist;
         pz = sin(ang) * dist;
         hn = hex_norm(px, pz, apothem);
-        py = bob_height(tile_seed, px, pz, s0, s1, s2, s3, s4, s5, apothem);
+        py = bob_height(tile_seed, px, pz, s0, s1, s2, s3, s4, s5, apothem, bow);
         if hn < 0.97 && py >= 0.27 {
             yaw = rand(tile_seed, i, 222, 0) * 2.0 * pi;
             tus = tussock_savanna(seed: tile_seed, idx: i);

@@ -1,3 +1,3 @@
 #!/usr/bin/env -S ulam ../dualblob/common.ulam common.ulam bab_38.ulam
 // Bab archetype 38: triple consecutive narrow inlets (engine e0,e1,e2=N, mud banks elsewhere).
-fn main(seed: int) -> Surface = build_bab_tile(seed: seed, s0: 3, s1: 3, s2: 3, s3: 2, s4: 2, s5: 2);
+fn main(seed: int) -> Surface = build_bab_tile(seed: seed, s0: 3, s1: 3, s2: 3, s3: 2, s4: 2, s5: 2, bow: 0.0);
