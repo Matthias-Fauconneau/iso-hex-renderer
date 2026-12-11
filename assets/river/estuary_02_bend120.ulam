@@ -1,0 +1,3 @@
+#!/usr/bin/env -S ulam ../dualblob/common.ulam common.ulam estuary_02_bend120.ulam
+// Estuary 2: Gentle 120-Deg Approach Bend (edges {0, 2})
+fn main(seed: int) -> Surface = build_estuary_tile(seed: seed, edge_mask: 5);

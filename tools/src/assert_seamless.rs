@@ -134,7 +134,7 @@ fn discover_tiles(directory: &Path) -> Vec<TileSpec> {
 			specs.push(TileSpec { path: mouth_path, family: Family::Mouth, mask: 0b00_1000, water_mask, vert_mask });
 		}
 	}
-	for (rname, rmask) in [("river_01_straight", 9u8), ("river_02_bend120", 5u8), ("river_03_bend60", 3u8), ("river_04_confluence", 42u8), ("river_05_headwater", 1u8)] {
+	for (rname, rmask) in [("river_01_straight", 9u8), ("river_02_bend120", 5u8), ("river_03_bend60", 3u8), ("river_04_confluence", 42u8), ("river_05_headwater", 1u8), ("estuary_01_straight", 9u8), ("estuary_02_bend120", 5u8), ("estuary_03_bend60", 3u8)] {
 		let r_path = directory.join(format!("{rname}.glb"));
 		if r_path.is_file() {
 			specs.push(TileSpec { path: r_path, family: Family::Tile, mask: rmask, water_mask: 0, vert_mask: 0 });
