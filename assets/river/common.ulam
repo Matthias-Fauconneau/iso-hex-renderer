@@ -286,8 +286,8 @@ fn river_height(seed: int, x: float, z: float, edge_mask: int, apothem: float, s
     // inward from the crossing, so terminus distance = spoke length - along).
     is_head = river_degree(edge_mask) == 1;
     taper = if is_head { smoothstep(0.0, 2.6, apothem * 1.04 - hit.along) } else { 1.0 };
-    d_eff = if is_head { d / lerp(0.5, 1.0, taper) } else { d };
-    bed_raise = if is_head { (1.0 - taper) * 0.12 } else { 0.0 };
+    d_eff = if is_head { d / lerp(0.72, 1.0, taper) } else { d };
+    bed_raise = if is_head { (1.0 - taper) * 0.07 } else { 0.0 };
 
     // Unlock active river edge midpoints (keep only inactive edges + hex corners locked)
     inactive_lock = dual_land_lock(x, z, edge_mask, 0, apothem);
@@ -345,12 +345,19 @@ fn river_ground_top(seed: int, edge_mask: int, apothem: float, style: int) -> Su
         base_g = lerp(0.26, wet_g, wet) * silt;
         base_b = lerp(0.14, wet_b, wet) * silt;
 
+        // Dark mud wash up the outside (cut) bank, as in the reference inlet:
+        // near-black mud strip below the pale fringe line on outer bends.
+        outer_mud = outer_s * smoothstep(0.30, 0.17, y) * (1.0 - bank_rim_pin * 0.7);
+        base_r = lerp(base_r, 0.065, outer_mud * 0.75);
+        base_g = lerp(base_g, 0.052, outer_mud * 0.75);
+        base_b = lerp(base_b, 0.038, outer_mud * 0.75);
+
         r_final = lerp(base_r, 0.46, fringe);
         g_final = lerp(base_g, 0.39, fringe);
         b_final = lerp(base_b, 0.27, fringe);
 
         submerged_mask = smoothstep(RIVER_WATER_Y + 0.03, RIVER_WATER_Y - 0.04, y);
-        feature_mask = clamp(max_f(fringe * 1.25, submerged_mask), 0.0, 1.0);
+        feature_mask = clamp(max_f(max_f(fringe * 1.25, submerged_mask), outer_mud * 0.8), 0.0, 1.0);
         bw = 1.0 - feature_mask;
         (
             position: (x: x, y: y, z: z),
@@ -616,8 +623,18 @@ fn river_mouth_bow_z(x: float, bow: float, apothem: float) -> float {
 fn river_mouth_spit(x: float, z: float, apothem: float, bow: float) -> float {
     cz = abs(z - river_mouth_bow_z(x, bow, apothem));
     band_z = smoothstep(0.9, 1.9, cz) * (1.0 - smoothstep(2.4, 3.4, cz));
-    band_x = smoothstep(-0.8, 1.8, x) * (1.0 - smoothstep(3.4, 5.4, x));
+    band_x = smoothstep(-0.8, 1.8, x) * (1.0 - smoothstep(4.2, 5.8, x));
     band_z * band_x
+}
+
+// Submerged mid-channel sandbars in the flared mouth (pale ovals visible
+// through the shallows in the reference), offset either side of the bowed
+// centerline. Raised bed only; coloring handled in river_mouth_ground_top.
+fn river_mouth_bar(x: float, z: float, apothem: float, bow: float) -> float {
+    cz = z - river_mouth_bow_z(x, bow, apothem);
+    bar1 = smoothstep(2.2, 0.6, abs(x - 1.2)) * smoothstep(1.1, 0.35, abs(cz - 0.9));
+    bar2 = smoothstep(2.0, 0.5, abs(x - 3.2)) * smoothstep(1.0, 0.3, abs(cz + 1.1));
+    max_f(bar1, bar2)
 }
 
 fn river_mouth_height(seed: int, x: float, z: float, water_mask: int, vert_mask: int, apothem: float) -> float {
@@ -634,9 +651,12 @@ fn river_mouth_height(seed: int, x: float, z: float, water_mask: int, vert_mask:
     river_bed_y = lerp(RIVER_BED_Y, BED_Y, flare_t);
     y_river = lerp(river_bed_y, GROUND_Y, river_bank);
 
-    // Exposed sand spits flanking the flared, bowed mouth (awash at sea level).
+    // Exposed sand spits flanking the flared, bowed mouth (awash at sea level),
+    // plus submerged mid-channel sandbars braiding the estuary.
     spit = river_mouth_spit(x, z, apothem, bow);
-    y_river = y_river + spit * 0.34 * (1.0 - river_bank * 0.5);
+    y_river = y_river + spit * 0.40 * (1.0 - river_bank * 0.5);
+    bar = river_mouth_bar(x, z, apothem, bow);
+    y_river = y_river + bar * 0.30 * (1.0 - river_bank * 0.6);
 
     // 2. Coastal drop-off along active coastal W edges & W corners (dualblob contract)
     y_coast = dual_blob_height_variant(seed, x, z, water_mask, vert_mask, apothem, 0);
@@ -707,10 +727,14 @@ fn river_mouth_ground_top(seed: int, water_mask: int, vert_mask: int, apothem: f
         g_final = lerp(g_final, 0.048, pool_amt * 0.80);
         b_final = lerp(b_final, 0.040, pool_amt * 0.80);
 
-        // Saturated pale sand (not white) on the mouth spits.
+        // Saturated pale sand (not white) on the mouth spits and submerged bars.
         r_final = lerp(r_final, 0.46, spit * 0.90);
         g_final = lerp(g_final, 0.36, spit * 0.90);
         b_final = lerp(b_final, 0.20, spit * 0.90);
+        bar = river_mouth_bar(x, z, apothem, bow);
+        r_final = lerp(r_final, 0.43, bar * 0.75);
+        g_final = lerp(g_final, 0.34, bar * 0.75);
+        b_final = lerp(b_final, 0.20, bar * 0.75);
 
         submerged_mask = smoothstep(lerp(0.17, 0.02, coast_t), lerp(0.10, -0.06, coast_t), y);
         feature_mask = clamp(max_f(max_f(fringe * lerp(1.25, 1.35, coast_t), submerged_mask), max_f(spit * 0.9, max_f(mud_amt * 1.2, pool_amt * 1.2))), 0.0, 1.0);
