@@ -555,7 +555,7 @@ fn river_mouth_spit(x: f64, z: f64, apothem: f64, bow: f64) -> f64 {
 	let s = (std::f64::consts::PI * tt).sin();
 	let cz = (z + bow * s * s).abs();
 	let band_z = smoothstep_f64(0.9, 1.9, cz) * (1. - smoothstep_f64(2.4, 3.4, cz));
-	let band_x = smoothstep_f64(-0.8, 1.8, x) * (1. - smoothstep_f64(4.2, 5.8, x));
+	let band_x = smoothstep_f64(-0.8, 2.2, x) * (1. - smoothstep_f64(4.6, 5.9, x));
 	band_z * band_x
 }
 
@@ -573,7 +573,7 @@ fn river_mouth_height(seed: u64, x: f64, z: f64, water_mask: u8, vert_mask: u8, 
 	let bow = river_mouth_bow(water_mask);
 	let (d_r, _) = river_pair_hit(x, z, 0, 3, apothem, bow);
 	let flare_t = smoothstep_f64(-apothem * 0.55, apothem * 0.55, x);
-	let d_river = d_r / (1. + 3.0 * flare_t);
+	let d_river = d_r / (1. + 3.8 * flare_t);
 	let river_bank = river_bank_profile(d_river);
 	let river_bed_y = lerp(GLB_RIVER_BED_Y, GLB_BED_Y, flare_t);
 	let mut y_river = lerp(river_bed_y, GLB_GROUND_Y, river_bank);
@@ -590,7 +590,7 @@ fn river_mouth_height(seed: u64, x: f64, z: f64, water_mask: u8, vert_mask: u8, 
 	let rim_t = smoothstep_f64(0.70, 0.95, hn);
 	let wy = lerp(GLB_RIVER_WATER_Y, GLB_WATER_Y, smoothstep_f64(-apothem * 0.80, -apothem * 0.05, x));
 	let mud_zone = smoothstep_f64(wy + 0.02, wy + 0.10, y_combined) * (1. - smoothstep_f64(wy + 0.16, wy + 0.30, y_combined));
-	let coast_side = smoothstep_f64(-apothem * 0.25, apothem * 0.35, x);
+	let coast_side = smoothstep_f64(-apothem * 0.35, apothem * 0.45, x);
 	let channel_protect = smoothstep_f64(0.6, 1.8, d_river);
 	let (mud_d1, _) = ulam_worley_2d(seed + 61, (x * 0.55 + 4.0) as f32, (z * 0.55 - 2.0) as f32);
 	let plateau_y = wy + 0.045 - 0.055 * smoothstep_f64(0.55, 0.75, mud_d1 as f64);
@@ -736,11 +736,12 @@ fn mud_coast_dist_mirror(x: f64, z: f64, water_mask: u8, vert_mask: u8, apothem:
 /// Mirror of `mud_shoulder_height` in `assets/river/common.ulam`.
 fn mud_shoulder_height_mirror(seed: u64, x: f64, z: f64, mud_mask: u8, style: u8, apothem: f64) -> f64 {
 	let base = dual_blob_height(seed, x, z, 0, 0, apothem);
-	let (dep_out0, dep_out1, dip) = match style {
-		1 => (2.1, 3.5, 0.050),
-		2 => (3.1, 4.9, 0.015),
-		_ => (2.6, 4.2, 0.030),
+	let (dep_out0, dep_out1, dip, amp) = match style {
+		1 => (2.1, 3.5, 0.050, 2.4),
+		2 => (3.1, 4.9, 0.015, 1.4),
+		_ => (2.6, 4.2, 0.030, 1.8),
 	};
+	let (wob_d1, _) = ulam_worley_2d(seed + 91, (x * 0.30 + 2.0) as f32, (z * 0.30 - 1.0) as f32);
 	let mut dep = 0f64;
 	for e in 0..6 {
 		if (mud_mask >> e) & 1 != 0 {
@@ -748,7 +749,8 @@ fn mud_shoulder_height_mirror(seed: u64, x: f64, z: f64, mud_mask: u8, style: u8
 			let (tx, tz) = (-nz, nx);
 			let d_in = apothem - (x * nx + z * nz);
 			let u = x * tx + z * tz;
-			let w = mud_edge_along(u) * (1. - smoothstep_f64(dep_out0, dep_out1, d_in));
+			let d_eff = d_in + (wob_d1 as f64 - 0.5) * amp;
+			let w = mud_edge_along(u) * (1. - smoothstep_f64(dep_out0, dep_out1, d_eff));
 			dep = dep.max(w);
 		}
 	}
