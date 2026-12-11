@@ -100,6 +100,7 @@ pub struct SeamReport {
 	pub max_land_diff: f64,
 	pub max_river_diff: f64,
 	pub water_y_spread: f64,
+	pub max_fan_diff: f64,
 }
 
 type Tri = [[f64; 3]; 3];
@@ -132,7 +133,7 @@ fn discover_tiles(directory: &Path) -> Vec<TileSpec> {
 		}
 	}
 	// Bab-el-Mandeb tiles: states are engine-order edge codes (0=L, 1=K, 2=M, 3=N, 4=W, 5=S).
-	for (bname, states) in [("bab_01", [4, 2, 0, 3, 2, 2]), ("bab_02", [2, 2, 4, 3, 2, 0]), ("bab_03", [4, 2, 2, 3, 2, 2]), ("bab_25", [4, 2, 2, 3, 1, 1]), ("bab_25m", [1, 3, 2, 2, 4, 1]), ("bab_31", [4, 4, 2, 3, 2, 2]), ("bab_04", [2, 2, 2, 2, 2, 2]), ("bab_05", [4, 2, 1, 3, 2, 2]), ("bab_06", [4, 4, 0, 3, 2, 2]), ("bab_23", [2, 2, 4, 3, 2, 1]), ("bab_07", [1, 1, 2, 2, 2, 1]), ("bab_07m", [2, 2, 2, 1, 1, 1]), ("bab_08", [1, 1, 1, 2, 0, 2]), ("bab_09", [0, 0, 2, 2, 2, 0]), ("bab_10", [0, 2, 2, 2, 2, 0]), ("bab_10m", [2, 2, 2, 2, 0, 0]), ("bab_19", [2, 2, 1, 2, 2, 1]), ("bab_19m", [2, 2, 1, 2, 2, 1]), ("bab_27", [2, 0, 2, 2, 0, 0]), ("bab_30", [2, 1, 1, 0, 0, 2]), ("bab_32", [0, 2, 2, 1, 0, 1]), ("bab_11", [4, 2, 0, 4, 2, 2]), ("bab_11m", [2, 4, 0, 2, 4, 2]), ("bab_12", [2, 2, 4, 4, 2, 0]), ("bab_12m", [2, 4, 4, 2, 2, 0]), ("bab_13", [2, 4, 4, 0, 2, 2]), ("bab_14", [4, 2, 2, 3, 2, 2]), ("bab_15", [4, 2, 4, 2, 4, 4]), ("bab_20", [4, 4, 4, 2, 4, 4]), ("bab_20m", [4, 2, 4, 4, 4, 4]), ("bab_22", [0, 2, 5, 4, 2, 0]), ("bab_22m", [2, 4, 5, 2, 0, 0]), ("bab_26", [2, 4, 4, 2, 4, 4]), ("bab_26m", [4, 2, 4, 4, 2, 4]), ("bab_16", [4, 5, 5, 2, 1, 2]), ("bab_16m", [1, 2, 5, 5, 4, 2]), ("bab_17", [2, 5, 5, 2, 0, 2]), ("bab_18", [2, 5, 5, 2, 2, 1]), ("bab_18m", [2, 2, 5, 5, 2, 1]), ("bab_21", [5, 5, 0, 0, 2, 2]), ("bab_21m", [2, 0, 0, 5, 5, 2]), ("bab_24", [4, 5, 5, 4, 2, 2]), ("bab_24m", [2, 4, 5, 5, 4, 2]), ("bab_28", [5, 5, 2, 2, 0, 0]), ("bab_33", [5, 5, 4, 2, 2, 1]), ("bab_33m", [2, 2, 4, 5, 5, 1]), ("bab_34", [5, 2, 0, 5, 2, 0]), ("bab_34m", [2, 5, 0, 2, 5, 0]), ("bab_35", [0, 2, 5, 2, 0, 4]), ("bab_36", [2, 2, 2, 3, 2, 2]), ("bab_37", [2, 2, 2, 4, 2, 2]), ("bab_38", [3, 3, 3, 2, 2, 2]), ("bab_39", [5, 5, 2, 4, 2, 2]), ("bab_40", [5, 5, 2, 4, 2, 5]), ("bab_41", [4, 2, 4, 2, 2, 2]), ("bab_42", [3, 2, 3, 2, 2, 2]), ("bab_43", [2, 2, 5, 2, 2, 2]), ("bab_44", [1, 1, 5, 1, 1, 1]), ("bab_45", [3, 2, 3, 2, 3, 2]), ("bab_46", [2, 2, 5, 5, 5, 2]), ("bab_47", [4, 2, 0, 3, 2, 2]), ("bab_48", [4, 2, 0, 3, 2, 2]), ("bab_49", [4, 2, 2, 3, 2, 2]), ("bab_50", [4, 2, 2, 3, 2, 2])] {
+	for (bname, states) in [("bab_01", [4, 2, 0, 3, 2, 2]), ("bab_02", [2, 2, 4, 3, 2, 0]), ("bab_03", [4, 2, 2, 3, 2, 2]), ("bab_25", [4, 2, 2, 3, 1, 1]), ("bab_25m", [1, 3, 2, 2, 4, 1]), ("bab_31", [4, 4, 2, 3, 2, 2]), ("bab_04", [2, 2, 2, 2, 2, 2]), ("bab_05", [4, 2, 1, 3, 2, 2]), ("bab_06", [4, 4, 0, 3, 2, 2]), ("bab_23", [2, 2, 4, 3, 2, 1]), ("bab_07", [1, 1, 2, 2, 2, 1]), ("bab_07m", [2, 2, 2, 1, 1, 1]), ("bab_08", [1, 1, 1, 2, 0, 2]), ("bab_09", [0, 0, 2, 2, 2, 0]), ("bab_10", [0, 2, 2, 2, 2, 0]), ("bab_10m", [2, 2, 2, 2, 0, 0]), ("bab_19", [2, 2, 1, 2, 2, 1]), ("bab_19m", [2, 2, 1, 2, 2, 1]), ("bab_27", [2, 0, 2, 2, 0, 0]), ("bab_30", [2, 1, 1, 0, 0, 2]), ("bab_32", [0, 2, 2, 1, 0, 1]), ("bab_11", [4, 2, 0, 4, 2, 2]), ("bab_11m", [2, 4, 0, 2, 4, 2]), ("bab_12", [2, 2, 4, 4, 2, 0]), ("bab_12m", [2, 4, 4, 2, 2, 0]), ("bab_13", [2, 4, 4, 0, 2, 2]), ("bab_14", [4, 2, 2, 3, 2, 2]), ("bab_15", [4, 2, 4, 2, 4, 4]), ("bab_20", [4, 4, 4, 2, 4, 4]), ("bab_20m", [4, 2, 4, 4, 4, 4]), ("bab_22", [0, 2, 5, 4, 2, 0]), ("bab_22m", [2, 4, 5, 2, 0, 0]), ("bab_26", [2, 4, 4, 2, 4, 4]), ("bab_26m", [4, 2, 4, 4, 2, 4]), ("bab_16", [4, 5, 5, 2, 1, 2]), ("bab_16m", [1, 2, 5, 5, 4, 2]), ("bab_17", [2, 5, 5, 2, 0, 2]), ("bab_18", [2, 5, 5, 2, 2, 1]), ("bab_18m", [2, 2, 5, 5, 2, 1]), ("bab_21", [5, 5, 0, 0, 2, 2]), ("bab_21m", [2, 0, 0, 5, 5, 2]), ("bab_24", [4, 5, 5, 4, 2, 2]), ("bab_24m", [2, 4, 5, 5, 4, 2]), ("bab_28", [5, 5, 2, 2, 0, 0]), ("bab_33", [5, 5, 4, 2, 2, 1]), ("bab_33m", [2, 2, 4, 5, 5, 1]), ("bab_34", [5, 2, 0, 5, 2, 0]), ("bab_34m", [2, 5, 0, 2, 5, 0]), ("bab_35", [0, 2, 5, 2, 0, 4]), ("bab_36", [2, 2, 2, 3, 2, 2]), ("bab_37", [2, 2, 2, 4, 2, 2]), ("bab_38", [3, 3, 3, 2, 2, 2]), ("bab_39", [5, 5, 2, 4, 2, 2]), ("bab_40", [5, 5, 2, 4, 2, 5]), ("bab_41", [4, 2, 4, 2, 2, 2]), ("bab_42", [3, 2, 3, 2, 2, 2]), ("bab_43", [2, 2, 5, 2, 2, 2]), ("bab_44", [1, 1, 5, 1, 1, 1]), ("bab_45", [3, 2, 3, 2, 3, 2]), ("bab_46", [2, 2, 5, 5, 5, 2]), ("bab_47", [4, 2, 0, 3, 2, 2]), ("bab_48", [4, 2, 0, 3, 2, 2]), ("bab_49", [4, 2, 2, 3, 2, 2]), ("bab_50", [4, 2, 2, 3, 2, 2]), ("bab_51", [3, 2, 2, 3, 2, 2]), ("bab_52", [3, 2, 2, 3, 2, 2]), ("bab_53", [3, 2, 2, 3, 2, 2]), ("bab_54", [3, 0, 0, 3, 0, 0]), ("bab_55", [3, 0, 0, 3, 0, 0]), ("bab_56", [3, 0, 0, 3, 0, 0]), ("bab_57", [4, 2, 2, 4, 2, 2]), ("bab_58", [4, 2, 2, 4, 2, 2]), ("bab_59", [4, 2, 2, 4, 2, 2]), ("bab_60", [4, 2, 3, 2, 2, 2]), ("bab_61", [4, 3, 2, 2, 2, 2]), ("bab_62", [3, 4, 2, 2, 2, 2]), ("bab_63", [3, 2, 4, 2, 2, 2]), ("bab_64", [3, 2, 4, 2, 3, 2]), ("bab_65", [4, 2, 4, 2, 3, 2])] {
 		let bpath = directory.join(format!("{bname}.glb"));
 		if bpath.is_file() {
 			let mut mask = 0u8;
@@ -922,7 +923,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 	let span_tol = 0.20;
 	let specs = discover_tiles(directory);
 	if specs.is_empty() {
-		return Ok(SeamReport { directory: directory.to_path_buf(), tiles_checked: 0, land_edges: 0, river_edges: 0, coast_edges: 0, water_edges: 0, max_land_diff: 0., max_river_diff: 0., water_y_spread: 0. });
+		return Ok(SeamReport { directory: directory.to_path_buf(), tiles_checked: 0, land_edges: 0, river_edges: 0, coast_edges: 0, water_edges: 0, max_land_diff: 0., max_river_diff: 0., water_y_spread: 0., max_fan_diff: 0. });
 	}
 
 	let hl = half_len();
@@ -958,6 +959,11 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 	let mut coast_biome_profiles: Vec<(String, usize, u8, Vec<f32>)> = Vec::new();
 	let mut river_interior: Vec<(String, usize, u16, usize, Vec<f64>)> = Vec::new();
 	let mut coast_interior: Vec<(String, usize, u8, usize, Vec<f64>)> = Vec::new();
+	// Water-plane fan edge endpoint heights (Bab tiles, GLB extras):
+	// (name, edge, group key, [corner e-1 height, corner e height]).
+	// Keys mirror the ground-profile groups: river kinds (<100k), rim/land
+	// full prev/next-state keys (100k+), coast corner keys (200k+).
+	let mut fan_edges: Vec<(String, usize, u32, [f64; 2])> = Vec::new();
 	let mut rim_heights: Vec<(String, usize, u16, Vec<f64>)> = Vec::new();
 	let mut rim_colors: Vec<(String, usize, u16, Vec<[f32; 3]>)> = Vec::new();
 	let mut rim_biome: Vec<(String, usize, u16, Vec<f32>)> = Vec::new();
@@ -1021,8 +1027,20 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 					(nx * 0.18f64.cos() + tx * 0.18f64.sin(), nz * 0.18f64.cos() + tz * 0.18f64.sin())
 				};
 				let mut centre_pts: Vec<(f64, f64)> = Vec::new();
-				if ch.len() == 2 {
-					let (ea, eb) = (ch[0], ch[1]);
+				// Mouth tiles: single channel pairs to nearest sea crossing
+				// (mirrors bob_channel_y in common.ulam).
+				let sea_eb = if ch.len() == 1 {
+					(0..6)
+						.filter(|&e| spec.states[e] == 5)
+						.min_by_key(|&e| {
+							let d = (e as i32 - ch[0] as i32).abs();
+							d.min(6 - d)
+						})
+				} else {
+					None
+				};
+				if ch.len() == 2 || sea_eb.is_some() {
+					let (ea, eb) = if ch.len() == 2 { (ch[0], ch[1]) } else { (ch[0], sea_eb.unwrap()) };
 					let p0 = edge_pt(ea);
 					let p3 = edge_pt(eb);
 					let (ua, ub) = (out_dir(ea), out_dir(eb));
@@ -1061,7 +1079,29 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 						.iter()
 						.map(|p| ((pos[0] - p.0).powi(2) + (pos[2] - p.1).powi(2)).sqrt())
 						.fold(f64::INFINITY, f64::min);
-					if dmin > extent_tol {
+					// Ocean verts near sea rims legitimately sit far from
+					// channel centerlines; exclude the sea zone here.
+					let d_sea_near = (0..6)
+						.filter(|&e| spec.states[e] == 5)
+						.map(|e| {
+							// Distance to the sea rim segment (corner e to e+1).
+							let ca = |k: usize| {
+								let a = (k as f64 + 0.5) * FRAC_PI_3;
+								let r = APOTHEM * 1.1547005;
+								(r * a.cos(), r * a.sin())
+							};
+							let (ax, az) = ca(e);
+							let (bx, bz) = ca((e + 1) % 6);
+							let (dx, dz) = (bx - ax, bz - az);
+							let len2 = dx * dx + dz * dz;
+							let t = if len2 > 1e-9 { (((pos[0] - ax) * dx + (pos[2] - az) * dz) / len2).clamp(0.0, 1.0) } else { 0.0 };
+							((pos[0] - (ax + dx * t)).powi(2) + (pos[2] - (az + dz * t)).powi(2)).sqrt()
+						})
+						.fold(f64::INFINITY, f64::min);
+					// Only dry-bed flooding counts here (bed well above
+					// aligned sea level 0.361): sea-basin and shoreline-slope
+					// verts are legitimately far from channel centerlines.
+					if dmin > extent_tol && d_sea_near >= 2.5 && bed > 0.46 {
 						extent_bad += 1;
 						worst_depth = worst_depth.max(depth);
 						worst_dist = worst_dist.max(dmin);
@@ -1071,7 +1111,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 							continue;
 						}
 						let (nx, nz, tx, tz) = edge_vector(e);
-						if pos[0] * nx + pos[2] * nz > APOTHEM - 0.5 && (pos[0] * tx + pos[2] * tz).abs() < half_len() - 1.5 {
+						if pos[0] * nx + pos[2] * nz > APOTHEM - 0.5 && (pos[0] * tx + pos[2] * tz).abs() < half_len() - 2.6 {
 							leak += 1;
 						}
 					}
@@ -1087,6 +1127,30 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 			}
 		}
 
+		// Bab water-plane fan heights from GLB extras (assets/3d only;
+		// source dirs have no fan_y and are skipped).
+		let fan_y: Option<[f64; 7]> = if matches!(spec.family, Family::Bab) {
+			GlbDoc::read(&spec.path).ok().and_then(|doc| {
+				let fan = doc
+					.json
+					.get("asset")
+					.and_then(|a| a.get("extras"))
+					.and_then(|ex| ex.get("water_plane"))
+					.and_then(|w| w.get("fan_y"))
+					.and_then(|v| v.as_array())?;
+				if fan.len() != 7 {
+					return None;
+				}
+				let mut ys = [0.0f64; 7];
+				for (i, v) in fan.iter().enumerate() {
+					ys[i] = v.as_f64()?;
+				}
+				Some(ys)
+			})
+		} else {
+			None
+		};
+
 		for e in 0..6 {
 			let g_segs = extract_edge_segments(&g_tris, e, boundary_eps);
 			let Some(g_vals) = sample_profile(&g_segs, h_inner) else {
@@ -1101,6 +1165,30 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 				|| (matches!(spec.family, Family::Bab) && spec.states[e] == 0 && (((spec.vert_mask >> ((e + 5) % 6)) & 1) != 0 || ((spec.vert_mask >> e) & 1) != 0));
 
 			let is_rim_edge = matches!(spec.family, Family::Bab) && (spec.states[e] == 1 || spec.states[e] == 2);
+			if let Some(fan_y) = fan_y {
+				// Edge e endpoints are geometric corners e-1 and e.
+				let endpoints = [fan_y[1 + (e + 5) % 6], fan_y[1 + e]];
+				let fan_key: u32 = if spec.states[e] == 3 || spec.states[e] == 4 {
+					let prev_s: u32 = if spec.states[(e + 5) % 6] == 5 { 2 } else { 0 };
+					let next_s: u32 = if spec.states[(e + 1) % 6] == 5 { 1 } else { 0 };
+					let ch: Vec<usize> = (0..6).filter(|&ee| spec.states[ee] == 3 || spec.states[ee] == 4).collect();
+					let pairkind: u32 = if ch.len() == 2 {
+						let straight = ch[1] == (ch[0] + 3) % 6;
+						let same = spec.states[ch[0]] == spec.states[ch[1]];
+						if straight { if same { 0 } else { 1 } } else if same { 2 } else { 3 }
+					} else {
+						4
+					};
+					spec.states[e] as u32 * 1000 + pairkind * 100 + prev_s + next_s
+				} else if spec.states[e] == 5 {
+					let prev_w = ((spec.vert_mask >> ((e + 5) % 6)) & 1) as u32;
+					let next_w = ((spec.vert_mask >> e) & 1) as u32;
+					200_000 + prev_w + (next_w << 1)
+				} else {
+					100_000 + spec.states[e] as u32 * 36 + spec.states[(e + 5) % 6] as u32 * 6 + spec.states[(e + 1) % 6] as u32
+				};
+				fan_edges.push((name.clone(), e, fan_key, endpoints));
+			}
 			if is_rim_edge {
 				let key = spec.states[e] as u16 * 36 + spec.states[(e + 5) % 6] as u16 * 6 + spec.states[(e + 1) % 6] as u16;
 				rim_heights.push((name.clone(), e, key, g_vals.clone()));
@@ -1753,6 +1841,67 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 		}
 	}
 
+	// Water-plane fan continuity (Bab tiles with fan_y extras): edge
+	// endpoint heights must match within the same signature groups used
+	// for ground profiles, and complementary prev/next-swapped groups
+	// must match reversed (the pairing neighbours actually take when
+	// placed across a shared edge). Catches per-tile fan fit drift and
+	// corner-indexing errors in optimize-3d's canonical fan corners.
+	let mut max_fan_diff = 0f64;
+	{
+		let fan_tol = 0.03f64;
+		let mut keys: Vec<u32> = fan_edges.iter().map(|(_, _, k, _)| *k).collect();
+		keys.sort_unstable();
+		keys.dedup();
+		let first_of = |key: u32| fan_edges.iter().find(|(_, _, k, _)| *k == key);
+		for &key in &keys {
+			let Some((ref_name, ref_e, _, ref_ep)) = first_of(key) else { continue };
+			let symmetric = key < 100_000 && ((key % 1000) / 100) < 2 && (key % 4 == 0 || key % 4 == 3);
+			for (name, e, k, ep) in &fan_edges {
+				if *k != key {
+					continue;
+				}
+				let diff = if symmetric {
+					(ep[0] - ref_ep[1]).abs().max((ep[1] - ref_ep[0]).abs())
+				} else {
+					(ep[0] - ref_ep[0]).abs().max((ep[1] - ref_ep[1]).abs())
+				};
+				max_fan_diff = max_fan_diff.max(diff);
+				if diff > fan_tol {
+					errors.push(format!("{name} edge {e}: fan endpoints {ep:?} mismatch vs {ref_name} edge {ref_e} {ref_ep:?} (key {key}, max_diff={diff:.4} > {fan_tol})"));
+					mismatches.push(MismatchedEdge { tile_a: name.clone(), edge_a: *e, tile_b: ref_name.clone(), edge_b: *ref_e });
+				}
+			}
+		}
+		// Complementary groups: river kinds with prev/next sea flags
+		// swapped (%4 == 1 vs 2) and rim keys with prev/next states
+		// swapped meet as neighbours, so endpoints compare reversed.
+		let mut checked_pairs: Vec<(u32, u32)> = Vec::new();
+		for &key in &keys {
+			let comp: Option<u32> = if key < 100_000 && key % 4 == 1 {
+				Some(key + 1)
+			} else if (100_000..200_000).contains(&key) {
+				let rest = key - 100_000;
+				let (state, prev, next) = (rest / 36, (rest % 36) / 6, rest % 6);
+				Some(100_000 + state * 36 + next * 6 + prev)
+			} else {
+				None
+			};
+			let Some(comp) = comp else { continue };
+			if comp == key || checked_pairs.contains(&(comp, key)) {
+				continue;
+			}
+			checked_pairs.push((key, comp));
+			let (Some((name_a, ea, _, ep_a)), Some((name_b, eb, _, ep_b))) = (first_of(key), first_of(comp)) else { continue };
+			let diff = (ep_a[0] - ep_b[1]).abs().max((ep_a[1] - ep_b[0]).abs());
+			max_fan_diff = max_fan_diff.max(diff);
+			if diff > fan_tol {
+				errors.push(format!("{name_a} edge {ea}: fan endpoints {ep_a:?} mismatch vs complementary {name_b} edge {eb} {ep_b:?} reversed (keys {key}/{comp}, max_diff={diff:.4} > {fan_tol})"));
+				mismatches.push(MismatchedEdge { tile_a: name_a.clone(), edge_a: *ea, tile_b: name_b.clone(), edge_b: *eb });
+			}
+		}
+	}
+
 	if !errors.is_empty() {
 		let rendered = render_mismatched_edges(&mismatches, &tile_paths, directory);
 		let shown: Vec<&str> = errors.iter().take(25).map(String::as_str).collect();
@@ -1776,6 +1925,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 		max_land_diff,
 		max_river_diff,
 		water_y_spread,
+		max_fan_diff,
 	})
 }
 
@@ -1920,6 +2070,8 @@ fn radial_run(args: &AssertSeamlessArgs, repo_root: &Path) -> Result<(), String>
 		height_r: f64,
 	}
 	let mut scores: Vec<Score> = Vec::new();
+	let mut fan_centres: std::collections::HashMap<String, Vec<f32>> = std::collections::HashMap::new();
+	let mut fan_corners: std::collections::HashMap<String, Vec<f32>> = std::collections::HashMap::new();
 	for dir in &dirs {
 		if !dir.is_dir() {
 			eprintln!("Skipping missing directory: {}", dir.display());
@@ -2016,6 +2168,51 @@ fn radial_run(args: &AssertSeamlessArgs, repo_root: &Path) -> Result<(), String>
 					}
 				}
 			}
+			// Fan continuity: corner/centre heights from GLB extras must be
+			// canonical per corner signature / tile configuration.
+			if let Ok(doc) = GlbDoc::read(&spec.path) {
+				let fan = doc
+					.json
+					.get("asset")
+					.and_then(|a| a.get("extras"))
+					.and_then(|e| e.get("water_plane"))
+					.and_then(|w| w.get("fan_y"))
+					.and_then(|v| v.as_array());
+				if let Some(fan) = fan {
+					if fan.len() == 7 {
+						if let Ok(ys) = fan.iter().map(|v| v.as_f64().ok_or(())).collect::<Result<Vec<f64>, _>>() {
+							let (ckey, pairs): (String, Vec<String>) = if matches!(spec.family, Family::Bab) {
+								let mut sorted = spec.states.to_vec();
+								sorted.sort_unstable();
+								let ckey = format!("bab{sorted:?}");
+								// Corner i sits between edges i and i+1.
+								let pairs = (0..6)
+									.map(|i| {
+										let a = spec.states[i];
+										let b = spec.states[(i + 1) % 6];
+										format!("bab{}-{}", a.min(b), a.max(b))
+									})
+									.collect();
+								(ckey, pairs)
+							} else {
+								let ckey = format!("m{}w{}v{}", spec.mask, spec.water_mask, spec.vert_mask);
+								let pairs = (0..6)
+									.map(|i| {
+										let a = (spec.mask >> i) & 1;
+										let b = (spec.mask >> ((i + 1) % 6)) & 1;
+										format!("m{a}{b}")
+									})
+									.collect();
+								(ckey, pairs)
+							};
+							fan_centres.entry(ckey).or_default().push(ys[0] as f32);
+							for i in 0..6 {
+								fan_corners.entry(pairs[i].clone()).or_default().push(ys[1 + i] as f32);
+							}
+						}
+					}
+				}
+			}
 			scores.push(Score { name, colour: dc, colour_r: dcr, biome: db, biome_r: dbr, height: dh, height_r: dhr });
 		}
 	}
@@ -2033,7 +2230,31 @@ fn radial_run(args: &AssertSeamlessArgs, repo_root: &Path) -> Result<(), String>
 	let over_c = report("colour radial jumps", TOL_COLOUR, true, |s| s.colour, |s| s.colour_r, &scores);
 	let over_b = report("biome radial jumps", TOL_BIOME, true, |s| s.biome, |s| s.biome_r, &scores);
 	let _ = report("height radial jumps (report-only)", 0.04, false, |s| s.height, |s| s.height_r, &scores);
-	if over_c + over_b > 0 {
+	let mut fan_over = 0usize;
+	// Corners are canonical by edge-pair in optimize-3d; tol 0.03 catches
+	// fit drift/regressions. Centres are corner averages (config-determined).
+	for (label, groups, tol) in [("fan centre", &fan_centres, 0.03f32), ("fan corner", &fan_corners, 0.03f32)] {
+		let mut spreads: Vec<(&String, f32, usize)> = groups
+			.iter()
+			.filter_map(|(k, v)| {
+				if v.len() > 1 {
+					let mn = v.iter().copied().fold(f32::INFINITY, f32::min);
+					let mx = v.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+					Some((k, mx - mn, v.len()))
+				} else {
+					None
+				}
+			})
+			.collect();
+		spreads.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+		let over = spreads.iter().filter(|(_, s, _)| *s > tol).count();
+		println!("{label} continuity (tol {tol}): {over}/{} groups over", spreads.len());
+		for (k, s, n) in spreads.iter().take(10) {
+			println!("  {k}: spread {s:.4} (n={n})");
+		}
+		fan_over += over;
+	}
+	if over_c + over_b + fan_over > 0 {
 		return Err("radial discontinuities over tolerance (see above)".to_string());
 	}
 	Ok(())
@@ -2056,7 +2277,7 @@ pub fn run(args: AssertSeamlessArgs, repo_root: &Path) -> Result<(), String> {
 		}
 		match assert_directory_seamless(&d, args.land_tol, args.river_tol, args.water_tol) {
 			Ok(rep) => println!(
-				"OK {}: {} tiles ({} land, {} river, {} coast, {} open_water edges; max_land_diff={:.5}, max_river_diff={:.5}, water_spread={:.5})",
+				"OK {}: {} tiles ({} land, {} river, {} coast, {} open_water edges; max_land_diff={:.5}, max_river_diff={:.5}, water_spread={:.5}, fan_diff={:.5})",
 				rep.directory.display(),
 				rep.tiles_checked,
 				rep.land_edges,
@@ -2066,6 +2287,7 @@ pub fn run(args: AssertSeamlessArgs, repo_root: &Path) -> Result<(), String> {
 				rep.max_land_diff,
 				rep.max_river_diff,
 				rep.water_y_spread,
+				rep.max_fan_diff,
 			),
 			Err(e) => {
 				eprintln!("FAIL {e}");

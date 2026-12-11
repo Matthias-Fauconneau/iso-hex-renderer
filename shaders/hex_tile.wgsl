@@ -141,7 +141,7 @@ fn apply_benthic_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, world_y: f3
     return rgb;
 }
 
-fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight: f32, world_y: f32) -> vec3<f32> {
+fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight: f32) -> vec3<f32> {
     if (biome_weight <= 0.001) {
         return albedo_rgb;
     }
@@ -154,7 +154,7 @@ fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight:
     // World-space mud channel (B): tint follows river-network distance,
     // independent of tile edges; gated by biome_weight so features/beds keep albedo.
     let mud_t = textureSampleLevel(textures[u.biome_map_tex_id], linear_sampler, biome_uv, 0.0).b;
-    let mud_w = mud_t * clamp(biome_weight * 2.5, 0.0, 1.0) * 0.7 * smoothstep(WATER_LEVEL - 0.01, WATER_LEVEL + 0.015, world_y);
+    let mud_w = mud_t * clamp(biome_weight * 2.5, 0.0, 1.0) * 0.7;
     return mix(shaded_rgb, vec3<f32>(0.085, 0.072, 0.058), mud_w);
 }
 
@@ -221,7 +221,7 @@ fn shade_subpixel(
     var shaded_rgb = raw_albedo.rgb;
     // Feature sprites (trees, palms) keep their baked albedo; terrain biome/benthic/decal shading applies only to ground tiles.
     if ((in.decal_slice & 0x80000000u) == 0u) {
-        shaded_rgb = apply_biome_shading(shaded_rgb, world_xz, biome_weight, world_y);
+        shaded_rgb = apply_biome_shading(shaded_rgb, world_xz, biome_weight);
         shaded_rgb = apply_benthic_shading(shaded_rgb, world_xz, world_y, biome_weight);
         shaded_rgb = apply_ground_decals(shaded_rgb, world_xz, biome_weight, world_y, in.decal_slice, ddx, ddy);
     }

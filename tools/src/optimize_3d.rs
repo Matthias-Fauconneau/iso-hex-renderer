@@ -121,10 +121,31 @@ fn fit_water_plane(points: &[[f32; 3]]) -> WaterPlane {
 	let rms_error = (sq_sum / n.max(1.0)).sqrt();
 	let corners = hex_corners_xz();
 	if max_error <= 0.025 {
-		let mut fan_y = [c; 7];
+		// Sample actual mesh heights at centre/corners when available so
+		// shared corners match neighbours' meshes exactly (plane-fit
+		// extrapolation drifts per tile and steps at joins).
+		let nearest_y = |qx: f64, qz: f64, fallback: f64| -> f64 {
+			let mut best: Option<(f64, f64)> = None;
+			for &[x, y, z] in points {
+				let d2 = (x as f64 - qx).powi(2) + (z as f64 - qz).powi(2);
+				if best.map_or(true, |(bd, _)| d2 < bd) {
+					best = Some((d2, y as f64));
+				}
+			}
+			match best {
+				Some((d2, y)) if d2 < 1.0 => y,
+				_ => fallback,
+			}
+		};
+		let mut fan_y = [0.0; 7];
 		for i in 0..6 {
-			fan_y[1 + i] = a * corners[i][0] + b * corners[i][1] + c;
+			let pred = a * corners[i][0] + b * corners[i][1] + c;
+			fan_y[1 + i] = nearest_y(corners[i][0], corners[i][1], pred);
 		}
+		// Centre as corner average: fan surface is then determined purely
+		// by (canonical) corner heights, continuous across seams by
+		// construction when corners match neighbours.
+		fan_y[0] = fan_y[1..].iter().sum::<f64>() / 6.0;
 		return WaterPlane { fan_y, max_error, rms_error };
 	}
 
@@ -172,6 +193,7 @@ fn fit_water_plane(points: &[[f32; 3]]) -> WaterPlane {
 			(None, None) => center_y,
 		};
 	}
+	fan_y[0] = fan_y[1..].iter().sum::<f64>() / 6.0;
 
 	let mut fan_max = 0.0f64;
 	let mut fan_sq = 0.0f64;
@@ -306,6 +328,47 @@ fn strip_ignored_materials(doc: &mut GlbDoc, ignore_globs: &[glob::Pattern], max
 	}
 	if !has_ground {
 		return Err(format!("{}: tile has water removed but no receiver_ground underwater ground", path.display()));
+	}
+
+	// Canonical fan corners for Bab tiles: corner height is a deterministic
+	// function of the two adjacent edge states (sea > W > N > land), so
+	// neighbouring tiles' fans agree at shared corners of the same pair
+	// type instead of drifting with per-tile plane fits. Centre = corner avg.
+	// Corner i sits between edges i and i+1 (fan_y[1+i] at hex_corners_xz()[i]).
+	let mut plane = plane;
+	if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+		if stem.starts_with("bab_") {
+			if let Ok(entry) = std::fs::read_to_string(format!("assets/river/{stem}.ulam")) {
+				let state_of = |i: usize| -> Option<u8> {
+					let needle = format!("s{i}:");
+					let pos = entry.find(&needle)?;
+					entry[pos + needle.len()..].trim_start().chars().next()?.to_digit(10).map(|d| d as u8)
+				};
+				if let (Some(s0), Some(s1), Some(s2), Some(s3), Some(s4), Some(s5)) =
+					(state_of(0), state_of(1), state_of(2), state_of(3), state_of(4), state_of(5))
+				{
+					let states = [s0, s1, s2, s3, s4, s5];
+					let off = align_y_offset.unwrap_or(0.3909);
+					let level = |a: u8, b: u8| -> f64 {
+						if a == 5 || b == 5 {
+							-0.03 + off
+						} else if a == 4 || b == 4 {
+							0.06 + off
+						} else if a == 3 || b == 3 {
+							0.075 + off
+						} else {
+							0.06 + off
+						}
+					};
+					let mut fan_y = [0.0; 7];
+					for i in 0..6 {
+						fan_y[1 + i] = level(states[i], states[(i + 1) % 6]);
+					}
+					fan_y[0] = fan_y[1..].iter().sum::<f64>() / 6.0;
+					plane.fan_y = fan_y;
+				}
+			}
+		}
 	}
 
 	Ok((true, Some(plane), has_ground, align_y_offset))
