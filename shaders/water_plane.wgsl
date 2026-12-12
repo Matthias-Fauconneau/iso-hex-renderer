@@ -26,6 +26,8 @@ struct VertexOutput {
     // Minimum aligned corner fan height: sea-connected tiles have a
     // sea-level corner (~0.36) and must tint as sea even at mouths.
     @location(2) fan_min_y: f32,
+    // Corner height spread: sloped channel/mouth fans >> flat sea fans.
+    @location(3) fan_spread: f32,
 };
 
 fn hex_corner_xz(idx: u32) -> vec2<f32> {
@@ -86,6 +88,8 @@ fn vs_main(@builtin(vertex_index) vid: u32, inst: InstanceInput) -> VertexOutput
     out.world_y = world_pos.y;
     out.fan_center_y = inst.fan_y_0.x;
     out.fan_min_y = min(min(min(inst.fan_y_0.y, inst.fan_y_0.z), min(inst.fan_y_0.w, inst.fan_y_1.x)), min(inst.fan_y_1.y, inst.fan_y_1.z));
+    let fan_max_y = max(max(max(inst.fan_y_0.y, inst.fan_y_0.z), max(inst.fan_y_0.w, inst.fan_y_1.x)), max(inst.fan_y_1.y, inst.fan_y_1.z));
+    out.fan_spread = fan_max_y - out.fan_min_y;
     return out;
 }
 
@@ -122,8 +126,11 @@ fn fs_main(in: VertexOutput) -> FragmentOutput {
     // Elevated upland river water reads olive-teal in the reference (vs the
     // blue-teal sea): tint by local fan-center height.
     let river_t = smoothstep(0.42, 0.50, in.fan_center_y) * smoothstep(0.38, 0.44, in.fan_min_y);
-    let shallow_rgb = mix(vec3<f32>(0.08, 0.33, 0.29), vec3<f32>(0.07, 0.30, 0.28), river_t);
-    let deep_rgb = mix(vec3<f32>(0.007, 0.045, 0.100), vec3<f32>(0.03, 0.10, 0.085), river_t);
+    // Sloped channel/mouth fans read darker blue-teal than flat sea fans
+    // at the same depth (target distributaries vs shelf shallows).
+    let chan_t = smoothstep(0.05, 0.20, in.fan_spread);
+    let shallow_rgb = mix(mix(vec3<f32>(0.08, 0.33, 0.29), vec3<f32>(0.07, 0.30, 0.28), river_t), vec3<f32>(0.035, 0.20, 0.24), chan_t * 0.8);
+    let deep_rgb = mix(mix(vec3<f32>(0.007, 0.045, 0.100), vec3<f32>(0.03, 0.10, 0.085), river_t), vec3<f32>(0.008, 0.045, 0.085), chan_t * 0.8);
     let rgb = mix(shallow_rgb, deep_rgb, color_t);
     // Shallow water needs enough opacity to read as water: at 0.14 the
     // dark open-water bed dominated and the reef shelf looked grey-teal.
