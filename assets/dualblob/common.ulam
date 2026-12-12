@@ -426,11 +426,11 @@ fn mangrove_leaf(length: float, half_width: float) -> Surface {
 }
 
 fn mangrove_tree(seed: int, tree_idx: int, leaf: Surface) -> Surface {
-    trunk_h = 0.95 + rand(seed, tree_idx, 1, 0) * 0.65;
-    lean_x = (rand(seed, tree_idx, 2, 0) - 0.5) * 0.68;
-    lean_z = (rand(seed, tree_idx, 3, 0) - 0.5) * 0.68;
-    kink_x = (rand(seed, tree_idx, 4, 0) - 0.5) * 0.42;
-    kink_z = (rand(seed, tree_idx, 5, 0) - 0.5) * 0.42;
+    trunk_h = 2.9 + rand(seed, tree_idx, 1, 0) * 1.7;
+    lean_x = (rand(seed, tree_idx, 2, 0) - 0.5) * 1.05;
+    lean_z = (rand(seed, tree_idx, 3, 0) - 0.5) * 1.05;
+    kink_x = (rand(seed, tree_idx, 4, 0) - 0.5) * 0.65;
+    kink_z = (rand(seed, tree_idx, 5, 0) - 0.5) * 0.65;
 
     trunk = bark_tube(
         curve: spline([
@@ -439,15 +439,15 @@ fn mangrove_tree(seed: int, tree_idx: int, leaf: Surface) -> Surface {
             (x: lean_x * 0.65 - kink_x * 0.35, y: trunk_h * 0.70, z: lean_z * 0.65 - kink_z * 0.35),
             (x: lean_x, y: trunk_h, z: lean_z),
         ]),
-        r0: 0.15, r1: 0.07, res_u: 8, res_v: 6,
+        r0: 0.19, r1: 0.09, res_u: 8, res_v: 6,
     );
 
     // Gnarled, twisted anchor & prop roots reaching deep into tidal mud/water
     prop_roots = range(0, 8) |>> fn(i: int) -> Surface {
         ang = i * (2.0 * pi / 8.0) + (rand(seed, tree_idx, i, 10) - 0.5) * 0.65;
-        reach = 0.55 + rand(seed, tree_idx, i, 11) * 0.52;
-        attach_y = 0.18 + rand(seed, tree_idx, i, 12) * 0.36;
-        bend = (rand(seed, tree_idx, i, 13) - 0.5) * 0.38;
+        reach = 0.85 + rand(seed, tree_idx, i, 11) * 0.8;
+        attach_y = 0.35 + rand(seed, tree_idx, i, 12) * 0.7;
+        bend = (rand(seed, tree_idx, i, 13) - 0.5) * 0.55;
         mx = cos(ang + bend) * reach * 0.55;
         mz = sin(ang + bend) * reach * 0.55;
         bark_tube(
@@ -456,7 +456,7 @@ fn mangrove_tree(seed: int, tree_idx: int, leaf: Surface) -> Surface {
                 (x: mx, y: attach_y * 0.68 + 0.06, z: mz),
                 (x: cos(ang) * reach, y: -0.22, z: sin(ang) * reach),
             ]),
-            r0: 0.048, r1: 0.018, res_u: 6, res_v: 5,
+            r0: 0.06, r1: 0.024, res_u: 6, res_v: 5,
         )
     };
 
@@ -466,8 +466,8 @@ fn mangrove_tree(seed: int, tree_idx: int, leaf: Surface) -> Surface {
             combine([])
         } else {
             ang = b * (2.0 * pi / 7.0) + (rand(seed, tree_idx, b, 20) - 0.5) * 0.95;
-            b_len = 0.48 + rand(seed, tree_idx, b, 21) * 0.72;
-            b_rise = 0.22 + rand(seed, tree_idx, b, 22) * 0.56;
+            b_len = 0.85 + rand(seed, tree_idx, b, 21) * 1.25;
+            b_rise = 0.45 + rand(seed, tree_idx, b, 22) * 1.1;
             bx0 = lerp(0.0, lean_x, 0.72 + 0.28 * rand(seed, tree_idx, b, 19));
             by0 = trunk_h * (0.68 + 0.30 * rand(seed, tree_idx, b, 18));
             bz0 = lerp(0.0, lean_z, 0.72 + 0.28 * rand(seed, tree_idx, b, 19));
@@ -482,12 +482,12 @@ fn mangrove_tree(seed: int, tree_idx: int, leaf: Surface) -> Surface {
                     (x: lerp(bx0, bx1, 0.5) + crook_x, y: lerp(by0, by1, 0.45) + 0.10, z: lerp(bz0, bz1, 0.5) + crook_z),
                     (x: bx1, y: by1, z: bz1),
                 ]),
-                r0: 0.056, r1: 0.020, res_u: 5, res_v: 5,
+                r0: 0.07, r1: 0.026, res_u: 5, res_v: 5,
             );
-            twigs = range(0, 3) |>> fn(t: int) -> Surface {
-                ta = ang + (t - 1.0) * 0.85 + (rand(seed, tree_idx, b * 7 + t, 23) - 0.5) * 0.55;
-                t_len = 0.28 + rand(seed, tree_idx, b * 7 + t, 24) * 0.36;
-                t_rise = 0.08 + rand(seed, tree_idx, b * 7 + t, 27) * 0.32;
+            twigs = range(0, 4) |>> fn(t: int) -> Surface {
+                ta = ang + (t - 1.5) * 0.85 + (rand(seed, tree_idx, b * 7 + t, 23) - 0.5) * 0.55;
+                t_len = 0.5 + rand(seed, tree_idx, b * 7 + t, 24) * 0.65;
+                t_rise = 0.15 + rand(seed, tree_idx, b * 7 + t, 27) * 0.55;
                 tx1 = bx1 + cos(ta) * t_len;
                 ty1 = by1 + t_rise;
                 tz1 = bz1 + sin(ta) * t_len;
@@ -496,9 +496,9 @@ fn mangrove_tree(seed: int, tree_idx: int, leaf: Surface) -> Surface {
                         (x: bx1, y: by1, z: bz1),
                         (x: tx1, y: ty1, z: tz1),
                     ]),
-                    r0: 0.022, r1: 0.010, res_u: 3, res_v: 4,
+                    r0: 0.028, r1: 0.014, res_u: 3, res_v: 4,
                 );
-                leaves = range(0, 7) |>> fn(l: int) -> Surface {
+                leaves = range(0, 9) |>> fn(l: int) -> Surface {
                     la = l * 0.92 + rand(seed, tree_idx, b * 20 + t * 7 + l, 25) * 0.9;
                     pitch = 0.15 + rand(seed, tree_idx, l + t * 5, 28) * 0.55;
                     place(model: leaf, on: twist_frame(
@@ -507,7 +507,7 @@ fn mangrove_tree(seed: int, tree_idx: int, leaf: Surface) -> Surface {
                             lerp(by1, ty1, 0.35 + 0.65 * rand(seed, tree_idx, b * 13 + l, 24)),
                             lerp(bz1, tz1, 0.35 + 0.65 * rand(seed, tree_idx, b * 13 + l, 24)),
                             yaw: la,
-                            scl: 0.85 + rand(seed, tree_idx, l, 26) * 0.42,
+                            scl: 1.0 + rand(seed, tree_idx, l, 26) * 0.5,
                         ),
                         angle: pitch,
                     ))
@@ -521,7 +521,7 @@ fn mangrove_tree(seed: int, tree_idx: int, leaf: Surface) -> Surface {
     // Intertidal turf algae mats clinging to lower pneumatophore/prop roots
     root_turf = range(0, 8) |>> fn(i: int) -> Surface {
         ang = i * (2.0 * pi / 8.0) + (rand(seed, tree_idx, i, 10) - 0.5) * 0.65;
-        reach = 0.55 + rand(seed, tree_idx, i, 11) * 0.52;
+        reach = 0.85 + rand(seed, tree_idx, i, 11) * 0.8;
         rx = cos(ang) * reach * 0.78;
         rz = sin(ang) * reach * 0.78;
         tufts = range(0, 4) |>> fn(k: int) -> Surface {
@@ -530,7 +530,7 @@ fn mangrove_tree(seed: int, tree_idx: int, leaf: Surface) -> Surface {
             sa = sin(ka);
             ox = rx + cos(ka) * 0.035;
             oz = rz + sin(ka) * 0.035;
-            th = 0.06 + rand(seed, tree_idx, i * 7 + k, 15) * 0.07;
+            th = 0.08 + rand(seed, tree_idx, i * 7 + k, 15) * 0.09;
             gridmesh(res_u: 2, res_v: 4, eval_point: fn(u: float, v: float) -> Vertex {
                 lu = (u - 0.5) * 0.055 * (1.0 - v * 0.5);
                 sway = 0.035 * v * v;
@@ -558,8 +558,8 @@ fn mangrove_tree(seed: int, tree_idx: int, leaf: Surface) -> Surface {
 fn mangrove_bush(seed: int, bush_idx: int, leaf: Surface) -> Surface {
     stems = range(0, 4) |>> fn(s: int) -> Surface {
         ang = s * (2.0 * pi / 4.0) + (rand(seed, bush_idx, s, 40) - 0.5) * 0.8;
-        reach = 0.25 + rand(seed, bush_idx, s, 41) * 0.35;
-        h = 0.48 + rand(seed, bush_idx, s, 42) * 0.36;
+        reach = 0.45 + rand(seed, bush_idx, s, 41) * 0.6;
+        h = 0.85 + rand(seed, bush_idx, s, 42) * 0.65;
         sx1 = cos(ang) * reach;
         sz1 = sin(ang) * reach;
         stem = bark_tube(
@@ -572,9 +572,9 @@ fn mangrove_bush(seed: int, bush_idx: int, leaf: Surface) -> Surface {
         );
         twigs = range(0, 3) |>> fn(t: int) -> Surface {
             ta = ang + (t - 1.0) * 0.95 + (rand(seed, bush_idx, s * 5 + t, 43) - 0.5) * 0.5;
-            t_len = 0.20 + rand(seed, bush_idx, s * 5 + t, 44) * 0.24;
+            t_len = 0.35 + rand(seed, bush_idx, s * 5 + t, 44) * 0.45;
             tx1 = sx1 + cos(ta) * t_len;
-            ty1 = h + 0.08 + rand(seed, bush_idx, s * 5 + t, 45) * 0.18;
+            ty1 = h + 0.15 + rand(seed, bush_idx, s * 5 + t, 45) * 0.3;
             tz1 = sz1 + sin(ta) * t_len;
             twig = bark_tube(
                 curve: spline([(x: sx1, y: h, z: sz1), (x: tx1, y: ty1, z: tz1)]),
@@ -605,8 +605,8 @@ fn mangrove_bush(seed: int, bush_idx: int, leaf: Surface) -> Surface {
 fn mangrove_islet(seed: int, islet_idx: int, leaf: Surface) -> Surface {
     roots = range(0, 10) |>> fn(i: int) -> Surface {
         ang = i * (2.0 * pi / 10.0) + (rand(seed, islet_idx, i, 50) - 0.5) * 0.5;
-        r = 0.10 + rand(seed, islet_idx, i, 51) * 0.26;
-        h = 0.14 + rand(seed, islet_idx, i, 52) * 0.20;
+        r = 0.14 + rand(seed, islet_idx, i, 51) * 0.38;
+        h = 0.2 + rand(seed, islet_idx, i, 52) * 0.3;
         px = cos(ang) * r;
         pz = sin(ang) * r;
         bark_tube(
@@ -620,9 +620,9 @@ fn mangrove_islet(seed: int, islet_idx: int, leaf: Surface) -> Surface {
     };
     sapling = range(0, 2) |>> fn(s: int) -> Surface {
         ang = s * 2.4 + rand(seed, islet_idx, s, 53) * 1.2;
-        sx1 = cos(ang) * 0.16;
-        sz1 = sin(ang) * 0.16;
-        h = 0.34 + rand(seed, islet_idx, s, 54) * 0.22;
+        sx1 = cos(ang) * 0.28;
+        sz1 = sin(ang) * 0.28;
+        h = 0.55 + rand(seed, islet_idx, s, 54) * 0.4;
         stem = bark_tube(
             curve: spline([(x: 0.0, y: -0.04, z: 0.0), (x: sx1, y: h, z: sz1)]),
             r0: 0.035, r1: 0.012, res_u: 4, res_v: 4,
@@ -644,7 +644,7 @@ fn mangrove_islet(seed: int, islet_idx: int, leaf: Surface) -> Surface {
     };
     islet_turf = range(0, 10) |>> fn(i: int) -> Surface {
         ang = i * (2.0 * pi / 10.0) + (rand(seed, islet_idx, i, 50) - 0.5) * 0.5;
-        r = 0.10 + rand(seed, islet_idx, i, 51) * 0.26;
+        r = 0.14 + rand(seed, islet_idx, i, 51) * 0.38;
         px = cos(ang) * r * 0.9;
         pz = sin(ang) * r * 0.9;
         ka = rand(seed, islet_idx, i, 59) * 2.0 * pi;
@@ -674,7 +674,7 @@ fn scrub_tree(seed: int, tree_idx: int) -> Surface {
         w = (v - 0.5) * 2.0 * 0.11 * profile;
         arch = sin(u * pi) * 0.024 - u * u * 0.018;
         (
-            position: (x: w, y: arch, z: u * 0.32),
+            position: (x: w, y: arch, z: u * 0.45),
             color: (
                 r: lerp(0.16, 0.29, u),
                 g: lerp(0.23, 0.34, u),
@@ -685,8 +685,8 @@ fn scrub_tree(seed: int, tree_idx: int) -> Surface {
 
     trunks = range(0, 2) |>> fn(t: int) -> Surface {
         ang = t * 2.6 + (rand(seed, tree_idx, t, 60) - 0.5) * 0.9;
-        h = 0.68 + rand(seed, tree_idx, t, 61) * 0.42;
-        lean = 0.28 + rand(seed, tree_idx, t, 62) * 0.32;
+        h = 1.5 + rand(seed, tree_idx, t, 61) * 0.9;
+        lean = 0.5 + rand(seed, tree_idx, t, 62) * 0.55;
         tx = cos(ang) * lean;
         tz = sin(ang) * lean;
         trunk = bark_tube(
@@ -699,9 +699,9 @@ fn scrub_tree(seed: int, tree_idx: int) -> Surface {
         );
         boughs = range(0, 4) |>> fn(b: int) -> Surface {
             ba = ang + (b - 1.5) * 1.05 + (rand(seed, tree_idx, t * 7 + b, 63) - 0.5) * 0.6;
-            bl = 0.34 + rand(seed, tree_idx, t * 7 + b, 64) * 0.38;
+            bl = 0.65 + rand(seed, tree_idx, t * 7 + b, 64) * 0.7;
             bx = tx + cos(ba) * bl;
-            by = h + 0.14 + rand(seed, tree_idx, t * 7 + b, 65) * 0.24;
+            by = h + 0.3 + rand(seed, tree_idx, t * 7 + b, 65) * 0.45;
             bz = tz + sin(ba) * bl;
             bough = bark_tube(
                 curve: spline([(x: tx, y: h, z: tz), (x: bx, y: by, z: bz)]),
@@ -905,11 +905,11 @@ fn acacia_canopy_pad(seed: int, pad_idx: int, cx: float, cy: float, cz: float, r
 }
 
 fn vachellia_tortilis(seed: int, tree_idx: int) -> Surface {
-    h = 1.95 + rand(seed, tree_idx, 210, 0) * 0.65;
-    lean_x = (rand(seed, tree_idx, 211, 0) - 0.5) * 0.65;
-    lean_z = (rand(seed, tree_idx, 212, 0) - 0.5) * 0.65;
-    kink_x = (rand(seed, tree_idx, 213, 0) - 0.5) * 0.36;
-    kink_z = (rand(seed, tree_idx, 214, 0) - 0.5) * 0.36;
+    h = 3.4 + rand(seed, tree_idx, 210, 0) * 1.2;
+    lean_x = (rand(seed, tree_idx, 211, 0) - 0.5) * 1.0;
+    lean_z = (rand(seed, tree_idx, 212, 0) - 0.5) * 1.0;
+    kink_x = (rand(seed, tree_idx, 213, 0) - 0.5) * 0.55;
+    kink_z = (rand(seed, tree_idx, 214, 0) - 0.5) * 0.55;
 
     trunk = bark_tube(
         curve: spline([
@@ -923,9 +923,9 @@ fn vachellia_tortilis(seed: int, tree_idx: int) -> Surface {
 
     acacia_leaf = gridmesh(res_u: 4, res_v: 3, eval_point: fn(u: float, v: float) -> Vertex {
         profile = sin(u * pi);
-        w = (v - 0.5) * 0.18 * profile;
+        w = (v - 0.5) * 0.26 * profile;
         (
-            position: (x: w, y: sin(u * pi) * 0.015, z: u * 0.26),
+            position: (x: w, y: sin(u * pi) * 0.02, z: u * 0.4),
             color: (
                 r: lerp(0.11, 0.23, u),
                 g: lerp(0.22, 0.34, u),
@@ -943,7 +943,7 @@ fn vachellia_tortilis(seed: int, tree_idx: int) -> Surface {
         fy0 = h * lerp(0.40, 0.66, fork_t);
         fz0 = lerp(kink_z * 0.4, lean_z, fork_t);
 
-        reach = 0.95 + rand(seed, tree_idx, b, 216) * 0.85;
+        reach = 1.6 + rand(seed, tree_idx, b, 216) * 1.5;
         top_y = h + (rand(seed, tree_idx, b, 217) - 0.5) * 0.32;
         mx = fx0 + cos(ang + (rand(seed, tree_idx, b, 224) - 0.5) * 0.45) * reach * 0.52;
         mz = fz0 + sin(ang + (rand(seed, tree_idx, b, 224) - 0.5) * 0.45) * reach * 0.52;
@@ -960,7 +960,7 @@ fn vachellia_tortilis(seed: int, tree_idx: int) -> Surface {
         );
         // Secondary sub-branch forking off the primary limb
         sub_ang = ang + (if b % 2 == 0 { 0.65 } else { -0.65 }) + (rand(seed, tree_idx, b, 225) - 0.5) * 0.4;
-        sub_len = 0.45 + rand(seed, tree_idx, b, 226) * 0.45;
+        sub_len = 0.75 + rand(seed, tree_idx, b, 226) * 0.75;
         sx1 = mx + cos(sub_ang) * sub_len;
         sz1 = mz + sin(sub_ang) * sub_len;
         sy1 = top_y + (rand(seed, tree_idx, b, 227) - 0.5) * 0.16;
@@ -978,8 +978,8 @@ fn vachellia_tortilis(seed: int, tree_idx: int) -> Surface {
             cx: bx1,
             cy: top_y,
             cz: bz1,
-            rx: 0.65 + rand(seed, tree_idx, b, 228) * 0.35,
-            rz: 0.55 + rand(seed, tree_idx, b, 229) * 0.35,
+            rx: 1.0 + rand(seed, tree_idx, b, 228) * 0.55,
+            rz: 0.85 + rand(seed, tree_idx, b, 229) * 0.55,
             leaf: acacia_leaf,
         );
         pad2 = acacia_canopy_pad(
@@ -988,8 +988,8 @@ fn vachellia_tortilis(seed: int, tree_idx: int) -> Surface {
             cx: sx1,
             cy: sy1,
             cz: sz1,
-            rx: 0.45 + rand(seed, tree_idx, b, 230) * 0.25,
-            rz: 0.40 + rand(seed, tree_idx, b, 231) * 0.25,
+            rx: 0.7 + rand(seed, tree_idx, b, 230) * 0.4,
+            rz: 0.65 + rand(seed, tree_idx, b, 231) * 0.4,
             leaf: acacia_leaf,
         );
         combine([limb, sub_limb, pad1, pad2])
@@ -1002,9 +1002,9 @@ fn vachellia_tortilis(seed: int, tree_idx: int) -> Surface {
 
 // --- Coastal / Borassus Palm ---
 fn coastal_palm(seed: int, tree_idx: int) -> Surface {
-    h = 2.65 + rand(seed, tree_idx, 410, 0) * 0.75;
-    lean_x = (rand(seed, tree_idx, 411, 0) - 0.5) * 0.75;
-    lean_z = (rand(seed, tree_idx, 412, 0) - 0.5) * 0.75;
+    h = 7.5 + rand(seed, tree_idx, 410, 0) * 2.5;
+    lean_x = (rand(seed, tree_idx, 411, 0) - 0.5) * 1.3;
+    lean_z = (rand(seed, tree_idx, 412, 0) - 0.5) * 1.3;
     c = spline([
         (x: 0.0, y: -0.05, z: 0.0),
         (x: lean_x * 0.28, y: h * 0.38, z: lean_z * 0.28),
@@ -1015,7 +1015,7 @@ fn coastal_palm(seed: int, tree_idx: int) -> Surface {
         f = eval_frame(c, u);
         theta = v * 2.0 * pi;
         ring = 1.0 + 0.06 * sin(u * 56.0);
-        rad = lerp(0.135, 0.068, u) * ring;
+        rad = lerp(0.21, 0.10, u) * ring;
         offset = add3(scale3(f.normal, cos(theta) * rad), scale3(f.binormal, sin(theta) * rad));
         (
             position: add3(f.position, offset),
@@ -1029,15 +1029,15 @@ fn coastal_palm(seed: int, tree_idx: int) -> Surface {
 
     frond_model = gridmesh(res_u: 7, res_v: 4, eval_point: fn(u: float, v: float) -> Vertex {
         profile = sin(u * pi) * (1.0 - 0.25 * u);
-        w = (v - 0.5) * 0.44 * profile;
-        arch = sin(u * pi * 0.85) * 0.22 - u * u * 0.42;
-        droop = abs(v - 0.5) * 0.14 * profile;
+        w = (v - 0.5) * 0.8 * profile;
+        arch = sin(u * pi * 0.85) * 0.45 - u * u * 0.9;
+        droop = abs(v - 0.5) * 0.3 * profile;
         // Muted olive fronds: the old tip palette (0.25/0.40/0.11)
         // reads as fluorescent green at sprite scale against mud/sand.
         // Edges (leaflet margins) sit slightly darker than the vane.
         edge_shade = 1.0 - 0.18 * abs(v - 0.5) * 2.0;
         (
-            position: (x: w, y: arch - droop, z: u * 1.15),
+            position: (x: w, y: arch - droop, z: u * 2.7),
             color: (
                 r: lerp(0.09, 0.17, u) * edge_shade,
                 g: lerp(0.19, 0.29, u) * edge_shade,
@@ -1047,12 +1047,12 @@ fn coastal_palm(seed: int, tree_idx: int) -> Surface {
     });
 
     base_yaw = rand(seed, tree_idx, 413, 0) * 2.0 * pi;
-    fronds = range(0, 11) |>> fn(i: int) -> Surface {
+    fronds = range(0, 13) |>> fn(i: int) -> Surface {
         ang = base_yaw + i * 2.39996 + (rand(seed, tree_idx, i, 414) - 0.5) * 0.35;
         pitch_tilt = if i < 4 { 0.28 } else { -0.05 };
         scl = 0.82 + rand(seed, tree_idx, i, 415) * 0.32;
         place(model: frond_model, on: twist_frame(
-            ground_frame(lean_x, h + pitch_tilt * 0.12, lean_z, yaw: ang, scl: scl),
+            ground_frame(lean_x, h + pitch_tilt * 0.3, lean_z, yaw: ang, scl: scl),
             angle: (rand(seed, tree_idx, i, 416) - 0.5) * 0.25,
         ))
     };
@@ -1081,9 +1081,9 @@ fn fever_bark_tube(curve: Spline, r0: float, r1: float, res_u: int, res_v: int) 
 }
 
 fn fever_tree(seed: int, tree_idx: int) -> Surface {
-    h = 2.35 + rand(seed, tree_idx, 510, 0) * 0.65;
-    lean_x = (rand(seed, tree_idx, 511, 0) - 0.5) * 0.45;
-    lean_z = (rand(seed, tree_idx, 512, 0) - 0.5) * 0.45;
+    h = 3.9 + rand(seed, tree_idx, 510, 0) * 1.1;
+    lean_x = (rand(seed, tree_idx, 511, 0) - 0.5) * 0.75;
+    lean_z = (rand(seed, tree_idx, 512, 0) - 0.5) * 0.75;
     trunk = fever_bark_tube(
         curve: spline([
             (x: 0.0, y: -0.05, z: 0.0),
@@ -1095,9 +1095,9 @@ fn fever_tree(seed: int, tree_idx: int) -> Surface {
 
     fever_leaf = gridmesh(res_u: 4, res_v: 3, eval_point: fn(u: float, v: float) -> Vertex {
         profile = sin(u * pi);
-        w = (v - 0.5) * 0.17 * profile;
+        w = (v - 0.5) * 0.25 * profile;
         (
-            position: (x: w, y: sin(u * pi) * 0.015, z: u * 0.25),
+            position: (x: w, y: sin(u * pi) * 0.02, z: u * 0.38),
             color: (
                 r: lerp(0.16, 0.28, u),
                 g: lerp(0.29, 0.43, u),
@@ -1109,7 +1109,7 @@ fn fever_tree(seed: int, tree_idx: int) -> Surface {
     base_yaw = rand(seed, tree_idx, 513, 0) * 2.0 * pi;
     limbs = range(0, 4) |>> fn(b: int) -> Surface {
         ang = base_yaw + b * 1.57 + (rand(seed, tree_idx, b, 514) - 0.5) * 0.65;
-        reach = 0.72 + rand(seed, tree_idx, b, 515) * 0.55;
+        reach = 1.25 + rand(seed, tree_idx, b, 515) * 0.95;
         top_y = h + (rand(seed, tree_idx, b, 516) - 0.5) * 0.35;
         bx = lean_x + cos(ang) * reach;
         bz = lean_z + sin(ang) * reach;
@@ -1127,8 +1127,8 @@ fn fever_tree(seed: int, tree_idx: int) -> Surface {
             cx: bx,
             cy: top_y,
             cz: bz,
-            rx: 0.58 + rand(seed, tree_idx, b, 517) * 0.28,
-            rz: 0.52 + rand(seed, tree_idx, b, 518) * 0.28,
+            rx: 0.95 + rand(seed, tree_idx, b, 517) * 0.45,
+            rz: 0.85 + rand(seed, tree_idx, b, 518) * 0.45,
             leaf: fever_leaf,
         );
         combine([limb, pad])
@@ -1158,7 +1158,7 @@ fn baobab_bark_tube(curve: Spline, r0: float, r1: float, res_u: int, res_v: int)
 }
 
 fn baobab_tree(seed: int, tree_idx: int) -> Surface {
-    h = 2.25 + rand(seed, tree_idx, 610, 0) * 0.55;
+    h = 4.2 + rand(seed, tree_idx, 610, 0) * 1.1;
     lean_x = (rand(seed, tree_idx, 611, 0) - 0.5) * 0.22;
     lean_z = (rand(seed, tree_idx, 612, 0) - 0.5) * 0.22;
     c = spline([
@@ -1171,7 +1171,7 @@ fn baobab_tree(seed: int, tree_idx: int) -> Surface {
         f = eval_frame(c, u);
         theta = v * 2.0 * pi;
         flute = 1.0 + 0.07 * cos(theta * 5.0) * (1.0 - u * 0.6);
-        bottle = 0.42 + 0.08 * sin(u * pi) - 0.16 * u * u;
+        bottle = 0.62 + 0.12 * sin(u * pi) - 0.24 * u * u;
         rad = bottle * flute;
         offset = add3(scale3(f.normal, cos(theta) * rad), scale3(f.binormal, sin(theta) * rad));
         (
@@ -1186,9 +1186,9 @@ fn baobab_tree(seed: int, tree_idx: int) -> Surface {
 
     baobab_leaf = gridmesh(res_u: 4, res_v: 3, eval_point: fn(u: float, v: float) -> Vertex {
         profile = sin(u * pi);
-        w = (v - 0.5) * 0.20 * profile;
+        w = (v - 0.5) * 0.3 * profile;
         (
-            position: (x: w, y: sin(u * pi) * 0.02, z: u * 0.28),
+            position: (x: w, y: sin(u * pi) * 0.03, z: u * 0.42),
             color: (
                 r: lerp(0.14, 0.26, u),
                 g: lerp(0.25, 0.38, u),
@@ -1200,7 +1200,7 @@ fn baobab_tree(seed: int, tree_idx: int) -> Surface {
     base_yaw = rand(seed, tree_idx, 613, 0) * 2.0 * pi;
     limbs = range(0, 5) |>> fn(b: int) -> Surface {
         ang = base_yaw + b * 1.25 + (rand(seed, tree_idx, b, 614) - 0.5) * 0.55;
-        reach = 0.55 + rand(seed, tree_idx, b, 615) * 0.38;
+        reach = 1.0 + rand(seed, tree_idx, b, 615) * 0.7;
         top_y = h + 0.15 + (rand(seed, tree_idx, b, 616) - 0.5) * 0.22;
         bx = lean_x + cos(ang) * reach;
         bz = lean_z + sin(ang) * reach;
@@ -1210,7 +1210,7 @@ fn baobab_tree(seed: int, tree_idx: int) -> Surface {
                 (x: lerp(lean_x, bx, 0.55), y: lerp(h * 0.68, top_y, 0.65), z: lerp(lean_z, bz, 0.55)),
                 (x: bx, y: top_y, z: bz),
             ]),
-            r0: 0.12, r1: 0.032, res_u: 5, res_v: 5,
+            r0: 0.17, r1: 0.045, res_u: 5, res_v: 5,
         );
         pad = acacia_canopy_pad(
             seed: seed,
@@ -1218,8 +1218,8 @@ fn baobab_tree(seed: int, tree_idx: int) -> Surface {
             cx: bx,
             cy: top_y + 0.04,
             cz: bz,
-            rx: 0.42 + rand(seed, tree_idx, b, 617) * 0.22,
-            rz: 0.38 + rand(seed, tree_idx, b, 618) * 0.22,
+            rx: 0.7 + rand(seed, tree_idx, b, 617) * 0.35,
+            rz: 0.62 + rand(seed, tree_idx, b, 618) * 0.35,
             leaf: baobab_leaf,
         );
         combine([limb, pad])
