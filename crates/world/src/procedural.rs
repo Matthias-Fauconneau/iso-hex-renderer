@@ -619,7 +619,7 @@ fn bob_ch_bed_mirror(st: u8) -> f64 {
 }
 
 fn bob_ch_ws_mirror(st: u8) -> f64 {
-	if st == 3 { 1.3 } else { 2.6 }
+	if st == 3 { 1.8 } else { 3.0 }
 }
 
 fn bob_channel_y_mirror(x: f64, z: f64, states: [u8; 6], apothem: f64, bow: f64) -> f64 {
