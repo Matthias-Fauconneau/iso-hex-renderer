@@ -100,6 +100,8 @@ Always use `./scripts/bake.fish <assets/3d/tile.glb>` (which uses `target/releas
   - **`G` (`world_y`)**: Conservative 2×2 `max` so uncovered child texels (`0`) never pull down `caster_top_y` in the runtime height gate.
 - **Runtime sampling**: `shadow_pass.wgsl` samples `sun_caster` with `linear_sampler` (`Filter::Linear` + `SamplerMipmapMode::Linear` trilinear filtering).
 
+- **Receiver-only sun casting**: `--sun-out` skips `!prim.casts_shadow` (non-`receiver_*`) primitives so only trunks/foliage/pillars cast inter-tile shadows — no `world_y` threshold heuristics. Runtime contract: [shadows.md](shadows.md).
+
 ## 8. Pipeline Tripping Points (learned the hard way)
 
 - **`asset-tools` is a separate package**: `cargo build --release` (workspace default members) does not produce `target/release/asset-tools`; `hero.fish` now builds it on demand, but standalone `optimize-3d`/`assert-seamless` invocations need `cargo build --release -p asset-tools` first. Missing binary otherwise surfaces as a cryptic `Unknown command` at the align stage.

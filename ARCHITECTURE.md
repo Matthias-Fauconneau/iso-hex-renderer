@@ -15,7 +15,7 @@
 - `assets/source/`, `assets/3d/`, `assets/impostors/`, `assets/baked/`: Generated runtime assets (all git-ignored): compiled source GLBs, optimized 3D/impostor GLBs, and baked `.ktx2` textures + metadata. Failure artifacts from `assert-seamless` land in `assets/source/seam_mismatches/`.
 - `scripts/`: `refresh.fish` (full pipeline: build `baker`/`asset-tools`, `align`, `optimize-3d`, `optimize-impostors`, `bake.fish --all --changed`; it does **not** recompile `.ulam` sources — compile those first), `bake.fish` (asserts `assets/3d` seamlessness, then bakes selected/all/feature tiles), `gallery.py` (labeled contact sheets via `baker`, `--watch` for incremental updates), `verify_biome_weight.py`.
 - `shaders/`: WGSL sources compiled by `build.rs` (see above).
-- `specs/`: Formal contracts — `coordinates.md`, `baking.md`, `rendering.md`, `water.md`, `ulam-tiles.md` (seamless tile authoring incl. the river edge contract), `gallery/tile-families.md` (+ gallery images), `audits/`, and reference renders (`inlet.jpg`, `coast.jpg`, `mangrove*.jpg`).
+- `specs/`: Formal contracts — `coordinates.md`, `baking.md`, `rendering.md`, `impostor-scatter.md`, `shadows.md`, `biome.md`, `water.md`, `ulam-tiles.md` (seamless tile authoring incl. the river edge contract), `gallery/tile-families.md` (+ gallery images), `audits/`, and reference renders (`inlet.jpg`, `coast.jpg`, `mangrove*.jpg`).
 - `world.json`: Live-reloaded procedural world parameters (seed, water/river shaping, feature densities).
 
 ## Entry Points

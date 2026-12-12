@@ -61,7 +61,10 @@ All detailed formulas, axis orientations, and matrix layouts live in `specs/`. A
 
 - **`specs/coordinates.md`**: 2D/3D axes, yaw rotations, shadow transforms, and Vulkan viewport conventions.
 - **`specs/baking.md`**: Asset baking pipeline, multi-mip generation, foliage binning, and normal vector encoding.
-- **`specs/rendering.md`**: Hybrid renderer architecture, impostor compositing, single-pass scatter, projective sprites, and sun-caster shadow maps.
+- **`specs/rendering.md`**: Hybrid renderer overview — mode summaries and pointers to the detail specs below.
+- **`specs/impostor-scatter.md`**: Impostor pipeline contract, single-pass scatter composition and mip dispatch, projective sprite shading.
+- **`specs/shadows.md`**: Runtime shadow modes (`map`/`caster`/`proj`/`both`), sun-caster caching, height gating, tradeoffs.
+- **`specs/biome.md`**: Biome-map channels (savanna/shelf/mud/sand), `biome_weight` gating, cached lattice build, runtime application order.
 - **`specs/water.md`**: Decoupled hex-fan water rendering, depth tinting, and stencil edge guard.
 - **`specs/testing.md`**: `asset-tools e2e` verification tiers (unit tests, asset invariants, headless GPU parity), `--quick`/`--filter` semantics, and run-scope rules.
 - **`specs/ulam-tiles.md`**: Authoring seamless `.ulam` tile scripts (edge profiles, bank pinning, and pipeline checks).
