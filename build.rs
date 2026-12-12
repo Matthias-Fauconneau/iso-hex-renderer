@@ -64,12 +64,12 @@ fn main() {
 	write_if_changed(&format!("{out_dir}/bindless.rs"), format!("pub const MAX_BINDLESS_TEXTURES: u32 = {BINDLESS_TEXTURES};\n").as_bytes());
 
 	for entry in fs::read_dir(shader_dir).unwrap() {
-		let path = entry.unwrap().path();
-		if path.extension().and_then(|s| s.to_str()) != Some("wgsl") {
+		let wgsl_path = entry.unwrap().path();
+		if wgsl_path.extension().and_then(|s| s.to_str()) != Some("wgsl") {
 			continue;
 		}
-		let stem = path.file_stem().unwrap().to_str().unwrap();
-		let wgsl_src = fs::read_to_string(&path).unwrap().replace("BINDLESS_TEXTURES", &BINDLESS_TEXTURES.to_string());
+		let stem = wgsl_path.file_stem().unwrap().to_str().unwrap();
+		let wgsl_src = fs::read_to_string(&wgsl_path).unwrap().replace("BINDLESS_TEXTURES", &BINDLESS_TEXTURES.to_string());
 
 		// 1. Parse & validate WGSL with naga
 		let module = naga::front::wgsl::parse_str(&wgsl_src).unwrap_or_else(|e| panic!("WGSL parse error in {stem}.wgsl:\n{}", e.emit_to_string(&wgsl_src)));
@@ -86,10 +86,10 @@ fn main() {
 		// Write-if-changed + skip-if-unchanged below: a WGSL edit reruns this
 		// script, but unchanged shaders keep their .spv/.o mtimes so only the
 		// edited shader actually recompiles/re-embeds.
-		let spv_path = format!("{out_dir}/{stem}.spv");
-		let spv_unchanged = fs::read(&spv_path).map(|old| old == spv_bytes).unwrap_or(false);
+		let spv_out_path = format!("{out_dir}/{stem}.spv");
+		let spv_unchanged = fs::read(&spv_out_path).map(|old| old == spv_bytes).unwrap_or(false);
 		if !spv_unchanged {
-			fs::write(&spv_path, &spv_bytes).unwrap();
+			fs::write(&spv_out_path, &spv_bytes).unwrap();
 		}
 
 		// Interface fingerprint for macro recompilation tracking (see
@@ -100,13 +100,13 @@ fn main() {
 
 		// 3. Wrap .spv in an object file exposing _binary_<stem>_spv_start / _end
 		// (skipped when the .spv is unchanged and the .o already exists).
-		let spv_file = format!("{stem}.spv");
-		let obj_file = format!("{stem}_spv.o");
-		if !spv_unchanged || !Path::new(&format!("{out_dir}/{obj_file}")).exists() {
-			let status = Command::new("ld").current_dir(&out_dir).args(["-r", "-b", "binary", "-o", &obj_file, &spv_file]).status().expect("Failed to run ld to embed SPIR-V");
+		let spv_basename = format!("{stem}.spv");
+		let obj_basename = format!("{stem}_spv.o");
+		if !spv_unchanged || !Path::new(&format!("{out_dir}/{obj_basename}")).exists() {
+			let status = Command::new("ld").current_dir(&out_dir).args(["-r", "-b", "binary", "-o", &obj_basename, &spv_basename]).status().expect("Failed to run ld to embed SPIR-V");
 			assert!(status.success());
 		}
 
-		println!("cargo:rustc-link-arg={out_dir}/{obj_file}");
+		println!("cargo:rustc-link-arg={out_dir}/{obj_basename}");
 	}
 }
