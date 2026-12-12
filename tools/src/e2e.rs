@@ -211,7 +211,7 @@ const WORLD_VALUE_FLAGS: &[&str] = &["--world-params", "--world-layout"];
 
 /// Split flags into world selection (one batch process per combination) and
 /// per-view flags (one job each).
-fn split_world_args(args: &[String]) -> (Vec<String>, Vec<String>) {
+pub(crate) fn split_world_args(args: &[String]) -> (Vec<String>, Vec<String>) {
 	let mut world = Vec::new();
 	let mut view = Vec::new();
 	let mut i = 0;
@@ -565,6 +565,84 @@ fn eval_mouth_water_seamless(args: &E2eArgs, case_dir: &Path, out_path: &Path, f
 	Ok(format!("[PASS] {name} (0 water seam pixels)"))
 }
 
+struct TintRender {
+	case_dir: PathBuf,
+	scatter_a: PathBuf,
+	scatter_b: PathBuf,
+	sprite_a: PathBuf,
+	sprite_b: PathBuf,
+}
+
+/// Queue the tint-stability probe: scatter and sprite at yaw 0 vs yaw 0.01
+/// (geometry shift is sub-pixel, so any canopy colour change is the
+/// per-instance tint hash re-randomizing — it must hash by stable world
+/// origin, not view-rotated position).
+fn queue_tint_stable(queue: &mut Vec<QueuedRender>, args: &E2eArgs) -> Result<TintRender, String> {
+	let case_dir = args.out_dir.join("tint_stable");
+	std::fs::create_dir_all(&case_dir).map_err(|e| format!("Failed to create {}: {e}", case_dir.display()))?;
+	let scatter_a = case_dir.join("scatter_yaw0.png");
+	let scatter_b = case_dir.join("scatter_yaw001.png");
+	let sprite_a = case_dir.join("sprite_yaw0.png");
+	let sprite_b = case_dir.join("sprite_yaw001.png");
+	let common = split_args("--world-params worlds/reference.json --zoom 2.0 --pan -590,-836");
+	queue_render(queue, scatter_a.clone(), &split_args("--renderer scatter --yaw 0"), &common);
+	queue_render(queue, scatter_b.clone(), &split_args("--renderer scatter --yaw 0.01"), &common);
+	queue_render(queue, sprite_a.clone(), &split_args("--renderer sprite --yaw 0"), &common);
+	queue_render(queue, sprite_b.clone(), &split_args("--renderer sprite --yaw 0.01"), &common);
+	Ok(TintRender { case_dir, scatter_a, scatter_b, sprite_a, sprite_b })
+}
+
+fn canopy_mae(a: &RgbImage, b: &RgbImage) -> Result<f64, String> {
+	let (w, h) = a.dimensions();
+	if b.dimensions() != (w, h) {
+		return Err(format!("dimension mismatch: {:?} vs {:?}", a.dimensions(), b.dimensions()));
+	}
+	let (x0, x1) = (w / 4, w * 3 / 4);
+	let (y0, y1) = (h / 4, h * 3 / 4);
+	let mut sum = 0f64;
+	let mut count = 0usize;
+	for y in y0..y1 {
+		for x in x0..x1 {
+			let (pa, pb) = (a.get_pixel(x, y), b.get_pixel(x, y));
+			// Canopy (feature foliage) pixels: green-dominant in either frame.
+			if pa[1] > pa[0].saturating_add(8) || pb[1] > pb[0].saturating_add(8) {
+				sum += (0..3).map(|c| (pa[c] as i32 - pb[c] as i32).unsigned_abs() as f64).sum::<f64>() / 3.0;
+				count += 1;
+			}
+		}
+	}
+	if count < 1000 {
+		return Err(format!("only {count} canopy pixels in centre crop — probe view is wrong"));
+	}
+	Ok(sum / count as f64)
+}
+
+fn eval_tint_stable(args: &E2eArgs, render: &TintRender, failures: &HashMap<PathBuf, String>) -> Result<String, String> {
+	let (s0, s1) = (load_rendered(&render.scatter_a, failures)?, load_rendered(&render.scatter_b, failures)?);
+	let (p0, p1) = (load_rendered(&render.sprite_a, failures)?, load_rendered(&render.sprite_b, failures)?);
+	let scatter_mae = canopy_mae(&s0, &s1)?;
+	let sprite_mae = canopy_mae(&p0, &p1)?;
+	// Limits calibrated between the buggy build (scatter 5.09, sprite 7.90:
+	// tint hash re-randomizes on any yaw change) and the fixed build
+	// (scatter 0.35; sprite 4.87 — at yaw 0.01 sprite auto-transitions
+	// through the scatter path, so its baseline is cross-path rendering
+	// divergence, not tint).
+	const SCATTER_LIMIT: f64 = 3.5;
+	const SPRITE_LIMIT: f64 = 6.0;
+	if scatter_mae > SCATTER_LIMIT || sprite_mae > SPRITE_LIMIT {
+		let preview = render.case_dir.join("preview.png");
+		let _ = save_preview(&s0, &s1, 480, &preview);
+		return Err(format!(
+			"tint_stable failed: per-tree tint changed between yaw 0 and yaw 0.01 (scatter mae={scatter_mae:.2} limit {SCATTER_LIMIT}, sprite mae={sprite_mae:.2} limit {SPRITE_LIMIT}); preview: {}",
+			preview.display()
+		));
+	}
+	if !args.keep_artifacts {
+		let _ = std::fs::remove_dir_all(&render.case_dir);
+	}
+	Ok(format!("[PASS] tint_stable (scatter mae={scatter_mae:.2} <= {SCATTER_LIMIT}, sprite mae={sprite_mae:.2} <= {SPRITE_LIMIT})"))
+}
+
 fn queue_parity_case(queue: &mut Vec<QueuedRender>, args: &E2eArgs, case: &ParityCase) -> Result<(PathBuf, PathBuf, PathBuf), String> {
 	let case_dir = args.out_dir.join(case.name);
 	std::fs::create_dir_all(&case_dir).map_err(|e| format!("{}: mkdir failed: {e}", case.name))?;
@@ -654,6 +732,7 @@ pub fn run(args: E2eArgs, repo_root: &Path) -> Result<(), String> {
 		let mut upright_render: Option<(PathBuf, PathBuf)> = None;
 		let mut hole_renders: Vec<(&'static str, (f64, f64, f64, f64), PathBuf, PathBuf)> = Vec::new();
 		let mut mouth_render: Option<(PathBuf, PathBuf)> = None;
+		let mut tint_render: Option<TintRender> = None;
 		let mut parity_renders: Vec<(&ParityCase, PathBuf, PathBuf, PathBuf)> = Vec::new();
 
 		if !args.quick {
@@ -706,6 +785,16 @@ pub fn run(args: E2eArgs, repo_root: &Path) -> Result<(), String> {
 					},
 				}
 			}
+
+			if filter.is_none_or(|f| "tint_stable".contains(f)) {
+				match queue_tint_stable(&mut queue, &args) {
+					Ok(render) => tint_render = Some(render),
+					Err(e) => {
+						eprintln!("[FAIL] {e}");
+						failures.push(e);
+					},
+				}
+			}
 		}
 
 		let mut cases: Vec<&ParityCase> = PARITY_CASES.iter().filter(|c| filter.is_none_or(|f| c.name.contains(f))).collect();
@@ -734,6 +823,9 @@ pub fn run(args: E2eArgs, repo_root: &Path) -> Result<(), String> {
 		}
 		if let Some((case_dir, out_path)) = &mouth_render {
 			report(eval_mouth_water_seamless(&args, case_dir, out_path, &render_failures), &mut failures);
+		}
+		if let Some(render) = &tint_render {
+			report(eval_tint_stable(&args, render, &render_failures), &mut failures);
 		}
 		for (case, case_dir, a_path, b_path) in &parity_renders {
 			report(eval_parity_case(&args, case, case_dir, a_path, b_path, &render_failures), &mut failures);
