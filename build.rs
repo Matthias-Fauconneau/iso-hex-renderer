@@ -69,6 +69,25 @@ fn main() {
 			continue;
 		}
 		let stem = wgsl_path.file_stem().unwrap().to_str().unwrap();
+
+		// Mtime gate: when the compiled SPIR-V (and its fingerprint/object)
+		// is newer than every input that could change its bytes — WGSL
+		// source, this build script, Cargo.lock (naga version) — skip the
+		// naga compile entirely instead of rereading and comparing bytes.
+		let spv_out_path = format!("{out_dir}/{stem}.spv");
+		let newest_input = [wgsl_path.as_path(), Path::new("build.rs"), Path::new("Cargo.lock")]
+			.iter()
+			.filter_map(|p| fs::metadata(p).ok().and_then(|m| m.modified().ok()))
+			.max();
+		let spv_fresh = match (newest_input, fs::metadata(&spv_out_path)) {
+			(Some(newest), Ok(meta)) => meta.modified().map(|mt| mt >= newest).unwrap_or(false),
+			_ => false,
+		};
+		if spv_fresh && Path::new(&format!("{out_dir}/{stem}.iface")).exists() && Path::new(&format!("{out_dir}/{stem}_spv.o")).exists() {
+			println!("cargo:rustc-link-arg={out_dir}/{stem}_spv.o");
+			continue;
+		}
+
 		let wgsl_src = fs::read_to_string(&wgsl_path).unwrap().replace("BINDLESS_TEXTURES", &BINDLESS_TEXTURES.to_string());
 
 		// 1. Parse & validate WGSL with naga
@@ -86,7 +105,6 @@ fn main() {
 		// Write-if-changed + skip-if-unchanged below: a WGSL edit reruns this
 		// script, but unchanged shaders keep their .spv/.o mtimes so only the
 		// edited shader actually recompiles/re-embeds.
-		let spv_out_path = format!("{out_dir}/{stem}.spv");
 		let spv_unchanged = fs::read(&spv_out_path).map(|old| old == spv_bytes).unwrap_or(false);
 		if !spv_unchanged {
 			fs::write(&spv_out_path, &spv_bytes).unwrap();
