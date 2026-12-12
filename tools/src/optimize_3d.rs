@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::{
 	assert_seamless::assert_directory_seamless,
-	glb::{GlbDoc, collect_glb_files, count_glb_triangles, format_bytes, prune_empty_primitives, remap_accessors_and_repack_bin, resolve_glb_opt, run_glb_opt},
+	glb::{GlbDoc, count_glb_triangles, format_bytes, prune_empty_primitives, remap_accessors_and_repack_bin, resolve_glb_opt, run_glb_opt},
 };
 
 fn parse_glob_pattern(value: &str) -> Result<glob::Pattern, String> { glob::Pattern::new(value).map_err(|e| format!("Invalid glob pattern '{value}': {e}")) }
@@ -474,14 +474,46 @@ fn optimize_one(
 	Ok((src_tris, dst_tris, src_bytes, dst_bytes, water_plane, false))
 }
 
+fn collect_glb_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+	for entry in std::fs::read_dir(dir).map_err(|e| format!("Failed to read {}: {e}", dir.display()))? {
+		let path = entry.map_err(|e| e.to_string())?.path();
+		if path.is_dir() {
+			collect_glb_files_recursive(&path, out)?;
+		} else if path.extension().and_then(|s| s.to_str()) == Some("glb") {
+			out.push(path);
+		}
+	}
+	Ok(())
+}
+
 pub fn run(args: Optimize3dArgs, repo_root: &Path) -> Result<(), String> {
 	if !(0. < args.ratio && args.ratio <= 1.) {
 		return Err(format!("--ratio must be in (0, 1], got {}", args.ratio));
 	}
 
 	let output_dir = args.output_dir.unwrap_or_else(|| repo_root.join("assets/3d"));
-	let inputs = if args.inputs.is_empty() { collect_glb_files(&repo_root.join("assets/source"))? } else { args.inputs };
-	if inputs.is_empty() {
+	// Default inputs walk assets/source recursively (features live in
+	// subdirectories and were previously silently skipped, leaving
+	// stale GLBs in assets/3d/features). Explicit inputs keep the
+	// historical flat output-dir join.
+	let source_dir = repo_root.join("assets/source");
+	let pairs: Vec<(PathBuf, PathBuf)> = if args.inputs.is_empty() {
+		let mut files = Vec::new();
+		collect_glb_files_recursive(&source_dir, &mut files)?;
+		files
+			.iter()
+			.map(|p| {
+				let rel = p.strip_prefix(&source_dir).unwrap_or(p.as_path());
+				(p.clone(), output_dir.join(rel))
+			})
+			.collect()
+	} else {
+		args.inputs
+			.iter()
+			.map(|p| (p.clone(), output_dir.join(p.file_name().unwrap_or_default())))
+			.collect()
+	};
+	if pairs.is_empty() {
 		return Err("No input .glb files found.".to_string());
 	}
 
@@ -493,13 +525,15 @@ pub fn run(args: Optimize3dArgs, repo_root: &Path) -> Result<(), String> {
 	let mut total_src_bytes = 0u64;
 	let mut total_dst_bytes = 0u64;
 
-	for src in &inputs {
+	for (src, dst) in &pairs {
 		if !src.is_file() {
 			eprintln!("Skipping missing file: {}", src.display());
 			continue;
 		}
 		let name = src.file_name().and_then(|s| s.to_str()).ok_or_else(|| format!("Invalid file name: {}", src.display()))?;
-		let dst = output_dir.join(name);
+		if let Some(parent) = dst.parent() {
+			std::fs::create_dir_all(parent).map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
+		}
 		let (src_tris, dst_tris, src_bytes, dst_bytes, water_plane, skipped) =
 			optimize_one(src, &dst, &glb_opt, args.ratio, args.error, preserve_colors, &args.ignore_materials, args.max_plane_error, args.force, args.dry_run)?;
 		total_src_tris += src_tris;

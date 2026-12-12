@@ -100,7 +100,14 @@ Always use `./scripts/bake.fish <assets/3d/tile.glb>` (which uses `target/releas
   - **`G` (`world_y`)**: Conservative 2×2 `max` so uncovered child texels (`0`) never pull down `caster_top_y` in the runtime height gate.
 - **Runtime sampling**: `shadow_pass.wgsl` samples `sun_caster` with `linear_sampler` (`Filter::Linear` + `SamplerMipmapMode::Linear` trilinear filtering).
 
-## 8. Common Commands
+## 8. Pipeline Tripping Points (learned the hard way)
+
+- **`asset-tools` is a separate package**: `cargo build --release` (workspace default members) does not produce `target/release/asset-tools`; `hero.fish` now builds it on demand, but standalone `optimize-3d`/`assert-seamless` invocations need `cargo build --release -p asset-tools` first. Missing binary otherwise surfaces as a cryptic `Unknown command` at the align stage.
+- **Features live in subdirectories**: feature sources compile to `assets/source/features/`, optimize to `assets/3d/features/` (recursive default walk in `optimize-3d` preserves relative paths; explicit `--output-dir assets/3d/features` also works), and bake via `bake.fish -f` or by tile name. `hero.fish` accepts feature names (`assets/features/<name>.ulam`, dualblob commons). If a feature colour/geometry edit "doesn't show up" in renders, check mtimes: stale `assets/3d/features/*.glb` or bake stamps are the usual cause — `optimize-3d` skips by mtime.
+- **`biome.png` exports are not the runtime biome map**: `--export-world-map` fills hexagons with per-hex-centre factors (mosaic by construction). The runtime map is a per-pixel continuous field (cached lattice, 256², UNORM + Linear sampling — no mip chain needed at its low spatial frequency). Don't diagnose biome smoothness from the export mosaic.
+- **Biome properties**: world map channels are R=savanna (terrain savanna tint, gated by baked per-tile `biome_weight`), G=coastal shelf (benthic seagrass tint + seabed decal placement), B=mud (mud tint gated by baked bw; bed texels author bw=1 so mud crosses seams, grass geometry authors bw=0 and stays untinted). A is unused (255). Per-tile baked `biome_weight` (BC4 linear) additionally gates seabed-vs-land decals — bed bw=0 in dualblob is load-bearing for decals, which is why bab bed bw was fixed in bab authoring rather than by ungating mud in shaders.
+
+## 9. Common Commands
 
 ```fish
 # 1. Align Y=0 on newly generated source .glb files (or verify with --dry-run)

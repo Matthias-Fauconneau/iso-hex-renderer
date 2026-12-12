@@ -14,6 +14,12 @@ end
 set -l root (realpath (dirname (status filename))/..)
 cd $root; or exit 1
 
+# asset-tools is a separate cargo package; workspace-default builds do
+# not produce it, and a missing binary fails cryptically at align.
+if not test -x target/release/asset-tools
+    cargo build --release -p asset-tools; or exit $status
+end
+
 if not count $argv[1]
     echo "Usage: hero.fish [--skip-bake] [--render] <tile>..." >&2
     exit 1
@@ -26,20 +32,24 @@ for input in $argv
     set -a names $name
     set -l entry
     set -l commons assets/dualblob/common.ulam
+    set -l outdir assets/source
     if test -f assets/river/$name.ulam
         set entry assets/river/$name.ulam
         set -a commons assets/river/common.ulam
     else if test -f assets/dualblob/$name.ulam
         set entry assets/dualblob/$name.ulam
+    else if test -f assets/features/$name.ulam
+        set entry assets/features/$name.ulam
+        set outdir assets/source/features
     else
-        echo "Error: no assets/river/$name.ulam or assets/dualblob/$name.ulam" >&2
+        echo "Error: no assets/river/$name.ulam, assets/dualblob/$name.ulam or assets/features/$name.ulam" >&2
         exit 1
     end
     # Skip compile when the GLB is at least as new as the entry and both
     # commons (e.g. tiles already rebuilt by an earlier hero subset run).
     set -l up_to_date 0
-    if not set -q _flag_force[1]; and test -f assets/source/$name.glb
-        set -l glb_mtime (path mtime -- assets/source/$name.glb)
+    if not set -q _flag_force[1]; and test -f $outdir/$name.glb
+        set -l glb_mtime (path mtime -- $outdir/$name.glb)
         set up_to_date 1
         for f in $entry $commons
             if test $glb_mtime -lt (path mtime -- $f)
@@ -51,7 +61,7 @@ for input in $argv
         echo "compile skipped (up to date) $name"
         continue
     end
-    set -a jobs_cmds "$name|$entry|"(string join "," $commons)
+    set -a jobs_cmds "$name|$entry|"(string join "," $commons)"|$outdir"
 end
 
 # Parallel compile (ulam compiles are independent single-threaded jobs;
@@ -64,8 +74,10 @@ if test (count $jobs_cmds[1]) -gt 0
         set -l jname $parts[1]
         set -l jentry $parts[2]
         set -l jcommons (string split , $parts[3])
-        rm -f assets/source/$jname.glb
-        ./ulam/target/release/ulam $jcommons $jentry -o assets/source/$jname.glb > /tmp/opencode/hero_ulam_$jname.log 2>&1 &
+        set -l joutdir $parts[4]
+        mkdir -p $joutdir
+        rm -f $joutdir/$jname.glb
+        ./ulam/target/release/ulam $jcommons $jentry -o $joutdir/$jname.glb > /tmp/opencode/hero_ulam_$jname.log 2>&1 &
         set batch (math $batch + 1)
         if test $batch -ge 8
             wait
@@ -76,7 +88,7 @@ if test (count $jobs_cmds[1]) -gt 0
     set -l failed 0
     for job in $jobs_cmds
         set -l parts (string split "|" $job)
-        if not test -f assets/source/$parts[1].glb
+        if not test -f $parts[4]/$parts[1].glb
             echo "Error: compile failed for $parts[1] (see /tmp/opencode/hero_ulam_$parts[1].log)" >&2
             set failed 1
         end
@@ -105,7 +117,11 @@ echo "optimize "(math (date +%s) - $t0)"s"
 if not set -q _flag_skip_bake[1]
     set -l glbs
     for name in $names
-        set -a glbs assets/3d/$name.glb
+        if test -f assets/3d/features/$name.glb
+            set -a glbs assets/3d/features/$name.glb
+        else
+            set -a glbs assets/3d/$name.glb
+        end
     end
     set -l t0 (date +%s)
     set -l skip_assert_args
