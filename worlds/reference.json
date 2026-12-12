@@ -30,9 +30,9 @@
     "delta_width": 9.0,
     "delta_protrusion": 5.5,
     "islet": {
-      "x": 11.0,
+      "x": -11.0,
       "z": 1.5,
-      "radius": 3.6,
+      "radius": 2.2,
       "height": 0.9
     },
     "rivers": [
@@ -182,8 +182,8 @@
     ],
     "camera_yaw_deg": 180.0,
     "camera_pan_world": [
-      3.0,
-      -5.3
+      -4.0,
+      -3.5
     ],
     "camera_zoom": 0.7
   }

@@ -32,11 +32,12 @@ offshore instead of ending in rectangles.
 
 ```fish
 cp worlds/reference.json world.json   # backup/restore your world.json!
-./target/release/iso-hex-renderer -r 1920x1080 --yaw 180 --pan=0,-1254 -o /tmp/ref.png
+./target/release/iso-hex-renderer -r 1920x1080 --yaw 180 --zoom 0.7 --pan=-1180,-732 -o /tmp/ref.png
 ```
 
-(For the preset's delta at world (0,-6): pan ≈ world × (295, 209) px at
-zoom 1; verify with `--pick 960,540`.)
+(Preset camera: yaw 180, zoom 0.7, pan centred at world (-4,-3.5) —
+delta left-of-centre, islet (west, x=-11) right-of-centre at yaw 180.
+Pan ≈ world × (295, 209) px, zoom-invariant; verify with `--pick 960,540`.)
 
 ## Acceptance (enforced by `reference_world_builds_connected_delta` test)
 
