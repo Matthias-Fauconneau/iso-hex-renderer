@@ -59,6 +59,27 @@ verify with `--pick 960,540`.)
 - Catalogue assert-seamless clean (archetypes used by the reference
   signatures are part of the normal bab catalogue).
 
+## Diagnostics (no renderer required)
+
+`iso-hex-world` is a standalone crate, so `asset-tools` can build and
+inspect worlds without Vulkan or baked assets:
+
+```fish
+# Connectivity / fallback / class report; --export-dir also writes
+# variants.png, classification.png, biome.png, cells.csv
+./target/release/asset-tools validate-world --world-params worlds/reference.json
+
+# Biome channel dump for tuning: savanna (R), shelf (G), mud (B)
+# -> biome_rgba.png, savanna.png, shelf.png, mud.png, biome_preview.png
+./target/release/asset-tools dump-biome --world-params worlds/reference.json --out-dir /tmp/biome
+```
+
+Both accept `--layout <strait|archipelago|reference>` to override the
+params file and `--radius` (default 16). `validate-world` exits non-zero
+on connectivity errors or bab fallbacks (pass `--allow-fallback` to
+report only). This mirrors the `reference_world_builds_connected_delta`
+acceptance test without rewriting the preset.
+
 Tuning loop: edit only `worlds/reference.json` (coast/river/camera
 constants) and re-render; Rust changes should be rare and generic. Use
 `dump-biome` to verify the shelf/mud/savanna masks before re-rendering.

@@ -74,6 +74,6 @@ All detailed formulas, axis orientations, and matrix layouts live in `specs/`. A
 - **World & Hex Grid**: `crates/world/` (`iso-hex-world`: catalogue, `ProceduralWorld`, CPU decal textures)
 - **Render Pipelines & Shaders**: `src/renderer/`, `shaders/`
 - **Offline Baker**: `src/bin/baker.rs`, `shaders/baker.wgsl`, `scripts/bake.fish`
-- **Tooling & Asset Processing**: `tools/src/main.rs`
+- **Tooling & Asset Processing**: `tools/src/main.rs` (`validate-world`, `dump-biome`, `align`, `assert-seamless`, `optimize-*`, `compare`, `e2e`)
 - **Procedural Geometry**: `assets/{river,dualblob,slope,features}/*.ulam`
 - **System Specifications**: `specs/`

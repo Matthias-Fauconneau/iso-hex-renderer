@@ -5,6 +5,7 @@ mod e2e;
 mod glb;
 mod optimize_3d;
 mod optimize_impostors;
+mod world;
 
 use std::{path::PathBuf, process::ExitCode};
 
@@ -32,6 +33,12 @@ enum Commands {
 	Optimize3d(optimize_3d::Optimize3dArgs),
 	/// Optimize 3D .glb assets into impostors by trimming small triangles and compacting
 	OptimizeImpostors(optimize_impostors::OptimizeImpostorsArgs),
+	/// Build a procedural world from params and report connectivity, fallbacks, and class mix
+	#[command(name = "validate-world")]
+	ValidateWorld(world::ValidateWorldArgs),
+	/// Dump biome mask channels (savanna/shelf/mud) to PNGs for tuning
+	#[command(name = "dump-biome")]
+	DumpBiome(world::DumpBiomeArgs),
 }
 
 fn find_repo_root() -> Result<PathBuf, String> {
@@ -61,6 +68,8 @@ fn main() -> ExitCode {
 		Commands::AssertSeamless(args) => assert_seamless::run(args, &repo_root),
 		Commands::Optimize3d(args) => optimize_3d::run(args, &repo_root),
 		Commands::OptimizeImpostors(args) => optimize_impostors::run(args, &repo_root),
+		Commands::ValidateWorld(args) => world::validate(args, &repo_root),
+		Commands::DumpBiome(args) => world::dump_biome(args, &repo_root),
 	};
 
 	if let Err(e) = res {
