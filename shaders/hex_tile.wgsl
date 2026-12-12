@@ -179,7 +179,7 @@ fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight:
     // Shoreline sand (biome alpha): pale apron just above the waterline,
     // applied after mud so the dry upper beach reads sand, mud below.
     let sand_t = textureSampleLevel(textures[u.biome_map_tex_id], linear_sampler, biome_uv, 0.0).a;
-    let sand_w = sand_t * clamp(biome_weight * 2.0, 0.0, 1.0) * 0.85;
+    let sand_w = sand_t * clamp(biome_weight * 2.0, 0.0, 1.0);
     rgb = mix(rgb, vec3<f32>(0.52, 0.48, 0.38), sand_w);
     return rgb;
 }

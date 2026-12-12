@@ -190,25 +190,37 @@
 				"x": -6.2,
 				"z": -5.2,
 				"radius": 1.4,
-				"height": 0.42
+				"height": 0.62
+			},
+			{
+				"x": -4.2,
+				"z": -5.0,
+				"radius": 1.9,
+				"height": 0.65
 			},
 			{
 				"x": -2.2,
 				"z": -4.6,
-				"radius": 1.5,
-				"height": 0.42
+				"radius": 1.8,
+				"height": 0.6
 			},
 			{
 				"x": 2.6,
 				"z": -4.6,
-				"radius": 1.5,
-				"height": 0.42
+				"radius": 2.1,
+				"height": 0.65
+			},
+			{
+				"x": 4.7,
+				"z": -4.9,
+				"radius": 1.9,
+				"height": 0.65
 			},
 			{
 				"x": 6.8,
 				"z": -5.0,
-				"radius": 1.4,
-				"height": 0.42
+				"radius": 1.8,
+				"height": 0.6
 			},
 			{
 				"x": -8.2,
