@@ -7,7 +7,7 @@ mod procedural;
 use std::collections::HashMap;
 
 pub use decal::{generate_mangrove_mud_decal_rgba, generate_seagrass_decal_rgba, generate_swale_decal_rgba, generate_turf_algae_decal_rgba};
-pub use procedural::{DEFAULT_WORLD_PARAMS_PATH, ProceduralParams, ProceduralWorld, WorldLayout, WorldMapCell, hash_2d, world_to_nearest_hex};
+pub use procedural::{DEFAULT_WORLD_PARAMS_PATH, ProceduralParams, ProceduralWorld, WorldLayout, WorldMapCell, hash_2d, hex_to_world, world_to_nearest_hex};
 
 use crate::catalogue::{BAB_VARIANT_COUNT, BAB_VARIANT_START, DEBUG_VARIANT_INDEX, FEATURE_VARIANT_START, FULL_LAND_VARIANTS, GLB_TO_WORLD_SCALE, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START, TILE_VARIANT_DIRS, WATER_VARIANT_INDEX};
 

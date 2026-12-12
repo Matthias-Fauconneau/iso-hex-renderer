@@ -42,6 +42,7 @@ impl App {
 	pub(super) fn paint_frame(&mut self, context: &Context, commands: &mut Commands, target: Arc<ImageView>, size: size) -> Result {
 		let width = (size.x as f32).max(1.);
 		let height = (size.y as f32).max(1.);
+		self.apply_pending_frame(width, height);
 		let viewport_scale = height / REF_HEIGHT;
 		let tile_px = REF_TILE_PX * viewport_scale * self.zoom;
 		let effective_mode = self.effective_renderer_mode(tile_px);

@@ -70,6 +70,32 @@ pub fn rotate_iso(v: [f32; 2], angle: f32, sin_pitch: f32) -> [f32; 2] {
 	[v[0] * cos_a - uy * sin_a, (v[0] * sin_a + uy * cos_a) * sin_p]
 }
 
+/// Base-space camera pan that centres world point `target_xz` (on the
+/// `y = plane_y` plane) in a `width`x`height` viewport — the analytic
+/// inverse of the screen mapping in `view_px_to_tile` /
+/// `build_iso_ortho_view_proj` (centre NDC is 0,0, so the camera offset
+/// in pixels must equal the target's unpanned screen position).
+fn camera_offset_for_centre(width: f32, height: f32, zoom: f32, pitch: f32, view_angle: f32, target_xz: [f32; 2], plane_y: f32) -> [f32; 2] {
+	let w = width.max(1.);
+	let h = height.max(1.);
+	let viewport_scale = h / REF_HEIGHT;
+	let tile_px = REF_TILE_PX * viewport_scale * zoom;
+	// Clip position of the target with a zero camera offset. The mesh
+	// shaders feed engine `(x, y, z)` straight into the VP, and
+	// `screen_px_to_world_xz` (pick) inverts exactly that system, so
+	// framing in the same convention centres the picked hex on screen.
+	// The VP translation terms are `-(2/width) * cam_off_px[0]` (x) and
+	// `+(2/height) * cam_off_px[1]` (y), so zeroing the clip centre gives
+	// the required pixel offset.
+	let vp = crate::renderer::mesh3d::build_iso_ortho_view_proj(w, h, tile_px, pitch, view_angle, [0., 0.]);
+	let t = [target_xz[0], plane_y, target_xz[1]];
+	let clip_x = vp[0][0] * t[0] + vp[1][0] * t[1] + vp[2][0] * t[2];
+	let clip_y = vp[0][1] * t[0] + vp[1][1] * t[1] + vp[2][1] * t[2];
+	let cam_off_px = [clip_x * w * 0.5, -clip_y * h * 0.5];
+	let screen_offset = [cam_off_px[0] / (viewport_scale * zoom), cam_off_px[1] / (viewport_scale * zoom)];
+	rotate_iso(screen_offset, -view_angle, pitch.sin())
+}
+
 fn normalize3(v: [f32; 3]) -> [f32; 3] {
 	let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6);
 	[v[0] / len, v[1] / len, v[2] / len]
@@ -124,6 +150,9 @@ pub struct App {
 	biome_map_epoch: Option<u64>,
 	/// Camera pan stored in base (yaw = 0, zoom = 1.0) screen-pixel space.
 	pub camera_offset: [f32; 2],
+	/// One-shot `--frame-world`/`--frame-hex` target applied at first paint
+	/// (needs the real viewport size), then cleared.
+	pending_frame: Option<([f32; 2], String)>,
 	pub rotate_half_res: bool,
 	pub scatter_accum_tile_px: f32,
 	pub close_3d_tile_px: f32,
@@ -239,6 +268,7 @@ impl App {
 			world_epoch: 0,
 			biome_map_epoch: None,
 			camera_offset: view.camera_offset,
+			pending_frame: cfg.frame_world_target(),
 			rotate_half_res: cfg.rotate_half_res,
 			scatter_accum_tile_px: cfg.scatter_accum_tile_px,
 			close_3d_tile_px: cfg.close_3d_tile_px,
@@ -299,6 +329,7 @@ impl App {
 		self.shadow_3d_mode = cfg.shadow_3d_mode;
 		self.impostor_shading = cfg.impostor_shading;
 		self.camera_offset = view.camera_offset;
+		self.pending_frame = cfg.frame_world_target();
 		self.rotate_half_res = cfg.rotate_half_res;
 		self.scatter_accum_tile_px = cfg.scatter_accum_tile_px;
 		self.close_3d_tile_px = cfg.close_3d_tile_px;
@@ -386,6 +417,21 @@ impl App {
 			self.cells = self.mangrove_world.cells().to_vec();
 			self.world_epoch += 1;
 		}
+	}
+
+	/// Apply a pending `--frame-world`/`--frame-hex` request for this
+	/// viewport size by solving the camera pan analytically (see
+	/// `camera_offset_for_centre`). Called at the start of every paint;
+	/// a no-op once consumed. Prints the resolved pan so it can be baked
+	/// into a world definition's camera block.
+	pub(super) fn apply_pending_frame(&mut self, width: f32, height: f32) {
+		let Some((target_xz, label)) = self.pending_frame.take() else { return };
+		let tile_px = self.tile_px_for_height(height);
+		let effective_mode = self.effective_renderer_mode(tile_px);
+		let pitch = self.renderer.pitch;
+		let view_angle = self.current_view_angle(Instant::now(), effective_mode.has_free_yaw());
+		self.camera_offset = camera_offset_for_centre(width, height, self.zoom, pitch, view_angle, target_xz, 0.);
+		println!("FRAME {label} -> pan=({:.1},{:.1}) zoom={:.3} yaw={:.1}deg", self.camera_offset[0], self.camera_offset[1], self.zoom, view_angle.to_degrees());
 	}
 
 	/// Map a top-left screen pixel coordinate onto `world_y = plane_y` and resolve the nearest ground hex tile.
@@ -798,6 +844,32 @@ mod tests {
 		let clip_y = vp[0][1] * world_3d[0] + vp[1][1] * world_3d[1] + vp[2][1] * world_3d[2] + vp[3][1];
 		assert!((clip_x - expected_ndc_x).abs() < 1e-5);
 		assert!((clip_y - expected_clip_y).abs() < 1e-5);
+	}
+
+	#[test]
+	fn camera_offset_for_centre_roundtrips_through_pick_unprojection() {
+		use crate::renderer::mesh3d::screen_px_to_world_xz;
+		let pitch = std::f32::consts::FRAC_PI_4;
+		for &(width, height, zoom, view_deg, target) in &[
+			(1280f32, 720f32, 1.0f32, 0f32, [0f32, 0f32]),
+			(1920., 1080., 0.17, 180., [2.5, -19.5]),
+			(1280., 720., 4.0, 225., [-13.86, -21.]),
+			(800., 600., 2.5, 15., [40., 12.]),
+			(2560., 1440., 0.5, 310., [-30., -33.]),
+		] {
+			let view_angle = view_deg.to_radians();
+			let offset = camera_offset_for_centre(width, height, zoom, pitch, view_angle, target, 0.);
+			let viewport_scale = height / REF_HEIGHT;
+			let tile_px = REF_TILE_PX * viewport_scale * zoom;
+			let screen_offset = rotate_iso(offset, view_angle, pitch.sin());
+			let cam_off = [screen_offset[0] * viewport_scale * zoom, screen_offset[1] * viewport_scale * zoom];
+			let vp = build_iso_ortho_view_proj(width, height, tile_px, pitch, view_angle, cam_off);
+			let recovered = screen_px_to_world_xz(vp, width, height, [width / 2., height / 2.], 0.).unwrap();
+			assert!(
+				(recovered[0] - target[0]).abs() < 1e-3 && (recovered[1] - target[1]).abs() < 1e-3,
+				"centre roundtrip failed for target {target:?} yaw {view_deg} zoom {zoom}: recovered {recovered:?} via offset {offset:?}"
+			);
+		}
 	}
 
 	#[test]

@@ -68,6 +68,14 @@ pub struct AppConfig {
 	#[arg(long, default_value = "0,0", allow_hyphen_values = true, value_parser = parse_pan)]
 	pub pan: [f32; 2],
 
+	/// Centre the view on world point X,Z (overrides --pan; the resolved pan is printed as FRAME)
+	#[arg(long = "frame-world", value_name = "X,Z", allow_hyphen_values = true, value_parser = parse_pan, conflicts_with = "frame_hex")]
+	pub frame_world: Option<[f32; 2]>,
+
+	/// Centre the view on axial hex Q,R (overrides --pan; the resolved pan is printed as FRAME)
+	#[arg(long = "frame-hex", value_name = "Q,R", allow_hyphen_values = true, value_parser = parse_hex, conflicts_with = "frame_world")]
+	pub frame_hex: Option<(i32, i32)>,
+
 	/// Use half-res (mip + 1) scatter during rotation transitions
 	#[arg(long = "rotate-half-res")]
 	pub rotate_half_res: bool,
@@ -125,6 +133,18 @@ impl ExplicitFlags {
 }
 
 impl AppConfig {
+	/// World-space target (`x`, `z`) requested via `--frame-world` /
+	/// `--frame-hex`, if any. Framing is applied by `App` at first paint
+	/// (it needs the actual viewport size), overriding `--pan`.
+	pub fn frame_world_target(&self) -> Option<([f32; 2], String)> {
+		if let Some((q, r)) = self.frame_hex {
+			let (x, z) = crate::world::hex_to_world(q, r);
+			Some(([(x as f32), (z as f32)], format!("hex ({q},{r}) world ({x:.3},{z:.3})")))
+		} else {
+			self.frame_world.map(|xz| (xz, format!("world ({:.3},{:.3})", xz[0], xz[1])))
+		}
+	}
+
 	/// Effective initial camera (yaw_deg, zoom, pan_p ultimately used).
 	/// For the Reference layout, the definition's camera block supplies
 	/// defaults for any of --yaw/--zoom/--pan not passed explicitly.
@@ -168,6 +188,8 @@ impl Default for AppConfig {
 			world_params: None,
 			zoom: 1.,
 			pan: [0., 0.],
+			frame_world: None,
+			frame_hex: None,
 			rotate_half_res: false,
 			scatter_accum_tile_px: 64.,
 			close_3d_tile_px: 1024.,
@@ -273,6 +295,15 @@ fn parse_pan(s: &str) -> std::result::Result<[f32; 2], String> {
 	let px = x.trim().parse::<f32>().map_err(|e| format!("Invalid --pan X '{x}': {e}"))?;
 	let py = y.trim().parse::<f32>().map_err(|e| format!("Invalid --pan Y '{y}': {e}"))?;
 	Ok([px, py])
+}
+
+fn parse_hex(s: &str) -> std::result::Result<(i32, i32), String> {
+	let Some((q, r)) = s.split_once(',') else {
+		return Err(format!("Invalid --frame-hex '{s}'. Expected Q,R (e.g. -3,12)"));
+	};
+	let q = q.trim().parse::<i32>().map_err(|e| format!("Invalid --frame-hex Q '{q}': {e}"))?;
+	let r = r.trim().parse::<i32>().map_err(|e| format!("Invalid --frame-hex R '{r}': {e}"))?;
+	Ok((q, r))
 }
 
 fn parse_resolution(s: &str) -> std::result::Result<[u32; 2], String> {

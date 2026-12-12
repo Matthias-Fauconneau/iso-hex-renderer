@@ -300,8 +300,9 @@ pub(super) fn fbm2(x: f64, z: f64, seed: u64, octaves: u32) -> f64 {
 	if norm > 0. { sum / norm } else { 0. }
 }
 
+/// Axial hex centre in engine world coordinates (`x`, `z`).
 #[inline]
-fn hex_center_f64(q: i32, r: i32) -> (f64, f64) {
+pub fn hex_to_world(q: i32, r: i32) -> (f64, f64) {
 	let sqrt3 = 3f64.sqrt();
 	let x = sqrt3 * (q as f64 + r as f64 * 0.5);
 	let z = -1.5 * r as f64;
@@ -538,7 +539,7 @@ fn dual_blob_height(seed: u64, x: f64, z: f64, edge_mask: u8, vert_mask: u8, apo
 
 /// World point -> tile-local GLB coordinates (inverse yaw rotation about the hex center).
 fn tile_local_glb(q: i32, r: i32, yaw_index: usize, wx: f64, wz: f64) -> (f64, f64) {
-	let (cx, cz) = hex_center_f64(q, r);
+	let (cx, cz) = hex_to_world(q, r);
 	let inv_scale = 1. / GLB_TO_WORLD_SCALE as f64;
 	let theta = (yaw_index as f64) * std::f64::consts::FRAC_PI_3;
 	let (sin_t, cos_t) = theta.sin_cos();
@@ -619,7 +620,7 @@ fn bob_ch_bed_mirror(st: u8) -> f64 {
 }
 
 fn bob_ch_ws_mirror(st: u8) -> f64 {
-	if st == 3 { 1.8 } else { 3.0 }
+	if st == 3 { 1.8 } else { 2.8 }
 }
 
 fn bob_channel_y_mirror(x: f64, z: f64, states: [u8; 6], apothem: f64, bow: f64) -> f64 {
@@ -797,6 +798,13 @@ pub struct ProceduralWorld {
 	estuary_tiles: HashSet<(i32, i32)>,
 	/// Accepted river-mouth tile coords (filled alongside `estuary_tiles`).
 	mouth_tiles: HashSet<(i32, i32)>,
+	/// Mouth hex -> inland direction (edge index toward the upstream river hex).
+	mouth_dirs: HashMap<(i32, i32), usize>,
+	/// Derived bab edge states per attempted bab hex, recorded at resolution
+	/// time so coverage tooling can report missing archetype signatures
+	/// without re-deriving them (the placed archetype may differ when a
+	/// fallback was used).
+	bab_derived: HashMap<(i32, i32), [u8; 6]>,
 	raw_relief_levels: HashMap<(i32, i32), u8>,
 	relief_levels: HashMap<(i32, i32), u8>,
 	cells: Vec<HexCell>,
@@ -871,6 +879,8 @@ impl ProceduralWorld {
 			river_masks: HashMap::new(),
 			estuary_tiles: HashSet::new(),
 			mouth_tiles: HashSet::new(),
+			mouth_dirs: HashMap::new(),
+			bab_derived: HashMap::new(),
 			raw_relief_levels: HashMap::new(),
 			relief_levels: HashMap::new(),
 			cells: Vec::new(),
@@ -885,6 +895,21 @@ impl ProceduralWorld {
 	pub fn params(&self) -> &ProceduralParams { &self.params }
 
 	pub fn cells(&self) -> &[HexCell] { &self.cells }
+
+	/// Derived bab edge states for every hex that went through bab
+	/// resolution, keyed by hex. Exact-match hexes have a catalogue entry
+	/// under some rotation; fallback hexes (also in `fallback_hexes` via
+	/// `world_map_data`) do not — their signatures are the missing set.
+	pub fn bab_derived_states(&self) -> &HashMap<(i32, i32), [u8; 6]> { &self.bab_derived }
+
+	/// Accepted river mouths as `(hex, inland_dir)`, where `inland_dir` is
+	/// the edge index toward the upstream river hex (the seaward edge is
+	/// `(inland_dir + 3) % 6`), sorted by hex.
+	pub fn bab_mouths(&self) -> Vec<((i32, i32), usize)> {
+		let mut mouths: Vec<((i32, i32), usize)> = self.mouth_dirs.iter().map(|(&hex, &dir)| (hex, dir)).collect();
+		mouths.sort();
+		mouths
+	}
 
 	/// Per-hex classification code for the world-map export:
 	/// 0 land, 1 water, 2 estuary, 3 mouth, 4 river channel, 5 mudzone, 6 sabkha.
@@ -1285,8 +1310,8 @@ impl ProceduralWorld {
 		// Via rim midpoints: tint bands follow the actual Bezier endpoints
 		// (tilted crossings) instead of centre-to-centre chords.
 		let push_seg = |segs: &mut Vec<(f64, f64, f64, f64)>, a: (i32, i32), b: (i32, i32)| {
-			let (ax, az) = hex_center_f64(a.0, a.1);
-			let (bx, bz) = hex_center_f64(b.0, b.1);
+			let (ax, az) = hex_to_world(a.0, a.1);
+			let (bx, bz) = hex_to_world(b.0, b.1);
 			let (mx, mz) = ((ax + bx) * 0.5, (az + bz) * 0.5);
 			segs.push((ax, az, mx, mz));
 			segs.push((mx, mz, bx, bz));
@@ -1312,8 +1337,8 @@ impl ProceduralWorld {
 			for dir in 0..6 {
 				if (wm >> dir) & 1 != 0 {
 					let nb = (coord.0 + HEX_DIRS[dir].0, coord.1 + HEX_DIRS[dir].1);
-					let (ax, az) = hex_center_f64(coord.0, coord.1);
-					let (bx, bz) = hex_center_f64(nb.0, nb.1);
+					let (ax, az) = hex_to_world(coord.0, coord.1);
+					let (bx, bz) = hex_to_world(nb.0, nb.1);
 					self.mud_segments.push((ax, az, (ax + bx) * 0.5, (az + bz) * 0.5));
 				}
 			}
@@ -1337,7 +1362,7 @@ impl ProceduralWorld {
 
 	fn is_raw_water(&self, q: i32, r: i32) -> bool {
 		self.memo_water(0, q, r, || {
-			let (x, z) = hex_center_f64(q, r);
+			let (x, z) = hex_to_world(q, r);
 			self.is_water_at(x, z)
 		})
 	}
@@ -1404,7 +1429,7 @@ impl ProceduralWorld {
 	}
 
 	fn raw_vert_mask(&self, q: i32, r: i32, edge_mask: u8) -> u8 {
-		let (cx, cz) = hex_center_f64(q, r);
+		let (cx, cz) = hex_to_world(q, r);
 		let rv = 1.;
 		let mut vm = super::adjacent_water_vertex_mask(edge_mask);
 		for v in 0..6 {
@@ -1489,7 +1514,7 @@ impl ProceduralWorld {
 		if self.is_water(q, r) {
 			return -100.;
 		}
-		let (x, z) = hex_center_f64(q, r);
+		let (x, z) = hex_to_world(q, r);
 		fbm2(x * 0.045 + 13.7, z * 0.045 - 8.3, self.params.seed ^ 0x91, 3)
 	}
 
@@ -1600,6 +1625,7 @@ impl ProceduralWorld {
 				}
 				for &(m, idir) in &mouths {
 					self.mouth_tiles.insert(m);
+					self.mouth_dirs.insert(m, idir);
 					let mut cur = (m.0 + HEX_DIRS[idir].0, m.1 + HEX_DIRS[idir].1);
 					let mut from = (idir + 3) % 6;
 					for _ in 0..4 {
@@ -1857,8 +1883,9 @@ impl ProceduralWorld {
 						}
 					}
 					active_mouths.push(mouth);
-					for &(mcoord, _) in &network_mouths {
+					for &(mcoord, mdir) in &network_mouths {
 						self.mouth_tiles.insert(mcoord);
+						self.mouth_dirs.insert(mcoord, mdir);
 					}
 					committed_rivers.extend(tree);
 				}
@@ -1897,7 +1924,7 @@ impl ProceduralWorld {
 		let lvl = if !self.is_inland_flat(q, r) || HEX_DIRS.iter().any(|&(dq, dr)| !self.is_inland_flat(q + dq, r + dr)) {
 			0
 		} else {
-			let (wx, wz) = hex_center_f64(q, r);
+			let (wx, wz) = hex_to_world(q, r);
 			let h = fbm2(wx * 0.042 + 17.3, wz * 0.042 - 11.7, self.params.seed ^ 0x4849_4748, 3);
 			let elev = (h - 0.01) * 3.0 * self.params.relief_amplitude.max(0.);
 			if elev <= 0. {
@@ -2042,6 +2069,7 @@ impl ProceduralWorld {
 			return None;
 		}
 		let (states, must_match) = self.derive_bab_states(q, r, edge_mask, river_mask, is_est, is_mouth, mudzone, sabkha, 2);
+		self.bab_derived.insert((q, r), states);
 		let roll = (hash_2d(q, r, self.params.seed ^ 0xBAB5) % 100) as u8;
 		if let Some(res) = resolve_bab_variant(states, roll) {
 			return Some(res);
@@ -2482,7 +2510,7 @@ impl ProceduralWorld {
 	}
 
 	fn full_land_surface_world_y(&self, q: i32, r: i32, tile_yaw: usize, wx: f64, wz: f64) -> f32 {
-		let (cx, cz) = hex_center_f64(q, r);
+		let (cx, cz) = hex_to_world(q, r);
 		let inv_scale = 1. / GLB_TO_WORLD_SCALE as f64;
 		let theta = (tile_yaw as f64) * std::f64::consts::FRAC_PI_3;
 		let (sin_t, cos_t) = theta.sin_cos();
@@ -2501,7 +2529,7 @@ impl ProceduralWorld {
 		let cell_base_y = cell.world_pos[1];
 		self.cells.push(cell);
 
-		let (cx, cz) = hex_center_f64(q, r);
+		let (cx, cz) = hex_to_world(q, r);
 		if FULL_LAND_VARIANTS.contains(&variant_index) {
 			let cell_size = self.params.acacia_cell_size();
 			let min_dist = self.params.acacia_min_dist.max(0.05);
