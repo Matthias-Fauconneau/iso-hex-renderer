@@ -314,6 +314,35 @@ pub fn collect_glb_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
 	Ok(files)
 }
 
+/// Recursive variant of [`collect_glb_files`] (assets live in subdirs,
+/// e.g. `features/`; a flat read_dir silently skips them).
+pub fn collect_glb_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+	for entry in std::fs::read_dir(dir).map_err(|e| format!("Failed to read {}: {e}", dir.display()))? {
+		let path = entry.map_err(|e| e.to_string())?.path();
+		if path.is_dir() {
+			collect_glb_files_recursive(&path, out)?;
+		} else if path.extension().and_then(|s| s.to_str()) == Some("glb") {
+			out.push(path);
+		}
+	}
+	Ok(())
+}
+
+/// Pair each input with its mirrored output path under `output_dir`,
+/// preserving the tree relative to `input_root` (e.g. `features/x.glb`
+/// stays nested). Repo-relative inputs (`assets/<root>/...`) strip that
+/// prefix; anything else falls back to the bare file name.
+pub fn mirrored_output_pairs(inputs: &[PathBuf], input_root: &Path, output_dir: &Path) -> Vec<(PathBuf, PathBuf)> {
+	let rel_root = Path::new("assets").join(input_root.file_name().unwrap_or_default());
+	inputs
+		.iter()
+		.map(|src| {
+			let rel = src.strip_prefix(input_root).or_else(|_| src.strip_prefix(&rel_root)).unwrap_or_else(|_| Path::new(src.file_name().unwrap_or_default()));
+			(src.clone(), output_dir.join(rel))
+		})
+		.collect()
+}
+
 pub fn accessor_elem_size(acc: &Value) -> Result<usize, String> {
 	let ct = acc["componentType"].as_u64().ok_or("accessor missing componentType")?;
 	let ty = acc["type"].as_str().ok_or("accessor missing type")?;

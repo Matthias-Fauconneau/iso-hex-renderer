@@ -5,7 +5,7 @@ use rayon::prelude::*;
 use clap::Args;
 use serde_json::{Value, json};
 
-use crate::{assert_seamless::assert_directory_seamless, glb::{GlbDoc, accessor_elem_size, collect_glb_files, count_glb_triangles, format_bytes, prune_empty_primitives, remap_accessors_and_repack_bin, resolve_glb_opt, run_glb_opt}};
+use crate::{assert_seamless::assert_directory_seamless, glb::{GlbDoc, accessor_elem_size, collect_glb_files_recursive, count_glb_triangles, format_bytes, mirrored_output_pairs, prune_empty_primitives, remap_accessors_and_repack_bin, resolve_glb_opt, run_glb_opt}};
 
 #[derive(Args, Debug, Clone)]
 pub struct OptimizeImpostorsArgs {
@@ -366,8 +366,14 @@ pub fn run(args: OptimizeImpostorsArgs, repo_root: &Path) -> Result<(), String> 
 	let output_dir = args.output_dir.unwrap_or_else(|| repo_root.join("assets/impostors"));
 	let glb_opt = if args.dry_run && args.glb_opt.is_none() { "glb-opt".to_string() } else { resolve_glb_opt(args.glb_opt.as_deref(), repo_root)? };
 
+	let input_root = repo_root.join("assets/3d");
 	let inputs = if args.inputs.is_empty() {
-		collect_glb_files(&repo_root.join("assets/3d"))?
+		// Recursive: features live in assets/3d/features/ and were
+		// previously silently skipped (stale impostors).
+		let mut files = Vec::new();
+		collect_glb_files_recursive(&input_root, &mut files)?;
+		files.sort();
+		files
 	} else {
 		for p in &args.inputs {
 			if !p.is_file() {
@@ -386,22 +392,14 @@ pub fn run(args: OptimizeImpostorsArgs, repo_root: &Path) -> Result<(), String> 
 
 	let t0 = Instant::now();
 	let pool = rayon::ThreadPoolBuilder::new().num_threads(jobs).build().map_err(|e| format!("Failed to create worker pool: {e}"))?;
-	// Mirror the input tree under the output dir (assets/3d/features/x.glb
-	// -> <output>/features/x.glb). Flattening to file_name routed feature
-	// impostors to the impostors root, leaving stale GLBs in features/.
-	let input_root = repo_root.join("assets/3d");
+	// Mirror the input tree under the output dir (shared with
+	// optimize-3d via glb::mirrored_output_pairs).
+	let pairs = mirrored_output_pairs(&inputs, &input_root, &output_dir);
 	// `collect::<Result<..>>` stops scheduling new tiles after the first failure.
 	let mut results = pool.install(|| {
-		inputs
+		pairs
 			.par_iter()
-			.map(|src| {
-				let rel = src
-					.strip_prefix(&input_root)
-					.or_else(|_| src.strip_prefix("assets/3d"))
-					.unwrap_or_else(|_| Path::new(src.file_name().and_then(|n| n.to_str()).unwrap_or("")));
-				let dst = output_dir.join(rel);
-				optimize_one(src, &dst, &glb_opt, args.min_area, args.hex_apothem, args.border_eps, args.ratio, args.error, args.preserve_colors, args.force, args.dry_run, &omit_materials)
-			})
+			.map(|(src, dst)| optimize_one(src, dst, &glb_opt, args.min_area, args.hex_apothem, args.border_eps, args.ratio, args.error, args.preserve_colors, args.force, args.dry_run, &omit_materials))
 			.collect::<Result<Vec<_>, String>>()
 	})?;
 	results.sort_by(|a, b| a.name.cmp(&b.name));

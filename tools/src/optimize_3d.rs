@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::{
 	assert_seamless::assert_directory_seamless,
-	glb::{GlbDoc, count_glb_triangles, format_bytes, prune_empty_primitives, remap_accessors_and_repack_bin, resolve_glb_opt, run_glb_opt},
+	glb::{GlbDoc, collect_glb_files_recursive, count_glb_triangles, format_bytes, mirrored_output_pairs, prune_empty_primitives, remap_accessors_and_repack_bin, resolve_glb_opt, run_glb_opt},
 };
 
 fn parse_glob_pattern(value: &str) -> Result<glob::Pattern, String> { glob::Pattern::new(value).map_err(|e| format!("Invalid glob pattern '{value}': {e}")) }
@@ -474,18 +474,6 @@ fn optimize_one(
 	Ok((src_tris, dst_tris, src_bytes, dst_bytes, water_plane, false))
 }
 
-fn collect_glb_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
-	for entry in std::fs::read_dir(dir).map_err(|e| format!("Failed to read {}: {e}", dir.display()))? {
-		let path = entry.map_err(|e| e.to_string())?.path();
-		if path.is_dir() {
-			collect_glb_files_recursive(&path, out)?;
-		} else if path.extension().and_then(|s| s.to_str()) == Some("glb") {
-			out.push(path);
-		}
-	}
-	Ok(())
-}
-
 pub fn run(args: Optimize3dArgs, repo_root: &Path) -> Result<(), String> {
 	if !(0. < args.ratio && args.ratio <= 1.) {
 		return Err(format!("--ratio must be in (0, 1], got {}", args.ratio));
@@ -494,25 +482,17 @@ pub fn run(args: Optimize3dArgs, repo_root: &Path) -> Result<(), String> {
 	let output_dir = args.output_dir.unwrap_or_else(|| repo_root.join("assets/3d"));
 	// Default inputs walk assets/source recursively (features live in
 	// subdirectories and were previously silently skipped, leaving
-	// stale GLBs in assets/3d/features). Explicit inputs keep the
-	// historical flat output-dir join.
+	// stale GLBs in assets/3d/features).
 	let source_dir = repo_root.join("assets/source");
-	let pairs: Vec<(PathBuf, PathBuf)> = if args.inputs.is_empty() {
+	let inputs: Vec<PathBuf> = if args.inputs.is_empty() {
 		let mut files = Vec::new();
 		collect_glb_files_recursive(&source_dir, &mut files)?;
+		files.sort();
 		files
-			.iter()
-			.map(|p| {
-				let rel = p.strip_prefix(&source_dir).unwrap_or(p.as_path());
-				(p.clone(), output_dir.join(rel))
-			})
-			.collect()
 	} else {
-		args.inputs
-			.iter()
-			.map(|p| (p.clone(), output_dir.join(p.file_name().unwrap_or_default())))
-			.collect()
+		args.inputs.clone()
 	};
+	let pairs = mirrored_output_pairs(&inputs, &source_dir, &output_dir);
 	if pairs.is_empty() {
 		return Err("No input .glb files found.".to_string());
 	}
