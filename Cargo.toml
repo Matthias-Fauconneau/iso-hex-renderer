@@ -39,7 +39,3 @@ iso-hex-shaders = { path = 'crates/shaders' }
 
 [patch.'https://github.com/Matthias-Fauconneau/ui']
 ui= { path= 'ui' }
-
-[patch.'https://github.com/Matthias-Fauconneau/vulkano-spirv']
-vulkano-spirv= { path= 'vulkano-spirv' }
-vulkano-spirv-fingerprint= { path= 'vulkano-spirv/crates/fingerprint' }
