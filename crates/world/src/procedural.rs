@@ -1,4 +1,10 @@
-use std::{cell::RefCell, collections::{HashMap, HashSet, VecDeque}, path::Path};
+use std::{collections::{HashMap, HashSet, VecDeque}, path::Path, sync::Mutex};
+
+use rayon::prelude::*;
+
+/// Lock a cache mutex, recovering from poison: caches hold pure memoized
+/// field samples, so a panicked writer leaves them consistent enough to reuse.
+fn lock_unpoisoned<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
@@ -777,9 +783,9 @@ pub struct ProceduralWorld {
 	relief_levels: HashMap<(i32, i32), u8>,
 	cells: Vec<HexCell>,
 	/// Memoized water predicates per hex (pure functions of `(q, r)` and params): raw field threshold, first smoothing pass, second smoothing pass.
-	water_cache: RefCell<[HashMap<(i32, i32), bool>; 3]>,
+	water_cache: Mutex<[HashMap<(i32, i32), bool>; 3]>,
 	/// Biome-map texels `[savanna, shelf]` keyed by `(level_x, level_z)` then lattice index; see `build_biome_map_cached`.
-	biome_cache: RefCell<HashMap<(u32, u32, u64), HashMap<(i32, i32), [u8; 4]>>>,
+	biome_cache: Mutex<HashMap<(u32, u32, u64), HashMap<(i32, i32), [u8; 4]>>>,
 	/// World-space centerline segments (estuary/mouth reaches) driving
 	/// the biome-map mud channel; rebuilt when rivers are ensured.
 	mud_segments: Vec<(f64, f64, f64, f64)>,
@@ -808,8 +814,8 @@ impl ProceduralWorld {
 			raw_relief_levels: HashMap::new(),
 			relief_levels: HashMap::new(),
 			cells: Vec::new(),
-			water_cache: RefCell::new(Default::default()),
-			biome_cache: RefCell::new(Default::default()),
+			water_cache: Mutex::new(Default::default()),
+			biome_cache: Mutex::new(Default::default()),
 			mud_segments: Vec::new(),
 			fallback_hexes: HashSet::new(),
 			mud_epoch: 0,
@@ -1048,28 +1054,30 @@ impl ProceduralWorld {
 		let world_to_biome_uv = [1. / span_x, 1. / span_z, -min_x / span_x, -min_z / span_z];
 		let mut data = vec![0u8; (size * size * 4) as usize];
 		let freq = if short_wavelength { 0.45 } else { 0.055 };
-		for py in 0..size {
-			let v = (py as f64 + 0.5) / size as f64;
-			let z = min_z as f64 + v * span_z as f64;
-			for px in 0..size {
-				let u = (px as f64 + 0.5) / size as f64;
-				let x = min_x as f64 + u * span_x as f64;
-				// One water-field evaluation per pixel feeds both the savanna and shelf factors.
-				let field = world.map(|w| w.sample_water_field(x, z));
-				let t = match (world.zip(field), short_wavelength) {
-					(Some((w, field)), false) => w.biome_savanna_factor_from_field(x, z, field),
-					(_, true) => (fbm2(x * freq + 3.7, z * freq - 5.1, 42, 3) * 2.2 + 0.5).clamp(0., 1.) as f32,
-					_ => (fbm2(x * freq + 3.7, z * freq - 5.1, 42, 3) * 0.5 + 0.5).clamp(0., 1.) as f32,
-				};
-				let shelf = world.zip(field).map_or(0., |(w, field)| w.coastal_shelf_factor_from_field(x, z, field));
-				let mud = world.zip(field).map_or(0., |(w, field)| w.mud_factor_from_field(x, z, field));
-				let idx = ((py * size + px) * 4) as usize;
-				data[idx] = (t * 255. + 0.5).clamp(0., 255.) as u8;
-				data[idx + 1] = (shelf * 255. + 0.5).clamp(0., 255.) as u8;
-				data[idx + 2] = (mud * 255. + 0.5).clamp(0., 255.) as u8;
-				data[idx + 3] = 255;
-			}
-		}
+		// One water-field evaluation per pixel feeds savanna/shelf/mud.
+		// Rows are independent pure sampling — parallelize across them.
+		data.par_chunks_mut((size * 4) as usize)
+			.enumerate()
+			.for_each(|(py, row)| {
+				let v = (py as f64 + 0.5) / size as f64;
+				let z = min_z as f64 + v * span_z as f64;
+				for (px, texel) in row.chunks_exact_mut(4).enumerate() {
+					let u = (px as f64 + 0.5) / size as f64;
+					let x = min_x as f64 + u * span_x as f64;
+					let field = world.map(|w| w.sample_water_field(x, z));
+					let t = match (world.zip(field), short_wavelength) {
+						(Some((w, field)), false) => w.biome_savanna_factor_from_field(x, z, field),
+						(_, true) => (fbm2(x * freq + 3.7, z * freq - 5.1, 42, 3) * 2.2 + 0.5).clamp(0., 1.) as f32,
+						_ => (fbm2(x * freq + 3.7, z * freq - 5.1, 42, 3) * 0.5 + 0.5).clamp(0., 1.) as f32,
+					};
+					let shelf = world.zip(field).map_or(0., |(w, field)| w.coastal_shelf_factor_from_field(x, z, field));
+					let mud = world.zip(field).map_or(0., |(w, field)| w.mud_factor_from_field(x, z, field));
+					texel[0] = (t * 255. + 0.5).clamp(0., 255.) as u8;
+					texel[1] = (shelf * 255. + 0.5).clamp(0., 255.) as u8;
+					texel[2] = (mud * 255. + 0.5).clamp(0., 255.) as u8;
+					texel[3] = 255;
+				}
+			});
 		(data, world_to_biome_uv)
 	}
 
@@ -1091,26 +1099,42 @@ impl ProceduralWorld {
 		let (step_x, step_z) = (BASE_STEP * f64::from(1u32 << level_x), BASE_STEP * f64::from(1u32 << level_z));
 		let (ix0, iz0) = ((min_x / step_x).floor() as i32, (min_z / step_z).floor() as i32);
 
-		let mut caches = self.biome_cache.borrow_mut();
+		let mut caches = lock_unpoisoned(&self.biome_cache);
 		// Bound memory when panning far: drop all levels once the cache is very large.
 		if caches.values().map(HashMap::len).sum::<usize>() > 4_000_000 {
 			caches.clear();
 		}
 		let cache = caches.entry((level_x, level_z, self.mud_epoch)).or_default();
+		// Collect misses first (cheap lookups), evaluate them in parallel
+		// (pure field sampling), then insert and assemble serially.
+		let mut missing: Vec<(i32, i32)> = Vec::new();
+		for py in 0..size {
+			for px in 0..size {
+				let key = (ix0 + px as i32, iz0 + py as i32);
+				if !cache.contains_key(&key) {
+					missing.push(key);
+				}
+			}
+		}
+		let computed: Vec<((i32, i32), [u8; 4])> = missing
+			.par_iter()
+			.map(|&(ix, iz)| {
+				let x = (f64::from(ix) + 0.5) * step_x;
+				let z = (f64::from(iz) + 0.5) * step_z;
+				let field = self.sample_water_field(x, z);
+				let t = self.biome_savanna_factor_from_field(x, z, field);
+				let shelf = self.coastal_shelf_factor_from_field(x, z, field);
+				let mud = self.mud_factor_from_field(x, z, field);
+				((ix, iz), [(t * 255. + 0.5).clamp(0., 255.) as u8, (shelf * 255. + 0.5).clamp(0., 255.) as u8, (mud * 255. + 0.5).clamp(0., 255.) as u8, 255])
+			})
+			.collect();
+		for (key, value) in computed {
+			cache.insert(key, value);
+		}
 		let mut data = vec![0u8; (size * size * 4) as usize];
 		for py in 0..size {
-			let iz = iz0 + py as i32;
-			let z = (f64::from(iz) + 0.5) * step_z;
 			for px in 0..size {
-				let ix = ix0 + px as i32;
-				let [t, shelf, mud, a] = *cache.entry((ix, iz)).or_insert_with(|| {
-					let x = (f64::from(ix) + 0.5) * step_x;
-					let field = self.sample_water_field(x, z);
-					let t = self.biome_savanna_factor_from_field(x, z, field);
-					let shelf = self.coastal_shelf_factor_from_field(x, z, field);
-					let mud = self.mud_factor_from_field(x, z, field);
-					[(t * 255. + 0.5).clamp(0., 255.) as u8, (shelf * 255. + 0.5).clamp(0., 255.) as u8, (mud * 255. + 0.5).clamp(0., 255.) as u8, 255]
-				});
+				let [t, shelf, mud, a] = cache[&(ix0 + px as i32, iz0 + py as i32)];
 				let idx = ((py * size + px) * 4) as usize;
 				data[idx] = t;
 				data[idx + 1] = shelf;
@@ -1213,11 +1237,11 @@ impl ProceduralWorld {
 	}
 
 	fn memo_water(&self, level: usize, q: i32, r: i32, compute: impl FnOnce() -> bool) -> bool {
-		if let Some(&v) = self.water_cache.borrow()[level].get(&(q, r)) {
+		if let Some(&v) = lock_unpoisoned(&self.water_cache)[level].get(&(q, r)) {
 			return v;
 		}
 		let v = compute();
-		self.water_cache.borrow_mut()[level].insert((q, r), v);
+		lock_unpoisoned(&self.water_cache)[level].insert((q, r), v);
 		v
 	}
 
