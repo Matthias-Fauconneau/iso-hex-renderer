@@ -761,7 +761,22 @@ impl Default for ProceduralWorld {
 impl ProceduralWorld {
 	pub fn with_params(params: ProceduralParams) -> Self { Self::with_params_and_align(params, ALIGN_Y_OFFSET) }
 
-	pub fn with_params_and_align(params: ProceduralParams, align_y_offset: f32) -> Self {
+	pub fn with_params_and_align(mut params: ProceduralParams, align_y_offset: f32) -> Self {
+		// Reference layout without a definition (e.g. --world-layout
+		// reference on a plain world.json): point at the flag, then
+		// fall back to worlds/reference.json if present, else defaults.
+		if params.layout == WorldLayout::Reference && params.reference.is_none() {
+			match std::fs::read_to_string("worlds/reference.json").ok().and_then(|text| serde_json::from_str::<ProceduralParams>(&text).ok()).and_then(|p| p.reference) {
+				Some(def) => {
+					eprintln!("reference layout: no definition in params; loaded worlds/reference.json (pass --world-params <PATH> to choose another)");
+					params.reference = Some(def);
+				}
+				None => {
+					eprintln!("reference layout: no definition in params and worlds/reference.json not found; using built-in default geography (pass --world-params worlds/reference.json for the authored delta)");
+					params.reference = Some(ReferenceWorldDef::default());
+				}
+			}
+		}
 		Self {
 			params,
 			align_y_offset,
@@ -855,7 +870,16 @@ impl ProceduralWorld {
 				// analytic coasts + delta lobe + islet bump, small fbm
 				// detail inland. Rivers contribute chan_factor only;
 				// actual channel tiles come from the designed graph.
-				let def = p.reference.as_ref().expect("reference layout requires reference definition in params");
+				// with_params_and_align guarantees a definition; this
+				// fallback keeps the sampler panic-free regardless.
+				let fallback_def;
+				let def = match &p.reference {
+					Some(def) => def,
+					None => {
+						fallback_def = ReferenceWorldDef::default();
+						&fallback_def
+					}
+				};
 				let zc = def.strait_center_z + def.strait_slope * x + def.strait_curve * (x * 0.04).sin();
 				let delta_bulge = def.delta_protrusion * (-(((x - def.delta_center_x) / def.delta_width).powi(2))).exp();
 				let coast_n = zc - def.half_width + delta_bulge;
