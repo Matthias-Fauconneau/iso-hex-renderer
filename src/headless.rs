@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Instant};
 
-use ui::{Result, Widget, int2, size, vulkan::{Context, Format, Image, ImageCreateInfo, ImageType, ImageUsage, ImageView, default}};
+use ui::{Commands, GpuPreference, Result, Widget, int2, size, vulkan::{Context, Format, Image, ImageCreateInfo, ImageType, ImageUsage, ImageView, default}};
 use vulkano::{
 	VulkanLibrary, command_buffer::{AutoCommandBufferBuilder, CommandBufferUsage, allocator::StandardCommandBufferAllocator}, descriptor_set::allocator::StandardDescriptorSetAllocator,
 	device::{Device, DeviceCreateInfo, DeviceFeatures, QueueCreateInfo, QueueFlags}, instance::{Instance, InstanceCreateInfo}, memory::allocator::StandardMemoryAllocator, sync::{self, GpuFuture},
@@ -8,12 +8,16 @@ use vulkano::{
 
 use crate::{app::App, cli::CliConfig};
 
-pub fn run_headless(cfg: &CliConfig) -> Result {
-	let [width, height] = cfg.resolution;
+/// Create the headless Vulkan device, context, and an open command buffer for
+/// initial uploads. Shared by single-frame and batch rendering.
+pub fn create_context(cfg: &CliConfig) -> Result<(Context, Commands)> { create_context_with_preference(cfg, cfg.app.renderer_mode.preferred_gpu()) }
+
+/// [`create_context`] with an explicit GPU preference (a batch may mix
+/// renderer modes and must pick one device for all jobs).
+pub fn create_context_with_preference(cfg: &CliConfig, preferred_gpu: GpuPreference) -> Result<(Context, Commands)> {
 	let vulkan = unsafe { VulkanLibrary::new() }?;
 	let instance = Instance::new(&vulkan, &InstanceCreateInfo { enabled_layers: if cfg.validation || cfg!(debug_assertions) { &["VK_LAYER_KHRONOS_validation"] } else { &[] }, ..default() })?;
 
-	let preferred_gpu = cfg.app.renderer_mode.preferred_gpu();
 	let mut candidates: Vec<_> = instance
 		.enumerate_physical_devices()?
 		.into_iter()
@@ -43,7 +47,16 @@ pub fn run_headless(cfg: &CliConfig) -> Result {
 		format,
 	};
 
-	let mut commands = AutoCommandBufferBuilder::primary(context.command_buffer_allocator.clone(), queue.queue_family_index(), CommandBufferUsage::OneTimeSubmit)?;
+	let commands = AutoCommandBufferBuilder::primary(context.command_buffer_allocator.clone(), queue.queue_family_index(), CommandBufferUsage::OneTimeSubmit)?;
+	Ok((context, commands))
+}
+
+pub fn run_headless(cfg: &CliConfig) -> Result {
+	let [width, height] = cfg.resolution;
+	let (context, mut commands) = create_context(cfg)?;
+	let device = context.device.clone();
+	let queue = context.queue.clone();
+	let format = context.format;
 
 	let load_start = Instant::now();
 	let mut app = App::new(&context, &mut commands, &cfg.app)?;

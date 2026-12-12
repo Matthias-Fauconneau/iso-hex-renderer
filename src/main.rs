@@ -94,6 +94,10 @@ fn main() -> Result {
 		return Ok(());
 	}
 
+	if let Some(ref batch_path) = cfg.batch {
+		return iso_hex_renderer::batch::run(&cfg, batch_path);
+	}
+
 	if cfg.interactive {
 		let wakeup = new_trigger()?;
 		let watch_wakeup = wakeup.try_clone()?;

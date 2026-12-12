@@ -6,7 +6,7 @@ use ui::{Event, EventContext, Result, Widget, int2, size, vulkan::{BufferUsage, 
 use vulkano::{buffer::{Buffer, BufferCreateInfo}, command_buffer::{AutoCommandBufferBuilder, CommandBufferUsage, CopyImageToBufferInfo}, memory::allocator::{AllocationCreateInfo, MemoryTypeFilter}, sync::{self, GpuFuture}};
 
 use crate::{
-	cli::AppConfig, modes::{ImpostorShadingMode, LightingMode, RendererMode, Shadow3dMode}, renderer::{HexRenderer, ShadowCasterInstance, TileMeta, mesh3d::{Mesh3dCell, Mesh3dRenderer}},
+	cli::{AppConfig, ExplicitFlags}, modes::{ImpostorShadingMode, LightingMode, RendererMode, Shadow3dMode}, renderer::{HexRenderer, ShadowCasterInstance, TileMeta, mesh3d::{Mesh3dCell, Mesh3dRenderer}},
 	world::{DEFAULT_WORLD_PARAMS_PATH, DEFAULT_WORLD_RADIUS, HexCell, ProceduralParams, ProceduralWorld, WorldLayout, build_debug_grid, build_shrub_grid, build_water_grid},
 };
 
@@ -147,6 +147,20 @@ pub struct App {
 	skip_clear: bool,
 }
 
+/// Camera/yaw state derived from an [`AppConfig`] at startup. Shared by
+/// [`App::new`] and headless batch reconfiguration so both produce identical
+/// frames for the same flags.
+pub struct InitialView {
+	pub yaw_deg: f32,
+	pub yaw_from_def: bool,
+	pub zoom: f32,
+	pub camera_offset: [f32; 2],
+	pub view_yaw_index: usize,
+	pub free_yaw: f32,
+	pub drag_angle: f32,
+	pub rotating: bool,
+}
+
 impl App {
 	pub fn new(context: &Context, commands: &mut Commands, cfg: &AppConfig) -> Result<Self> {
 		let props = context.device.physical_device().properties();
@@ -160,7 +174,8 @@ impl App {
 		// available to effective_camera even when only --world-layout
 		// reference was passed.
 		params.resolve_reference_definition();
-		let (initial_yaw_deg, zoom, pan, yaw_from_def) = cfg.effective_camera(&params);
+		let view = Self::initial_view(cfg, &params, ExplicitFlags::from_env());
+		let (initial_yaw_deg, yaw_from_def) = (view.yaw_deg, view.yaw_from_def);
 		// Unaligned initial yaw (not a 60-degree step): sprite mode
 		// autorotates from the nearest step. Warn when the user did
 		// not explicitly pick a renderer (a free-yaw mode may suit
@@ -204,12 +219,6 @@ impl App {
 		let elev = if cfg.debug_world { renderer.debug_sun_elev } else { renderer.sun_elev };
 		let sun_dir = normalize3([0., elev.sin(), elev.cos()]);
 
-		let nearest_step = (initial_yaw_deg / 60.).round() as isize;
-		let snapped_deg = (nearest_step as f32) * 60.;
-		let is_exact_step = (initial_yaw_deg - snapped_deg).abs() < 1e-3;
-		let view_yaw_index = nearest_step.rem_euclid(6) as usize;
-		let drag_angle = initial_yaw_deg.to_radians();
-
 		Ok(Self {
 			renderer,
 			mesh3d_renderer,
@@ -229,19 +238,19 @@ impl App {
 			world_params_path,
 			world_epoch: 0,
 			biome_map_epoch: None,
-			camera_offset: pan,
+			camera_offset: view.camera_offset,
 			rotate_half_res: cfg.rotate_half_res,
 			scatter_accum_tile_px: cfg.scatter_accum_tile_px,
 			close_3d_tile_px: cfg.close_3d_tile_px,
-			zoom,
+			zoom: view.zoom,
 			last_zoom: None,
-			view_yaw_index,
-			free_yaw: drag_angle,
+			view_yaw_index: view.view_yaw_index,
+			free_yaw: view.free_yaw,
 			yaw_transition: None,
 			dragging: false,
 			drag_start: None,
-			rotating: !is_exact_step && !base_renderer_mode.has_free_yaw(),
-			drag_angle,
+			rotating: view.rotating,
+			drag_angle: view.drag_angle,
 			last_pointer: None,
 			sun_dir,
 			lighting_mode: cfg.lighting_mode,
@@ -249,6 +258,62 @@ impl App {
 			load_world_ms,
 			skip_clear: cfg.skip_clear,
 		})
+	}
+
+	/// Camera/rotation state `App::new` starts from for `cfg`. Split out so
+	/// headless batch jobs can reset an existing `App` to exactly the same
+	/// state without reloading GPU resources.
+	pub fn initial_view(cfg: &AppConfig, params: &ProceduralParams, explicit: ExplicitFlags) -> InitialView {
+		let (yaw_deg, zoom, pan, yaw_from_def) = cfg.effective_camera_with(params, explicit);
+		let nearest_step = (yaw_deg / 60.).round() as isize;
+		let snapped_deg = (nearest_step as f32) * 60.;
+		let is_exact_step = (yaw_deg - snapped_deg).abs() < 1e-3;
+		InitialView {
+			yaw_deg,
+			yaw_from_def,
+			zoom,
+			camera_offset: pan,
+			view_yaw_index: nearest_step.rem_euclid(6) as usize,
+			free_yaw: yaw_deg.to_radians(),
+			drag_angle: yaw_deg.to_radians(),
+			rotating: !is_exact_step && !cfg.renderer_mode.has_free_yaw(),
+		}
+	}
+
+	/// Apply a batch job's view/renderer configuration in place. Everything
+	/// view-related is reset to the state `App::new` would start with; GPU
+	/// caches (device, baked assets, world) are kept. World selection is fixed
+	/// for the lifetime of a batch process and yields an error if changed.
+	pub fn apply_view_config(&mut self, cfg: &AppConfig, explicit: ExplicitFlags) -> std::result::Result<(), String> {
+		let requested_params = cfg.world_params.clone().unwrap_or_else(|| PathBuf::from(DEFAULT_WORLD_PARAMS_PATH));
+		if cfg.debug_world != self.debug_world || cfg.water_world != self.water_world || cfg.shrub_world != self.shrub_world || cfg.world_layout != self.world_layout_override || requested_params != self.world_params_path {
+			return Err(format!(
+				"batch job changes the world selection (--debug-world/--water-world/--shrub-world/--world-layout/--world-params); run it in its own batch process (this batch: {})",
+				self.world_params_path.display()
+			));
+		}
+		let view = Self::initial_view(cfg, self.mangrove_world.params(), explicit);
+		self.renderer_mode = cfg.renderer_mode;
+		self.source_3d = cfg.source_3d;
+		self.source_3d_held = false;
+		self.shadow_3d_mode = cfg.shadow_3d_mode;
+		self.impostor_shading = cfg.impostor_shading;
+		self.camera_offset = view.camera_offset;
+		self.rotate_half_res = cfg.rotate_half_res;
+		self.scatter_accum_tile_px = cfg.scatter_accum_tile_px;
+		self.close_3d_tile_px = cfg.close_3d_tile_px;
+		self.zoom = view.zoom;
+		self.last_zoom = None;
+		self.view_yaw_index = view.view_yaw_index;
+		self.free_yaw = view.free_yaw;
+		self.yaw_transition = None;
+		self.dragging = false;
+		self.drag_start = None;
+		self.rotating = view.rotating;
+		self.drag_angle = view.drag_angle;
+		self.last_pointer = None;
+		self.lighting_mode = cfg.lighting_mode;
+		Ok(())
 	}
 
 	pub(super) fn effective_renderer_mode(&self, tile_px: f32) -> RendererMode { resolve_effective_renderer_mode(self.renderer_mode, tile_px, self.close_3d_tile_px) }

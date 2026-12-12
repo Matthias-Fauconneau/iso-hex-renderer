@@ -89,25 +89,62 @@ pub struct AppConfig {
 	pub skip_clear: bool,
 }
 
+/// Which camera flags were passed explicitly, so a reference definition only
+/// supplies defaults for the omitted ones. Headless batch jobs merge their own
+/// flags with the batch invocation's, so they cannot scan `std::env::args()`
+/// directly.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ExplicitFlags {
+	pub yaw: bool,
+	pub zoom: bool,
+	pub pan: bool,
+}
+
+impl ExplicitFlags {
+	pub fn from_args(args: impl IntoIterator<Item = String>) -> Self {
+		let mut explicit = Self::default();
+		for arg in args {
+			if arg == "--yaw" || arg.starts_with("--yaw=") {
+				explicit.yaw = true;
+			}
+			if arg == "--zoom" || arg.starts_with("--zoom=") {
+				explicit.zoom = true;
+			}
+			if arg == "--pan" || arg.starts_with("--pan=") {
+				explicit.pan = true;
+			}
+		}
+		explicit
+	}
+
+	/// Flags present on this process' command line (interactive and ordinary
+	/// headless rendering).
+	pub fn from_env() -> Self { Self::from_args(std::env::args()) }
+
+	pub fn or(self, other: Self) -> Self { Self { yaw: self.yaw || other.yaw, zoom: self.zoom || other.zoom, pan: self.pan || other.pan } }
+}
+
 impl AppConfig {
 	/// Effective initial camera (yaw_deg, zoom, pan_p ultimately used).
 	/// For the Reference layout, the definition's camera block supplies
 	/// defaults for any of --yaw/--zoom/--pan not passed explicitly.
-	pub fn effective_camera(&self, params: &ProceduralParams) -> (f32, f32, [f32; 2], bool) {
+	pub fn effective_camera(&self, params: &ProceduralParams) -> (f32, f32, [f32; 2], bool) { self.effective_camera_with(params, ExplicitFlags::from_env()) }
+
+	/// [`effective_camera`](Self::effective_camera) with the caller supplying
+	/// which flags were explicit (batch jobs parse their own flag list).
+	pub fn effective_camera_with(&self, params: &ProceduralParams, explicit: ExplicitFlags) -> (f32, f32, [f32; 2], bool) {
 		let (mut yaw, mut zoom, mut pan) = (self.initial_yaw_deg, self.zoom, self.pan);
 		let mut yaw_from_def = false;
 		if params.layout == WorldLayout::Reference {
 			if let Some(def) = &params.reference {
-				let args: Vec<String> = std::env::args().collect();
-				let has = |flag: &str| args.iter().any(|a| a == flag || a.starts_with(&format!("{flag}=")));
-				if !has("--yaw") {
+				if !explicit.yaw {
 					yaw = def.camera_yaw_deg as f32;
 					yaw_from_def = true;
 				}
-				if !has("--zoom") {
+				if !explicit.zoom {
 					zoom = def.camera_zoom as f32;
 				}
-				if !has("--pan") {
+				if !explicit.pan {
 					pan = [def.camera_pan[0] as f32, def.camera_pan[1] as f32];
 				}
 			}
@@ -211,6 +248,10 @@ pub struct CliConfig {
 	/// Pick and print the world hex tile at screen pixel X,Y (repeatable)
 	#[arg(long = "pick", value_name = "X,Y", value_parser = parse_pan)]
 	pub pick_px: Vec<[f32; 2]>,
+
+	/// Render a JSON-Lines batch of views with one device/assets load (see src/batch.rs)
+	#[arg(long, value_name = "FILE", conflicts_with_all = ["interactive", "profile_frames"])]
+	pub batch: Option<PathBuf>,
 }
 
 impl CliConfig {

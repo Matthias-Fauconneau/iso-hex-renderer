@@ -1,6 +1,7 @@
 #![feature(slice_from_ptr_range)] // shader!(..) macro expands to slice::from_ptr_range
 
 pub mod app;
+pub mod batch;
 pub mod cli;
 pub mod headless;
 pub mod modes;
