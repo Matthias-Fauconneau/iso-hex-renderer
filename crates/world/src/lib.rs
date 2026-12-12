@@ -424,15 +424,15 @@ pub const CANONICAL_BAB_SPECS: [(usize, [u8; 6], f32); BAB_VARIANT_COUNT] = [
 	(266, [2, 2, 5, 5, 5, 4], 0.0), // bab_182 derived-signature coverage
 	(267, [0, 3, 2, 4, 3, 3], 0.0), // bab_183 derived-signature coverage
 	(268, [0, 1, 1, 4, 2, 3], 0.0), // bab_184 derived-signature coverage
-	(269, [0, 1, 3, 1, 1, 3], 0.55), // bab_185 derived-signature coverage (x2 geography)
-	(270, [1, 1, 1, 4, 1, 3], -0.5), // bab_186 derived-signature coverage (x2 geography)
-	(271, [2, 4, 2, 5, 2, 4], 0.45), // bab_187 derived-signature coverage (x2 geography)
-	(272, [2, 5, 5, 4, 4, 2], -0.65), // bab_188 derived-signature coverage (x2 geography)
-	(273, [3, 0, 3, 1, 0, 0], 0.7), // bab_189 derived-signature coverage (x2 geography)
-	(274, [3, 0, 3, 3, 0, 3], 0.5), // bab_190 derived-signature coverage (x2 geography)
-	(275, [3, 3, 3, 0, 0, 0], -0.45), // bab_191 derived-signature coverage (x2 geography)
-	(276, [4, 4, 5, 2, 2, 2], -0.45), // bab_192 derived-signature coverage (x2 geography)
-	(277, [4, 5, 5, 2, 2, 2], 0.6), // bab_193 derived-signature coverage (x2 geography)
+	(269, [0, 1, 3, 1, 1, 3], 1.1), // bab_185 derived-signature coverage (x2 geography)
+	(270, [1, 1, 1, 4, 1, 3], -0.95), // bab_186 derived-signature coverage (x2 geography)
+	(271, [2, 4, 2, 5, 2, 4], 0.85), // bab_187 derived-signature coverage (x2 geography)
+	(272, [2, 5, 5, 4, 4, 2], -0.6), // bab_188 derived-signature coverage (x2 geography)
+	(273, [3, 0, 3, 1, 0, 0], 0.85), // bab_189 derived-signature coverage (x2 geography)
+	(274, [3, 0, 3, 3, 0, 3], 0.7), // bab_190 derived-signature coverage (x2 geography)
+	(275, [3, 3, 3, 0, 0, 0], -0.65), // bab_191 derived-signature coverage (x2 geography)
+	(276, [4, 4, 5, 2, 2, 2], -0.6), // bab_192 derived-signature coverage (x2 geography)
+	(277, [4, 5, 5, 2, 2, 2], 0.85), // bab_193 derived-signature coverage (x2 geography)
 ];
 
 /// Rotate canonical bab edge states by `yaw` steps (state at canonical edge e lands at e+yaw).

@@ -674,11 +674,15 @@ fn bob_channel_y_mirror(x: f64, z: f64, states: [u8; 6], apothem: f64, bow: f64)
 		} else {
 			(0., 0.)
 		};
+		let smin = |a: f64, b: f64| {
+			let h = (0.5 + 0.5 * (b - a) / 0.35).clamp(0., 1.);
+			lerp(b, a, h) - 0.35 * h * (1. - h)
+		};
 		let mut y = 999f64;
 		for &e in &ch {
 			let (nx, nz) = river_edge_normal(e);
 			let (d, _) = river_seg_closest(x, z, nx * apothem, nz * apothem, jx, jz, 0., 1.);
-			y = y.min(bob_bank_y_mirror(d, bob_ch_bed_mirror(states[e]), bob_ch_ws_mirror(states[e])));
+			y = smin(y, bob_bank_y_mirror(d, bob_ch_bed_mirror(states[e]), bob_ch_ws_mirror(states[e])));
 		}
 		y
 	}
