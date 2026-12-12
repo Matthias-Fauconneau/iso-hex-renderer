@@ -909,7 +909,7 @@ impl ProceduralWorld {
 						&fallback_def
 					}
 				};
-				let zc = def.strait_center_z + def.strait_slope * x + def.strait_curve * (x * 0.04).sin();
+				let zc = def.strait_center_z + def.strait_slope * x + def.strait_curve * (x * 0.02).sin();
 				let delta_bulge = def.delta_protrusion * (-(((x - def.delta_center_x) / def.delta_width).powi(2))).exp();
 				let coast_n = zc - def.half_width + delta_bulge;
 				let coast_s = zc + def.half_width;
@@ -937,8 +937,8 @@ impl ProceduralWorld {
 					// so the bump and its reef shelf follow an amoeba contour
 					// instead of radial discs (plus-sign hexes, perfect
 					// elliptical halo).
-					let iwx = x + fbm2(x * 0.55 + 7.7, z * 0.55 - 3.1, p.seed ^ 0x1517, 3) * 0.6;
-					let iwz = z + fbm2(x * 0.55 - 9.4, z * 0.55 + 5.9, p.seed ^ 0x1517, 3) * 0.6;
+					let iwx = x + fbm2(x * 0.275 + 7.7, z * 0.275 - 3.1, p.seed ^ 0x1517, 3) * 1.2;
+					let iwz = z + fbm2(x * 0.275 - 9.4, z * 0.275 + 5.9, p.seed ^ 0x1517, 3) * 1.2;
 					let dist = ((iwx - islet.x).powi(2) + (iwz - islet.z).powi(2)).sqrt();
 					elev += islet.height * (1. - smoothstep_f64(islet.radius * 0.55, islet.radius * 1.05, dist));
 					if def.islet_shelf_width > 0.0 {
