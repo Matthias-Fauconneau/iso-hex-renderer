@@ -433,12 +433,17 @@ fn bob_ground_top(seed: int, s0: int, s1: int, s2: int, s3: int, s4: int, s5: in
         b_final = lerp(b_final, 0.38, salt_amt * 0.85);
 
         submerged_mask = smoothstep(wy + 0.06, wy - 0.08, y);
-        // Baked feature masking (mud/pool/salt/submerged) is a rim-zone
-        // contract only: interiors fade to biome_weight 1 so the world-space
-        // biome fields (savanna + mud channels, sampled by distance to the
-        // estuary network) tint mudflats smoothly across hex boundaries
-        // instead of every mudzone hex reading as a dark panel.
-        feature_mask = clamp(max_f(max_f(salt_amt * 0.8, submerged_mask), max_f(0.35 * smoothstep(0.05, 0.85, mud_amt), pool_amt * 0.35)) * rim_keep, 0.0, 1.0);
+        // Baked feature masking (mud/pool/salt) is a rim-zone contract
+        // only: interiors fade to biome_weight 1 so the world-space
+        // biome fields (savanna + mud channels, sampled by distance to
+        // the estuary network) tint mudflats smoothly across hex
+        // boundaries instead of every mudzone hex reading as a dark
+        // panel. Submerged beds keep biome_weight 1 as well (like
+        // interiors): the bw gate is what lets world-space mud tint
+        // beds, and zeroing it at channel-crossing rims printed sand
+        // seam strips. Grass/bush geometry keeps its own per-vertex
+        // biome_weight = 0 and stays untinted.
+        feature_mask = clamp(max_f(salt_amt * 0.8, max_f(0.35 * smoothstep(0.05, 0.85, mud_amt), pool_amt * 0.35)) * rim_keep, 0.0, 1.0);
         // Biome weight reaches 1.0 at land-contract rims (dualblob land
         // rims are exactly 1.0 mid-edge), blending widely over 2.4 m so
         // world tinting is continuous across seams and no bw contour

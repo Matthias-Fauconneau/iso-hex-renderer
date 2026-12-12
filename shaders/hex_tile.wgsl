@@ -143,8 +143,7 @@ fn apply_benthic_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, world_y: f3
 
 fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight: f32) -> vec3<f32> {
     let biome_uv = clamp(world_xz * u.world_to_biome_uv.xy + u.world_to_biome_uv.zw, vec2<f32>(0.0), vec2<f32>(1.0));
-    // Mud applies even where baked biome_weight is ~0 (dilated sprite
-    // border texels at seams, river beds): sample it before any early-out.
+    // Sample mud before the early-out so the mud gate below can use it.
     let mud_t = textureSampleLevel(textures[u.biome_map_tex_id], linear_sampler, biome_uv, 0.0).b;
     if (biome_weight <= 0.001 && mud_t <= 0.001) {
         return albedo_rgb;
@@ -155,9 +154,8 @@ fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight:
     let biome_rgb = mix(mud_rgb, savanna_rgb, smoothstep(0.15, 0.85, savanna_t));
     var shaded_rgb = mix(albedo_rgb, biome_rgb, clamp(biome_weight, 0.0, 1.0));
     // World-space mud channel (B): tint follows river-network distance,
-    // independent of tile edges; applied wherever the field is muddy
-    // (beds included — the savanna mix above stays biome_weight-gated).
-    let mud_w = mud_t;
+    // independent of tile edges; gated by biome_weight like the savanna mix.
+    let mud_w = mud_t * clamp(biome_weight * 2.5, 0.0, 1.0);
     return mix(shaded_rgb, vec3<f32>(0.085, 0.072, 0.058), mud_w);
 }
 
