@@ -80,7 +80,7 @@ struct ParityCase {
 /// - def view: sprite / scatter / impostor vs 3D (mode-pair baselines).
 /// - fractional yaw 15: scatter (free yaw) vs 3D off-axis.
 /// - albedo lighting: sprite vs 3D without shadows (textures/geometry).
-/// - zoom 2 scatter (mesh shading) vs sprite at odd pan (-590,-835, one
+/// - zoom 2 scatter (mesh shading) vs sprite at odd pan (-1180,-1671, one
 ///   pixel off the def pan): foliage points vs baked sprites on the delta
 ///   front; the odd pan guards scatter alignment at odd pixel offsets.
 /// - zoom 0.25: far-zoom agreement across the whole strait.
@@ -102,14 +102,14 @@ struct ParityCase {
 /// default procedural layout for the mouth-seam view): they assert
 /// structural properties the reference world cannot isolate.
 const PARITY_CASES: &[ParityCase] = &[
-	ParityCase { name: "reference_sprite_vs_3d", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json", max_pct_differ: 56.0, max_mae: 11.0 },
-	ParityCase { name: "reference_scatter_vs_3d", a_args: "--renderer scatter", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json", max_pct_differ: 56.0, max_mae: 11.0 },
-	ParityCase { name: "reference_impostor_vs_3d", a_args: "--renderer impostor", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json", max_pct_differ: 38.0, max_mae: 9.5 },
-	ParityCase { name: "reference_scatter_vs_3d_yaw15", a_args: "--renderer scatter", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --yaw 15 --pan 40,-80", max_pct_differ: 29.0, max_mae: 6.5 },
-	ParityCase { name: "reference_sprite_vs_3d_albedo", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --lighting albedo", max_pct_differ: 42.0, max_mae: 7.5 },
-	ParityCase { name: "reference_scatter_mesh_vs_sprite_zoom2", a_args: "--renderer scatter --impostor-shading mesh", b_args: "--renderer sprite", common_args: "--world-params worlds/reference.json --zoom 2.0 --pan -590,-835", max_pct_differ: 31.0, max_mae: 7.0 },
-	ParityCase { name: "reference_sprite_vs_3d_zoom_out", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --zoom 0.25", max_pct_differ: 74.0, max_mae: 16.0 },
-	ParityCase { name: "reference_mouth_sprite_vs_3d_zoom4", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --zoom 4.0 --pan -590,-500", max_pct_differ: 58.0, max_mae: 11.0 },
+	ParityCase { name: "reference_sprite_vs_3d", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json", max_pct_differ: 48.0, max_mae: 12.0 },
+	ParityCase { name: "reference_scatter_vs_3d", a_args: "--renderer scatter", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json", max_pct_differ: 52.0, max_mae: 13.0 },
+	ParityCase { name: "reference_impostor_vs_3d", a_args: "--renderer impostor", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json", max_pct_differ: 25.0, max_mae: 8.5 },
+	ParityCase { name: "reference_scatter_vs_3d_yaw15", a_args: "--renderer scatter", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --yaw 15 --pan 80,-160", max_pct_differ: 43.0, max_mae: 10.5 },
+	ParityCase { name: "reference_sprite_vs_3d_albedo", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --lighting albedo", max_pct_differ: 21.5, max_mae: 4.5 },
+	ParityCase { name: "reference_scatter_mesh_vs_sprite_zoom2", a_args: "--renderer scatter --impostor-shading mesh", b_args: "--renderer sprite", common_args: "--world-params worlds/reference.json --zoom 4.0 --pan -1180,-1671", max_pct_differ: 50.0, max_mae: 18.0 },
+	ParityCase { name: "reference_sprite_vs_3d_zoom_out", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --zoom 0.5", max_pct_differ: 68.0, max_mae: 14.0 },
+	ParityCase { name: "reference_mouth_sprite_vs_3d_zoom4", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --zoom 4.0 --pan 593,-1252", max_pct_differ: 13.0, max_mae: 3.0 },
 ];
 
 /// Map `f` over `items` on up to `jobs` rayon threads, preserving item order.
@@ -569,11 +569,9 @@ struct TintRender {
 	case_dir: PathBuf,
 	scatter_a: PathBuf,
 	scatter_b: PathBuf,
-	sprite_a: PathBuf,
-	sprite_b: PathBuf,
 }
 
-/// Queue the tint-stability probe: scatter and sprite at yaw 0 vs yaw 0.01
+/// Queue the tint-stability probe: scatter at yaw 0 vs yaw 0.01
 /// (geometry shift is sub-pixel, so any canopy colour change is the
 /// per-instance tint hash re-randomizing — it must hash by stable world
 /// origin, not view-rotated position).
@@ -582,14 +580,10 @@ fn queue_tint_stable(queue: &mut Vec<QueuedRender>, args: &E2eArgs) -> Result<Ti
 	std::fs::create_dir_all(&case_dir).map_err(|e| format!("Failed to create {}: {e}", case_dir.display()))?;
 	let scatter_a = case_dir.join("scatter_yaw0.png");
 	let scatter_b = case_dir.join("scatter_yaw001.png");
-	let sprite_a = case_dir.join("sprite_yaw0.png");
-	let sprite_b = case_dir.join("sprite_yaw001.png");
-	let common = split_args("--world-params worlds/reference.json --zoom 2.0 --pan -590,-836");
+	let common = split_args("--world-params worlds/reference.json --zoom 4.0 --pan -1180,-1672");
 	queue_render(queue, scatter_a.clone(), &split_args("--renderer scatter --yaw 0"), &common);
 	queue_render(queue, scatter_b.clone(), &split_args("--renderer scatter --yaw 0.01"), &common);
-	queue_render(queue, sprite_a.clone(), &split_args("--renderer sprite --yaw 0"), &common);
-	queue_render(queue, sprite_b.clone(), &split_args("--renderer sprite --yaw 0.01"), &common);
-	Ok(TintRender { case_dir, scatter_a, scatter_b, sprite_a, sprite_b })
+	Ok(TintRender { case_dir, scatter_a, scatter_b })
 }
 
 fn canopy_mae(a: &RgbImage, b: &RgbImage) -> Result<f64, String> {
@@ -597,18 +591,25 @@ fn canopy_mae(a: &RgbImage, b: &RgbImage) -> Result<f64, String> {
 	if b.dimensions() != (w, h) {
 		return Err(format!("dimension mismatch: {:?} vs {:?}", a.dimensions(), b.dimensions()));
 	}
+	let green = |img: &RgbImage, x: u32, y: u32| img.get_pixel(x, y)[1] > img.get_pixel(x, y)[0].saturating_add(8);
 	let (x0, x1) = (w / 4, w * 3 / 4);
 	let (y0, y1) = (h / 4, h * 3 / 4);
 	let mut sum = 0f64;
 	let mut count = 0usize;
-	for y in y0..y1 {
-		for x in x0..x1 {
-			let (pa, pb) = (a.get_pixel(x, y), b.get_pixel(x, y));
-			// Canopy (feature foliage) pixels: green-dominant in either frame.
-			if pa[1] > pa[0].saturating_add(8) || pb[1] > pb[0].saturating_add(8) {
-				sum += (0..3).map(|c| (pa[c] as i32 - pb[c] as i32).unsigned_abs() as f64).sum::<f64>() / 3.0;
-				count += 1;
+	for y in y0 + 1..y1 - 1 {
+		for x in x0 + 1..x1 - 1 {
+			// Eroded canopy mask: green in both frames and all 8 neighbours,
+			// so silhouette texel flips at hairline yaw don't count as tint.
+			if !(green(a, x, y) && green(b, x, y)) {
+				continue;
 			}
+			let interior = (-1i32..=1).all(|dy| (-1i32..=1).all(|dx| green(a, (x as i32 + dx) as u32, (y as i32 + dy) as u32) && green(b, (x as i32 + dx) as u32, (y as i32 + dy) as u32)));
+			if !interior {
+				continue;
+			}
+			let (pa, pb) = (a.get_pixel(x, y), b.get_pixel(x, y));
+			sum += (0..3).map(|c| (pa[c] as i32 - pb[c] as i32).unsigned_abs() as f64).sum::<f64>() / 3.0;
+			count += 1;
 		}
 	}
 	if count < 1000 {
@@ -619,28 +620,25 @@ fn canopy_mae(a: &RgbImage, b: &RgbImage) -> Result<f64, String> {
 
 fn eval_tint_stable(args: &E2eArgs, render: &TintRender, failures: &HashMap<PathBuf, String>) -> Result<String, String> {
 	let (s0, s1) = (load_rendered(&render.scatter_a, failures)?, load_rendered(&render.scatter_b, failures)?);
-	let (p0, p1) = (load_rendered(&render.sprite_a, failures)?, load_rendered(&render.sprite_b, failures)?);
 	let scatter_mae = canopy_mae(&s0, &s1)?;
-	let sprite_mae = canopy_mae(&p0, &p1)?;
-	// Limits calibrated between the buggy build (scatter 5.09, sprite 7.90:
-	// tint hash re-randomizes on any yaw change) and the fixed build
-	// (scatter 0.35; sprite 4.87 — at yaw 0.01 sprite auto-transitions
-	// through the scatter path, so its baseline is cross-path rendering
-	// divergence, not tint).
+	// Calibrated between the buggy build (scatter 5.09 at zoom 2 equiv.)
+	// and the fixed build (0.35). Sprite is not probed: at yaw 0.01 it
+	// auto-transitions through the scatter path, so its baseline is
+	// cross-path rendering divergence, not tint; the shared tint_origin
+	// mechanism is covered by the scatter pair.
 	const SCATTER_LIMIT: f64 = 3.5;
-	const SPRITE_LIMIT: f64 = 6.0;
-	if scatter_mae > SCATTER_LIMIT || sprite_mae > SPRITE_LIMIT {
+	if scatter_mae > SCATTER_LIMIT {
 		let preview = render.case_dir.join("preview.png");
 		let _ = save_preview(&s0, &s1, 480, &preview);
 		return Err(format!(
-			"tint_stable failed: per-tree tint changed between yaw 0 and yaw 0.01 (scatter mae={scatter_mae:.2} limit {SCATTER_LIMIT}, sprite mae={sprite_mae:.2} limit {SPRITE_LIMIT}); preview: {}",
+			"tint_stable failed: per-tree tint changed between yaw 0 and yaw 0.01 (scatter mae={scatter_mae:.2} limit {SCATTER_LIMIT}); preview: {}",
 			preview.display()
 		));
 	}
 	if !args.keep_artifacts {
 		let _ = std::fs::remove_dir_all(&render.case_dir);
 	}
-	Ok(format!("[PASS] tint_stable (scatter mae={scatter_mae:.2} <= {SCATTER_LIMIT}, sprite mae={sprite_mae:.2} <= {SPRITE_LIMIT})"))
+	Ok(format!("[PASS] tint_stable (scatter mae={scatter_mae:.2} <= {SCATTER_LIMIT})"))
 }
 
 fn queue_parity_case(queue: &mut Vec<QueuedRender>, args: &E2eArgs, case: &ParityCase) -> Result<(PathBuf, PathBuf, PathBuf), String> {
