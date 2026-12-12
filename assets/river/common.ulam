@@ -128,9 +128,9 @@ fn bob_ch_pair_y(x: float, z: float, ea: int, eb: int, sta: int, stb: int, apoth
     bob_bank_y(m2.d, bed, ws)
 }
 
-fn bob_ch_spoke_y(x: float, z: float, e: int, st: int, apothem: float) -> float {
+fn bob_ch_spoke_y(x: float, z: float, e: int, st: int, apothem: float, jx: float, jz: float) -> float {
     m = bob_edge_pt(e, apothem);
-    d = dist_seg2(x, z, m.x, m.z, 0.0, 0.0);
+    d = dist_seg2(x, z, m.x, m.z, jx, jz);
     bob_bank_y(d, bob_ch_bed(st), bob_ch_ws(st))
 }
 
@@ -184,13 +184,19 @@ fn bob_channel_y(x: float, z: float, s0: int, s1: int, s2: int, s3: int, s4: int
         // Mouth: single channel pairs to the nearest sea crossing (W bed/width at sea end).
         bob_ch_pair_y(x, z, ea, sea_e, bob_state(s0, s1, s2, s3, s4, s5, ea), 4, apothem, bow)
     } else {
+        // Junction tiles (3+ channel edges): spokes meet at a point offset
+        // from tile centre by bow toward the first channel edge, so the
+        // junction reads organic instead of a perfect symmetric star.
+        jn = if ea >= 0 { bob_out_dir(ea) } else { (x: 0.0, z: 0.0) };
+        jx = jn.x * bow * apothem * 0.45;
+        jz = jn.z * bow * apothem * 0.45;
         y = 999.0;
-        y = if bob_is_ch(s0) { min_f(y, bob_ch_spoke_y(x, z, 0, s0, apothem)) } else { y };
-        y = if bob_is_ch(s1) { min_f(y, bob_ch_spoke_y(x, z, 1, s1, apothem)) } else { y };
-        y = if bob_is_ch(s2) { min_f(y, bob_ch_spoke_y(x, z, 2, s2, apothem)) } else { y };
-        y = if bob_is_ch(s3) { min_f(y, bob_ch_spoke_y(x, z, 3, s3, apothem)) } else { y };
-        y = if bob_is_ch(s4) { min_f(y, bob_ch_spoke_y(x, z, 4, s4, apothem)) } else { y };
-        y = if bob_is_ch(s5) { min_f(y, bob_ch_spoke_y(x, z, 5, s5, apothem)) } else { y };
+        y = if bob_is_ch(s0) { min_f(y, bob_ch_spoke_y(x, z, 0, s0, apothem, jx, jz)) } else { y };
+        y = if bob_is_ch(s1) { min_f(y, bob_ch_spoke_y(x, z, 1, s1, apothem, jx, jz)) } else { y };
+        y = if bob_is_ch(s2) { min_f(y, bob_ch_spoke_y(x, z, 2, s2, apothem, jx, jz)) } else { y };
+        y = if bob_is_ch(s3) { min_f(y, bob_ch_spoke_y(x, z, 3, s3, apothem, jx, jz)) } else { y };
+        y = if bob_is_ch(s4) { min_f(y, bob_ch_spoke_y(x, z, 4, s4, apothem, jx, jz)) } else { y };
+        y = if bob_is_ch(s5) { min_f(y, bob_ch_spoke_y(x, z, 5, s5, apothem, jx, jz)) } else { y };
         y
     }
 }

@@ -667,10 +667,17 @@ fn bob_channel_y_mirror(x: f64, z: f64, states: [u8; 6], apothem: f64, bow: f64)
 		let ws = lerp(bob_ch_ws_mirror(states[ea]), bob_ch_ws_mirror(states[eb]), best.1);
 		bob_bank_y_mirror(best.0, bed, ws)
 	} else {
+		// Junction offset mirrors bob_channel_y in river/common.ulam.
+		let (jx, jz) = if let Some(&ea) = ch.first() {
+			let (ux, uz) = river_out_dir(ea);
+			(ux * bow * apothem * 0.45, uz * bow * apothem * 0.45)
+		} else {
+			(0., 0.)
+		};
 		let mut y = 999f64;
 		for &e in &ch {
 			let (nx, nz) = river_edge_normal(e);
-			let (d, _) = river_seg_closest(x, z, nx * apothem, nz * apothem, 0., 0., 0., 1.);
+			let (d, _) = river_seg_closest(x, z, nx * apothem, nz * apothem, jx, jz, 0., 1.);
 			y = y.min(bob_bank_y_mirror(d, bob_ch_bed_mirror(states[e]), bob_ch_ws_mirror(states[e])));
 		}
 		y
