@@ -6,7 +6,7 @@ High-level map of the render modes and where each contract lives in detail: impo
 
 ## Shader bindings
 
-Uniform/storage structs are generated from SPIR-V reflection by `vulkano-spirv` (github.com/Matthias-Fauconneau/vulkano-spirv; emits explicit padding from `Offset` decorations plus per-struct `size_of` asserts). We don't use upstream `vulkano-shaders` (yet) for two reasons only: its `Padded<T, N>` construction API would churn every uniform construction site, and it doesn't emit the size asserts. (The `ui` loader integration is not a blocker — same maintainer — and upstream's `bytes:` + `root_path_env: "OUT_DIR"` mode already covers build.rs-produced SPIR-V; its layout handling is also more general, with per-element strides via `Padded`.) Revisit once the offset-assert PR lands upstream, at which point migration is mechanical. See the fork's README for the full comparison.
+Uniform/storage structs are generated from SPIR-V reflection by `vulkano-spirv` (github.com/Matthias-Fauconneau/vulkano-spirv; emits explicit padding from `Offset` decorations plus per-struct `size_of` asserts). We don't use upstream `vulkano-shaders` (yet) for two reasons only: its `Padded<T, N>` construction API would churn every uniform construction site, and it doesn't emit the size asserts. (Upstream's `bytes:` + `root_path_env: "OUT_DIR"` mode already covers build.rs-produced SPIR-V, and its layout handling is more general, with per-element strides via `Padded`.) Revisit once the offset-assert PR lands upstream, at which point migration is mechanical. See the fork's README for the full comparison.
 
 ## Modes
 
