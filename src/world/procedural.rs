@@ -855,7 +855,8 @@ impl ProceduralWorld {
 				} else {
 					-(z - coast_n).min(coast_s - z)
 				};
-				let detail = fbm2(wx * 0.05 + 3.1, wz * 0.05 - 2.4, p.seed ^ 0xC3, 3) * 0.10 * smoothstep_f64(-1.0, 2.5, d);
+				let detail = fbm2(wx * 0.05 + 3.1, wz * 0.05 - 2.4, p.seed ^ 0xC3, 3) * 0.10 * smoothstep_f64(-1.0, 2.5, d)
+					+ fbm2(wx * 0.11 + 9.1, wz * 0.11 - 4.2, p.seed ^ 0xBEEF, 2) * 0.15 * smoothstep_f64(-0.5, 2.5, d);
 				let mut elev = lerp(-0.55, 0.34, smoothstep_f64(-2.5, 6.5, d)) + detail;
 				if let Some(islet) = &def.islet {
 					let dist = ((x - islet.x).powi(2) + (z - islet.z).powi(2)).sqrt();
@@ -1082,8 +1083,8 @@ impl ProceduralWorld {
 		let elev = field.0;
 		let tidal = smoothstep_f64(thr - 0.15, thr + 0.12, elev) * (1. - smoothstep_f64(thr + 0.45, thr + 1.05, elev));
 		let n = (fbm2(x * 0.33 + 7.7, z * 0.33 - 3.9, self.params.seed ^ 0xB10E, 2) * 0.5 + 0.5).clamp(0., 1.);
-		let bank = 1. - smoothstep_f64(0.55, 1.9, d_seg);
-		let zone = tidal * (1. - smoothstep_f64(1.3, 2.8, d_seg));
+		let bank = 1. - smoothstep_f64(0.5, 1.5, d_seg);
+		let zone = tidal * (1. - smoothstep_f64(1.2, 2.4, d_seg));
 		bank.max(zone).mul_add(0.55 + 0.45 * n, 0.).clamp(0., 1.) as f32
 	}
 
@@ -1694,6 +1695,20 @@ impl ProceduralWorld {
 	fn raw_relief_level(&mut self, q: i32, r: i32) -> u8 {
 		if let Some(&lvl) = self.raw_relief_levels.get(&(q, r)) {
 			return lvl;
+		}
+		// Reference islet: authored rocky elevation (slope tiers) even
+		// though coastal hexes are never inland-flat.
+		if self.params.layout == WorldLayout::Reference {
+			if let Some(def) = &self.params.reference {
+				if let Some(islet) = &def.islet {
+					let (wx, wz) = hex_center_f64(q, r);
+					let dist = ((wx - islet.x).powi(2) + (wz - islet.z).powi(2)).sqrt();
+					if dist < islet.radius * 0.85 {
+						self.raw_relief_levels.insert((q, r), 2);
+						return 2;
+					}
+				}
+			}
 		}
 		let lvl = if !self.is_inland_flat(q, r) || HEX_DIRS.iter().any(|&(dq, dr)| !self.is_inland_flat(q + dq, r + dr)) {
 			0

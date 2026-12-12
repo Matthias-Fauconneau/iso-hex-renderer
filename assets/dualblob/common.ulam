@@ -417,9 +417,9 @@ fn mangrove_leaf(length: float, half_width: float) -> Surface {
         (
             position: (x: w, y: arch + gutter, z: u * length),
             color: (
-                r: lerp(0.02, 0.055, u),
-                g: lerp(0.075, 0.17, u),
-                b: lerp(0.015, 0.038, u),
+                r: lerp(0.06, 0.13, u),
+                g: lerp(0.10, 0.20, u),
+                b: lerp(0.035, 0.07, u),
             ),
         )
     })

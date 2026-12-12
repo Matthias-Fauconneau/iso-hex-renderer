@@ -185,7 +185,7 @@ fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight:
     }
     let savanna_t = textureSampleLevel(biome_map_tex, proj_linear_sampler, biome_uv, 0.0).r;
     let mud_rgb = albedo_rgb * vec3<f32>(0.72, 0.70, 0.68);
-    let savanna_rgb = albedo_rgb * vec3<f32>(1.12, 1.28, 0.72);
+    let savanna_rgb = albedo_rgb * vec3<f32>(1.02, 1.18, 0.68);
     let biome_rgb = mix(mud_rgb, savanna_rgb, smoothstep(0.15, 0.85, savanna_t));
     var shaded_rgb = mix(albedo_rgb, biome_rgb, clamp(biome_weight, 0.0, 1.0));
     // World-space mud channel (B): tint follows river-network distance,
