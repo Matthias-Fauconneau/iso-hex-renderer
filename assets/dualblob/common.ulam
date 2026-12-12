@@ -411,13 +411,15 @@ fn mangrove_leaf(length: float, half_width: float) -> Surface {
         w = (v - 0.5) * 2.0 * half_width * profile;
         arch = sin(u * pi) * 0.032 - u * u * 0.022;
         gutter = abs(v - 0.5) * 0.014 * profile;
-        // Pale silvery olive-sage grey-green foliage typical of grey mangrove
+        // Deep saturated canopy green (dense delta stands read dark
+        // green from above); silvery undersides would wash out at
+        // canopy scale.
         (
             position: (x: w, y: arch + gutter, z: u * length),
             color: (
-                r: lerp(0.14, 0.28, u),
-                g: lerp(0.24, 0.38, u),
-                b: lerp(0.12, 0.21, u),
+                r: lerp(0.02, 0.055, u),
+                g: lerp(0.075, 0.17, u),
+                b: lerp(0.015, 0.038, u),
             ),
         )
     })

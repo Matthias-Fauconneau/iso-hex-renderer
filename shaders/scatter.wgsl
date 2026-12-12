@@ -184,7 +184,7 @@ fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight:
     }
     let savanna_t = textureSampleLevel(textures[u.biome_map_tex_id], linear_sampler, biome_uv, 0.0).r;
     let mud_rgb = albedo_rgb * vec3<f32>(0.72, 0.70, 0.68);
-    let savanna_rgb = albedo_rgb * vec3<f32>(1.32, 1.20, 0.84);
+    let savanna_rgb = albedo_rgb * vec3<f32>(1.12, 1.28, 0.72);
     let biome_rgb = mix(mud_rgb, savanna_rgb, smoothstep(0.15, 0.85, savanna_t));
     var shaded_rgb = mix(albedo_rgb, biome_rgb, clamp(biome_weight, 0.0, 1.0));
     // World-space mud channel (B): tint follows river-network distance,
@@ -200,9 +200,9 @@ fn shade_projected_texel(p: ProjectedTexel) -> vec3<f32> {
         -p.world_xz.x * u.view_sin_cos.x + p.world_xz.y * u.view_sin_cos.y,
     );
     let biome_weight = textureSampleLevel(textures[tile.biome_mask_id], linear_sampler, p.uv, u.tex_lod).r;
-    // Feature variants (index >= FEATURE_VARIANT_START = 265) keep their baked albedo.
+    // Feature variants (index >= FEATURE_VARIANT_START = 271) keep their baked albedo.
     var base_rgb = p.albedo.rgb;
-    if ((tile.variant_yaw >> 8u) < 265u) {
+    if ((tile.variant_yaw >> 8u) < 271u) {
         base_rgb = apply_biome_shading(base_rgb, unrot_xz, biome_weight);
     }
     var lit_rgb = base_rgb;

@@ -133,7 +133,7 @@ fn discover_tiles(directory: &Path) -> Vec<TileSpec> {
 		}
 	}
 	// Bab-el-Mandeb tiles: states are engine-order edge codes (0=L, 1=K, 2=M, 3=N, 4=W, 5=S).
-	for (bname, states) in [("bab_01", [4, 2, 0, 3, 2, 2]), ("bab_02", [2, 2, 4, 3, 2, 0]), ("bab_03", [4, 2, 2, 3, 2, 2]), ("bab_25", [4, 2, 2, 3, 1, 1]), ("bab_25m", [1, 3, 2, 2, 4, 1]), ("bab_31", [4, 4, 2, 3, 2, 2]), ("bab_04", [2, 2, 2, 2, 2, 2]), ("bab_05", [4, 2, 1, 3, 2, 2]), ("bab_06", [4, 4, 0, 3, 2, 2]), ("bab_23", [2, 2, 4, 3, 2, 1]), ("bab_07", [1, 1, 2, 2, 2, 1]), ("bab_07m", [2, 2, 2, 1, 1, 1]), ("bab_08", [1, 1, 1, 2, 0, 2]), ("bab_09", [0, 0, 2, 2, 2, 0]), ("bab_10", [0, 2, 2, 2, 2, 0]), ("bab_10m", [2, 2, 2, 2, 0, 0]), ("bab_19", [2, 2, 1, 2, 2, 1]), ("bab_19m", [2, 2, 1, 2, 2, 1]), ("bab_27", [2, 0, 2, 2, 0, 0]), ("bab_30", [2, 1, 1, 0, 0, 2]), ("bab_32", [0, 2, 2, 1, 0, 1]), ("bab_11", [4, 2, 0, 4, 2, 2]), ("bab_11m", [2, 4, 0, 2, 4, 2]), ("bab_12", [2, 2, 4, 4, 2, 0]), ("bab_12m", [2, 4, 4, 2, 2, 0]), ("bab_13", [2, 4, 4, 0, 2, 2]), ("bab_14", [4, 2, 2, 3, 2, 2]), ("bab_15", [4, 2, 4, 2, 4, 4]), ("bab_20", [4, 4, 4, 2, 4, 4]), ("bab_20m", [4, 2, 4, 4, 4, 4]), ("bab_22", [0, 2, 5, 4, 2, 0]), ("bab_22m", [2, 4, 5, 2, 0, 0]), ("bab_26", [2, 4, 4, 2, 4, 4]), ("bab_26m", [4, 2, 4, 4, 2, 4]), ("bab_16", [4, 5, 5, 2, 1, 2]), ("bab_16m", [1, 2, 5, 5, 4, 2]), ("bab_17", [2, 5, 5, 2, 0, 2]), ("bab_18", [2, 5, 5, 2, 2, 1]), ("bab_18m", [2, 2, 5, 5, 2, 1]), ("bab_21", [5, 5, 0, 0, 2, 2]), ("bab_21m", [2, 0, 0, 5, 5, 2]), ("bab_24", [4, 5, 5, 4, 2, 2]), ("bab_24m", [2, 4, 5, 5, 4, 2]), ("bab_28", [5, 5, 2, 2, 0, 0]), ("bab_33", [5, 5, 4, 2, 2, 1]), ("bab_33m", [2, 2, 4, 5, 5, 1]), ("bab_34", [5, 2, 0, 5, 2, 0]), ("bab_34m", [2, 5, 0, 2, 5, 0]), ("bab_35", [0, 2, 5, 2, 0, 4]), ("bab_36", [2, 2, 2, 3, 2, 2]), ("bab_37", [2, 2, 2, 4, 2, 2]), ("bab_38", [3, 3, 3, 2, 2, 2]), ("bab_39", [5, 5, 2, 4, 2, 2]), ("bab_40", [5, 5, 2, 4, 2, 5]), ("bab_41", [4, 2, 4, 2, 2, 2]), ("bab_42", [3, 2, 3, 2, 2, 2]), ("bab_43", [2, 2, 5, 2, 2, 2]), ("bab_44", [1, 1, 5, 1, 1, 1]), ("bab_45", [3, 2, 3, 2, 3, 2]), ("bab_46", [2, 2, 5, 5, 5, 2]), ("bab_47", [4, 2, 0, 3, 2, 2]), ("bab_48", [4, 2, 0, 3, 2, 2]), ("bab_49", [4, 2, 2, 3, 2, 2]), ("bab_50", [4, 2, 2, 3, 2, 2]), ("bab_51", [3, 2, 2, 3, 2, 2]), ("bab_52", [3, 2, 2, 3, 2, 2]), ("bab_53", [3, 2, 2, 3, 2, 2]), ("bab_54", [3, 0, 0, 3, 0, 0]), ("bab_55", [3, 0, 0, 3, 0, 0]), ("bab_56", [3, 0, 0, 3, 0, 0]), ("bab_57", [4, 2, 2, 4, 2, 2]), ("bab_58", [4, 2, 2, 4, 2, 2]), ("bab_59", [4, 2, 2, 4, 2, 2]), ("bab_60", [4, 2, 3, 2, 2, 2]), ("bab_61", [4, 3, 2, 2, 2, 2]), ("bab_62", [3, 4, 2, 2, 2, 2]), ("bab_63", [3, 2, 4, 2, 2, 2]), ("bab_64", [3, 2, 4, 2, 3, 2]), ("bab_65", [4, 2, 4, 2, 3, 2]), ("bab_66", [5, 5, 5, 2, 2, 5]), ("bab_67", [1, 1, 1, 1, 1, 1]), ("bab_68", [0, 1, 1, 5, 5, 5]), ("bab_69", [0, 0, 0, 3, 1, 1]), ("bab_70", [0, 5, 5, 5, 1, 1]), ("bab_71", [0, 0, 0, 0, 1, 1]), ("bab_72", [0, 0, 0, 3, 1, 3]), ("bab_73", [0, 3, 1, 3, 1, 3]), ("bab_74", [0, 1, 1, 4, 1, 1]), ("bab_75", [0, 0, 0, 1, 1, 5]), ("bab_76", [0, 0, 0, 0, 0, 3]), ("bab_77", [0, 4, 1, 4, 1, 3]), ("bab_78", [0, 3, 1, 1, 1, 3]), ("bab_79", [0, 0, 0, 0, 1, 3]), ("bab_80", [0, 5, 1, 1, 1, 1]), ("bab_81", [0, 3, 1, 4, 1, 3]), ("bab_82", [0, 0, 5, 1, 1, 1]), ("bab_83", [0, 0, 0, 1, 1, 3]), ("bab_84", [0, 0, 0, 0, 3, 1]), ("bab_85", [0, 0, 0, 5, 1, 1]), ("bab_86", [0, 0, 0, 3, 0, 3]), ("bab_87", [0, 1, 1, 1, 0, 5]), ("bab_88", [0, 1, 1, 1, 1, 5]), ("bab_89", [0, 0, 1, 1, 1, 5]), ("bab_90", [0, 0, 0, 0, 0, 1]), ("bab_91", [0, 1, 1, 3, 1, 1]), ("bab_92", [0, 1, 0, 1, 1, 4]), ("bab_93", [0, 3, 0, 3, 1, 1]), ("bab_94", [0, 3, 0, 3, 1, 3]), ("bab_95", [0, 1, 1, 4, 1, 3]), ("bab_96", [0, 0, 1, 3, 1, 1]), ("bab_97", [0, 3, 0, 3, 0, 3]), ("bab_98", [0, 0, 1, 0, 0, 1]), ("bab_99", [0, 0, 1, 1, 3, 1]), ("bab_100", [0, 0, 0, 1, 0, 1]), ("bab_101", [0, 0, 1, 3, 1, 3]), ("bab_102", [0, 0, 0, 1, 1, 4]), ("bab_103", [0, 1, 1, 3, 1, 3]), ("bab_104", [0, 1, 1, 3, 0, 3]), ("bab_105", [0, 0, 1, 3, 0, 3]), ("bab_106", [0, 3, 1, 4, 1, 1]), ("bab_107", [0, 0, 1, 1, 1, 3]), ("bab_108", [0, 0, 5, 1, 1, 5]), ("bab_109", [0, 0, 3, 1, 3, 1]), ("bab_110", [0, 0, 0, 4, 2, 4]), ("bab_111", [0, 0, 2, 4, 2, 4]), ("bab_112", [0, 4, 2, 4, 2, 2]), ("bab_113", [0, 0, 4, 2, 4, 2]), ("bab_114", [0, 4, 2, 2, 2, 4]), ("bab_115", [0, 2, 2, 4, 2, 4]), ("bab_116", [0, 0, 1, 1, 1, 1]), ("bab_117", [1, 1, 2, 2, 2, 2]), ("bab_118", [0, 0, 0, 1, 1, 1]), ("bab_119", [1, 1, 1, 1, 2, 2]), ("bab_120", [1, 2, 2, 2, 2, 2]), ("bab_121", [1, 1, 2, 2, 2, 5]), ("bab_122", [2, 2, 4, 2, 2, 5]), ("bab_123", [0, 5, 5, 1, 1, 1]), ("bab_124", [1, 1, 1, 5, 5, 5]), ("bab_125", [0, 1, 1, 1, 1, 1]), ("bab_126", [1, 3, 1, 4, 1, 4]), ("bab_127", [1, 5, 5, 2, 2, 2]), ("bab_128", [1, 5, 2, 2, 2, 2]), ("bab_129", [0, 1, 1, 1, 5, 5]), ("bab_130", [0, 0, 5, 5, 1, 1]), ("bab_131", [1, 1, 1, 1, 5, 5]), ("bab_132", [1, 5, 5, 5, 2, 2]), ("bab_133", [1, 2, 2, 2, 5, 5]), ("bab_134", [2, 2, 2, 2, 5, 5]), ("bab_135", [1, 1, 1, 5, 2, 2]), ("bab_136", [1, 1, 2, 2, 5, 5]), ("bab_137", [1, 2, 2, 2, 2, 5]), ("bab_138", [0, 0, 1, 1, 5, 5]), ("bab_139", [1, 1, 5, 5, 2, 2]), ("bab_140", [1, 1, 5, 2, 2, 5]), ("bab_141", [0, 1, 1, 2, 2, 2]), ("bab_142", [1, 1, 5, 2, 2, 2]), ("bab_143", [1, 1, 5, 5, 5, 5]), ("bab_144", [0, 1, 3, 1, 0, 3]), ("bab_145", [0, 0, 3, 1, 1, 3]), ("bab_146", [1, 2, 2, 5, 5, 5]), ("bab_147", [1, 1, 3, 1, 1, 3]), ("bab_148", [0, 0, 1, 2, 2, 2]), ("bab_149", [1, 1, 3, 1, 1, 4]), ("bab_150", [0, 2, 2, 2, 1, 1]), ("bab_151", [0, 0, 0, 2, 2, 1]), ("bab_152", [0, 2, 2, 2, 2, 1]), ("bab_153", [1, 1, 1, 2, 2, 5]), ("bab_154", [1, 3, 1, 3, 1, 4]), ("bab_155", [1, 1, 1, 2, 5, 5]), ("bab_156", [1, 1, 2, 2, 1, 2]), ("bab_157", [1, 1, 2, 1, 2, 2]), ("bab_158", [0, 1, 2, 2, 2, 2]), ("bab_159", [1, 2, 2, 2, 1, 5]), ("bab_160", [0, 1, 0, 1, 1, 1]), ("bab_161", [0, 0, 2, 2, 2, 1]), ("bab_162", [0, 1, 0, 2, 1, 1]), ("bab_163", [0, 1, 1, 1, 2, 2]), ("bab_164", [1, 2, 2, 5, 2, 2])] {
+	for (bname, states) in [("bab_01", [4, 2, 0, 3, 2, 2]), ("bab_02", [2, 2, 4, 3, 2, 0]), ("bab_03", [4, 2, 2, 3, 2, 2]), ("bab_25", [4, 2, 2, 3, 1, 1]), ("bab_25m", [1, 3, 2, 2, 4, 1]), ("bab_31", [4, 4, 2, 3, 2, 2]), ("bab_04", [2, 2, 2, 2, 2, 2]), ("bab_05", [4, 2, 1, 3, 2, 2]), ("bab_06", [4, 4, 0, 3, 2, 2]), ("bab_23", [2, 2, 4, 3, 2, 1]), ("bab_07", [1, 1, 2, 2, 2, 1]), ("bab_07m", [2, 2, 2, 1, 1, 1]), ("bab_08", [1, 1, 1, 2, 0, 2]), ("bab_09", [0, 0, 2, 2, 2, 0]), ("bab_10", [0, 2, 2, 2, 2, 0]), ("bab_10m", [2, 2, 2, 2, 0, 0]), ("bab_19", [2, 2, 1, 2, 2, 1]), ("bab_19m", [2, 2, 1, 2, 2, 1]), ("bab_27", [2, 0, 2, 2, 0, 0]), ("bab_30", [2, 1, 1, 0, 0, 2]), ("bab_32", [0, 2, 2, 1, 0, 1]), ("bab_11", [4, 2, 0, 4, 2, 2]), ("bab_11m", [2, 4, 0, 2, 4, 2]), ("bab_12", [2, 2, 4, 4, 2, 0]), ("bab_12m", [2, 4, 4, 2, 2, 0]), ("bab_13", [2, 4, 4, 0, 2, 2]), ("bab_14", [4, 2, 2, 3, 2, 2]), ("bab_15", [4, 2, 4, 2, 4, 4]), ("bab_20", [4, 4, 4, 2, 4, 4]), ("bab_20m", [4, 2, 4, 4, 4, 4]), ("bab_22", [0, 2, 5, 4, 2, 0]), ("bab_22m", [2, 4, 5, 2, 0, 0]), ("bab_26", [2, 4, 4, 2, 4, 4]), ("bab_26m", [4, 2, 4, 4, 2, 4]), ("bab_16", [4, 5, 5, 2, 1, 2]), ("bab_16m", [1, 2, 5, 5, 4, 2]), ("bab_17", [2, 5, 5, 2, 0, 2]), ("bab_18", [2, 5, 5, 2, 2, 1]), ("bab_18m", [2, 2, 5, 5, 2, 1]), ("bab_21", [5, 5, 0, 0, 2, 2]), ("bab_21m", [2, 0, 0, 5, 5, 2]), ("bab_24", [4, 5, 5, 4, 2, 2]), ("bab_24m", [2, 4, 5, 5, 4, 2]), ("bab_28", [5, 5, 2, 2, 0, 0]), ("bab_33", [5, 5, 4, 2, 2, 1]), ("bab_33m", [2, 2, 4, 5, 5, 1]), ("bab_34", [5, 2, 0, 5, 2, 0]), ("bab_34m", [2, 5, 0, 2, 5, 0]), ("bab_35", [0, 2, 5, 2, 0, 4]), ("bab_36", [2, 2, 2, 3, 2, 2]), ("bab_37", [2, 2, 2, 4, 2, 2]), ("bab_38", [3, 3, 3, 2, 2, 2]), ("bab_39", [5, 5, 2, 4, 2, 2]), ("bab_40", [5, 5, 2, 4, 2, 5]), ("bab_41", [4, 2, 4, 2, 2, 2]), ("bab_42", [3, 2, 3, 2, 2, 2]), ("bab_43", [2, 2, 5, 2, 2, 2]), ("bab_44", [1, 1, 5, 1, 1, 1]), ("bab_45", [3, 2, 3, 2, 3, 2]), ("bab_46", [2, 2, 5, 5, 5, 2]), ("bab_47", [4, 2, 0, 3, 2, 2]), ("bab_48", [4, 2, 0, 3, 2, 2]), ("bab_49", [4, 2, 2, 3, 2, 2]), ("bab_50", [4, 2, 2, 3, 2, 2]), ("bab_51", [3, 2, 2, 3, 2, 2]), ("bab_52", [3, 2, 2, 3, 2, 2]), ("bab_53", [3, 2, 2, 3, 2, 2]), ("bab_54", [3, 0, 0, 3, 0, 0]), ("bab_55", [3, 0, 0, 3, 0, 0]), ("bab_56", [3, 0, 0, 3, 0, 0]), ("bab_57", [4, 2, 2, 4, 2, 2]), ("bab_58", [4, 2, 2, 4, 2, 2]), ("bab_59", [4, 2, 2, 4, 2, 2]), ("bab_60", [4, 2, 3, 2, 2, 2]), ("bab_61", [4, 3, 2, 2, 2, 2]), ("bab_62", [3, 4, 2, 2, 2, 2]), ("bab_63", [3, 2, 4, 2, 2, 2]), ("bab_64", [3, 2, 4, 2, 3, 2]), ("bab_65", [4, 2, 4, 2, 3, 2]), ("bab_66", [5, 5, 5, 2, 2, 5]), ("bab_67", [1, 1, 1, 1, 1, 1]), ("bab_68", [0, 1, 1, 5, 5, 5]), ("bab_69", [0, 0, 0, 3, 1, 1]), ("bab_70", [0, 5, 5, 5, 1, 1]), ("bab_71", [0, 0, 0, 0, 1, 1]), ("bab_72", [0, 0, 0, 3, 1, 3]), ("bab_73", [0, 3, 1, 3, 1, 3]), ("bab_74", [0, 1, 1, 4, 1, 1]), ("bab_75", [0, 0, 0, 1, 1, 5]), ("bab_76", [0, 0, 0, 0, 0, 3]), ("bab_77", [0, 4, 1, 4, 1, 3]), ("bab_78", [0, 3, 1, 1, 1, 3]), ("bab_79", [0, 0, 0, 0, 1, 3]), ("bab_80", [0, 5, 1, 1, 1, 1]), ("bab_81", [0, 3, 1, 4, 1, 3]), ("bab_82", [0, 0, 5, 1, 1, 1]), ("bab_83", [0, 0, 0, 1, 1, 3]), ("bab_84", [0, 0, 0, 0, 3, 1]), ("bab_85", [0, 0, 0, 5, 1, 1]), ("bab_86", [0, 0, 0, 3, 0, 3]), ("bab_87", [0, 1, 1, 1, 0, 5]), ("bab_88", [0, 1, 1, 1, 1, 5]), ("bab_89", [0, 0, 1, 1, 1, 5]), ("bab_90", [0, 0, 0, 0, 0, 1]), ("bab_91", [0, 1, 1, 3, 1, 1]), ("bab_92", [0, 1, 0, 1, 1, 4]), ("bab_93", [0, 3, 0, 3, 1, 1]), ("bab_94", [0, 3, 0, 3, 1, 3]), ("bab_95", [0, 1, 1, 4, 1, 3]), ("bab_96", [0, 0, 1, 3, 1, 1]), ("bab_97", [0, 3, 0, 3, 0, 3]), ("bab_98", [0, 0, 1, 0, 0, 1]), ("bab_99", [0, 0, 1, 1, 3, 1]), ("bab_100", [0, 0, 0, 1, 0, 1]), ("bab_101", [0, 0, 1, 3, 1, 3]), ("bab_102", [0, 0, 0, 1, 1, 4]), ("bab_103", [0, 1, 1, 3, 1, 3]), ("bab_104", [0, 1, 1, 3, 0, 3]), ("bab_105", [0, 0, 1, 3, 0, 3]), ("bab_106", [0, 3, 1, 4, 1, 1]), ("bab_107", [0, 0, 1, 1, 1, 3]), ("bab_108", [0, 0, 5, 1, 1, 5]), ("bab_109", [0, 0, 3, 1, 3, 1]), ("bab_110", [0, 0, 0, 4, 2, 4]), ("bab_111", [0, 0, 2, 4, 2, 4]), ("bab_112", [0, 4, 2, 4, 2, 2]), ("bab_113", [0, 0, 4, 2, 4, 2]), ("bab_114", [0, 4, 2, 2, 2, 4]), ("bab_115", [0, 2, 2, 4, 2, 4]), ("bab_116", [0, 0, 1, 1, 1, 1]), ("bab_117", [1, 1, 2, 2, 2, 2]), ("bab_118", [0, 0, 0, 1, 1, 1]), ("bab_119", [1, 1, 1, 1, 2, 2]), ("bab_120", [1, 2, 2, 2, 2, 2]), ("bab_121", [1, 1, 2, 2, 2, 5]), ("bab_122", [2, 2, 4, 2, 2, 5]), ("bab_123", [0, 5, 5, 1, 1, 1]), ("bab_124", [1, 1, 1, 5, 5, 5]), ("bab_125", [0, 1, 1, 1, 1, 1]), ("bab_126", [1, 3, 1, 4, 1, 4]), ("bab_127", [1, 5, 5, 2, 2, 2]), ("bab_128", [1, 5, 2, 2, 2, 2]), ("bab_129", [0, 1, 1, 1, 5, 5]), ("bab_130", [0, 0, 5, 5, 1, 1]), ("bab_131", [1, 1, 1, 1, 5, 5]), ("bab_132", [1, 5, 5, 5, 2, 2]), ("bab_133", [1, 2, 2, 2, 5, 5]), ("bab_134", [2, 2, 2, 2, 5, 5]), ("bab_135", [1, 1, 1, 5, 2, 2]), ("bab_136", [1, 1, 2, 2, 5, 5]), ("bab_137", [1, 2, 2, 2, 2, 5]), ("bab_138", [0, 0, 1, 1, 5, 5]), ("bab_139", [1, 1, 5, 5, 2, 2]), ("bab_140", [1, 1, 5, 2, 2, 5]), ("bab_141", [0, 1, 1, 2, 2, 2]), ("bab_142", [1, 1, 5, 2, 2, 2]), ("bab_143", [1, 1, 5, 5, 5, 5]), ("bab_144", [0, 1, 3, 1, 0, 3]), ("bab_145", [0, 0, 3, 1, 1, 3]), ("bab_146", [1, 2, 2, 5, 5, 5]), ("bab_147", [1, 1, 3, 1, 1, 3]), ("bab_148", [0, 0, 1, 2, 2, 2]), ("bab_149", [1, 1, 3, 1, 1, 4]), ("bab_150", [0, 2, 2, 2, 1, 1]), ("bab_151", [0, 0, 0, 2, 2, 1]), ("bab_152", [0, 2, 2, 2, 2, 1]), ("bab_153", [1, 1, 1, 2, 2, 5]), ("bab_154", [1, 3, 1, 3, 1, 4]), ("bab_155", [1, 1, 1, 2, 5, 5]), ("bab_156", [1, 1, 2, 2, 1, 2]), ("bab_157", [1, 1, 2, 1, 2, 2]), ("bab_158", [0, 1, 2, 2, 2, 2]), ("bab_159", [1, 2, 2, 2, 1, 5]), ("bab_160", [0, 1, 0, 1, 1, 1]), ("bab_161", [0, 0, 2, 2, 2, 1]), ("bab_162", [0, 1, 0, 2, 1, 1]), ("bab_163", [0, 1, 1, 1, 2, 2]), ("bab_164", [1, 2, 2, 5, 2, 2]), ("bab_165", [0, 0, 0, 0, 3, 3]), ("bab_166", [0, 0, 3, 1, 0, 3]), ("bab_167", [2, 2, 2, 2, 4, 4]), ("bab_168", [1, 1, 3, 4, 1, 3]), ("bab_169", [1, 4, 2, 4, 2, 3]), ("bab_170", [2, 2, 4, 2, 5, 5])] {
 		let bpath = directory.join(format!("{bname}.glb"));
 		if bpath.is_file() {
 			let mut mask = 0u8;
@@ -934,17 +934,17 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 	let tile_paths: std::collections::HashMap<String, PathBuf> = specs.iter().map(|s| (s.path.file_name().and_then(|st| st.to_str()).unwrap_or("").to_string(), s.path.clone())).collect();
 	let mut land_profiles: Vec<(String, usize, Vec<f64>)> = Vec::new();
 	let mut nick_land_profiles: Vec<(String, usize, (bool, bool), Vec<f64>)> = Vec::new();
-	let mut river_profiles: Vec<(String, usize, u16, Vec<f64>)> = Vec::new();
+	let mut river_profiles: Vec<(String, usize, u32, Vec<f64>)> = Vec::new();
 	let mut coast_checks: Vec<(String, usize, u8, Vec<f64>)> = Vec::new();
-	let mut river_water_spans: Vec<(String, usize, u16, f64, f64)> = Vec::new();
+	let mut river_water_spans: Vec<(String, usize, u32, f64, f64)> = Vec::new();
 	let mut water_ys: Vec<f64> = Vec::new();
-	let mut river_water_ys: Vec<(u16, f64)> = Vec::new();
+	let mut river_water_ys: Vec<(u32, f64)> = Vec::new();
 	let mut water_edges = 0usize;
 	let mut skirt_checks: Vec<(String, Vec<[f64; 3]>)> = Vec::new();
 	let mut land_edge_colors: Vec<(String, usize, Vec<[f32; 3]>)> = Vec::new();
 	let mut nick_land_edge_colors: Vec<(String, usize, (bool, bool, bool), Vec<[f32; 3]>)> = Vec::new();
-	let mut river_ground_colors: Vec<(String, usize, u16, Vec<[f32; 3]>)> = Vec::new();
-	let mut river_water_colors: Vec<(String, usize, u16, Vec<[f32; 3]>)> = Vec::new();
+	let mut river_ground_colors: Vec<(String, usize, u32, Vec<[f32; 3]>)> = Vec::new();
+	let mut river_water_colors: Vec<(String, usize, u32, Vec<[f32; 3]>)> = Vec::new();
 	let mut coast_ground_colors: Vec<(String, usize, u8, Vec<[f32; 3]>)> = Vec::new();
 	let mut coast_water_colors: Vec<(String, usize, u8, Vec<[f32; 3]>)> = Vec::new();
 	let mut land_biome_profiles: Vec<(String, usize, Vec<f32>)> = Vec::new();
@@ -955,9 +955,9 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 	let mut nick_interior_colors: Vec<(String, usize, (bool, bool), usize, Vec<[f32; 3]>)> = Vec::new();
 	let mut nick_interior_biome: Vec<(String, usize, (bool, bool), usize, Vec<f32>)> = Vec::new();
 	let mut nick_interior_heights: Vec<(String, usize, (bool, bool), usize, Vec<f64>)> = Vec::new();
-	let mut river_biome_profiles: Vec<(String, usize, u16, Vec<f32>)> = Vec::new();
+	let mut river_biome_profiles: Vec<(String, usize, u32, Vec<f32>)> = Vec::new();
 	let mut coast_biome_profiles: Vec<(String, usize, u8, Vec<f32>)> = Vec::new();
-	let mut river_interior: Vec<(String, usize, u16, usize, Vec<f64>)> = Vec::new();
+	let mut river_interior: Vec<(String, usize, u32, usize, Vec<f64>)> = Vec::new();
 	let mut coast_interior: Vec<(String, usize, u8, usize, Vec<f64>)> = Vec::new();
 	// Water-plane fan edge endpoint heights (Bab tiles, GLB extras):
 	// (name, edge, group key, [corner e-1 height, corner e height]).
@@ -1177,9 +1177,12 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 						let same = spec.states[ch[0]] == spec.states[ch[1]];
 						if straight { if same { 0 } else { 1 } } else if same { 2 } else { 3 }
 					} else {
-						4
+						// Not a pair channel: distinguish adjacent-channel
+						// geometry (interior profiles near this edge depend on it).
+						let has_ch = |ee: usize| spec.states[ee] == 3 || spec.states[ee] == 4;
+						40 + (has_ch((e + 5) % 6) as u32) + 2 * (has_ch((e + 1) % 6) as u32) + 4 * (has_ch((e + 4) % 6) as u32) + 8 * (has_ch((e + 2) % 6) as u32)
 					};
-					spec.states[e] as u32 * 1000 + pairkind * 100 + prev_s + next_s
+					spec.states[e] as u32 * 10_000 + pairkind * 100 + prev_s + next_s
 				} else if spec.states[e] == 5 {
 					let prev_w = ((spec.vert_mask >> ((e + 5) % 6)) & 1) as u32;
 					let next_w = ((spec.vert_mask >> e) & 1) as u32;
@@ -1233,17 +1236,20 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 					errors.push(format!("{name} edge {e}: unexpected receiver_water on land edge"));
 				}
 			} else if is_river {
-				let river_kind: u16 = if matches!(spec.family, Family::Bab) {
-					let prev_s: u16 = if spec.states[(e + 5) % 6] == 5 { 2 } else { 0 };
-					let next_s: u16 = if spec.states[(e + 1) % 6] == 5 { 1 } else { 0 };
+				let river_kind: u32 = if matches!(spec.family, Family::Bab) {
+					let prev_s: u32 = if spec.states[(e + 5) % 6] == 5 { 2 } else { 0 };
+					let next_s: u32 = if spec.states[(e + 1) % 6] == 5 { 1 } else { 0 };
 					let ch: Vec<usize> = (0..6).filter(|&ee| spec.states[ee] == 3 || spec.states[ee] == 4).collect();
-					let pairkind: u16 = if ch.len() == 2 {
+					let pairkind: u32 = if ch.len() == 2 {
 						let straight = ch[1] == (ch[0] + 3) % 6;
 						let same = spec.states[ch[0]] == spec.states[ch[1]];
 						if straight { if same { 0 } else { 1 } } else if same { 2 } else { 3 }
-					} else { 4 };
-					spec.states[e] as u16 * 1000 + pairkind * 100 + prev_s + next_s
-				} else { 1600 };
+					} else {
+						let has_ch = |ee: usize| spec.states[ee] == 3 || spec.states[ee] == 4;
+						40 + (has_ch((e + 5) % 6) as u32) + 2 * (has_ch((e + 1) % 6) as u32) + 4 * (has_ch((e + 4) % 6) as u32) + 8 * (has_ch((e + 2) % 6) as u32)
+					};
+					spec.states[e] as u32 * 100_000 + pairkind * 1000 + prev_s + next_s
+				} else { 160_000 };
 				river_profiles.push((name.clone(), e, river_kind, g_vals));
 				river_ground_colors.push((name.clone(), e, river_kind, sample_edge_color_profile(&mesh.ground_verts, e, PROFILE_BINS)));
 				river_biome_profiles.push((name.clone(), e, river_kind, sample_biome_profile(&mesh.ground_biome_verts, e, PROFILE_BINS)));
@@ -1354,8 +1360,8 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 		let min_rw = river_water_ys.iter().map(|(_, y)| *y).fold(f64::INFINITY, f64::min);
 		let max_rw = river_water_ys.iter().map(|(_, y)| *y).fold(f64::NEG_INFINITY, f64::max);
 		mean_river_water_y = Some(0.5 * (max_rw + min_rw));
-		for kind in [300u16, 400u16] {
-			let ys: Vec<f64> = river_water_ys.iter().filter(|(k, _)| *k / 100 == kind / 100).map(|(_, y)| *y).collect();
+		for kind in [300_000u32, 400_000u32] {
+			let ys: Vec<f64> = river_water_ys.iter().filter(|(k, _)| *k / 100_000 == kind / 100_000).map(|(_, y)| *y).collect();
 			if !ys.is_empty() {
 				let lo = ys.iter().copied().fold(f64::INFINITY, f64::min);
 				let hi = ys.iter().copied().fold(f64::NEG_INFINITY, f64::max);
@@ -1486,14 +1492,14 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 	// Tol 0.045 (was 0.03): level-set mud/fringe/wet transitions stacked
 	// at bins 2-3 amplify baked-texel phase differences between tiles
 	// (identical formulas at matched heights); gross seams still >> tol.
-		let mut kinds: Vec<u16> = river_ground_colors.iter().map(|(_, _, k, _)| *k).collect();
+		let mut kinds: Vec<u32> = river_ground_colors.iter().map(|(_, _, k, _)| *k).collect();
 	kinds.sort_unstable();
 	kinds.dedup();
 	for kind in kinds {
 		// N (narrow wadi) and W (estuary) channels have distinct canonical profiles.
 		let g: Vec<(String, usize, Vec<[f32; 3]>)> = river_ground_colors.iter().filter(|(_, _, k, _)| *k == kind).map(|(n, e, _, p)| (n.clone(), *e, p.clone())).collect();
 		let label = format!("river ground (kind {kind})");
-		let symmetric = ((kind % 1000) / 100) < 2 && (kind % 4 == 0 || kind % 4 == 3);
+		let symmetric = ((kind / 1000) % 100) < 2 && (kind % 4 == 0 || kind % 4 == 3);
 		check_edge_color_profiles(&g, &label, 0.045, symmetric, 2, &mut errors, &mut mismatches);
 		let w: Vec<(String, usize, Vec<[f32; 3]>)> = river_water_colors.iter().filter(|(_, _, k, _)| *k == kind).map(|(n, e, _, p)| (n.clone(), *e, p.clone())).collect();
 		let wlabel = format!("river water (kind {kind})");
@@ -1536,13 +1542,13 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 		}
 	}
 	check_biome_profiles(&land_biome_profiles, "land rim", 0.06, false, 0, &mut errors, &mut mismatches);
-		let mut kinds: Vec<u16> = river_biome_profiles.iter().map(|(_, _, k, _)| *k).collect();
+		let mut kinds: Vec<u32> = river_biome_profiles.iter().map(|(_, _, k, _)| *k).collect();
 	kinds.sort_unstable();
 	kinds.dedup();
 	for kind in kinds {
 		let g: Vec<(String, usize, Vec<f32>)> = river_biome_profiles.iter().filter(|(_, _, k, _)| *k == kind).map(|(n, e, _, p)| (n.clone(), *e, p.clone())).collect();
 		let label = format!("river ground (kind {kind})");
-		let symmetric = ((kind % 1000) / 100) < 2 && (kind % 4 == 0 || kind % 4 == 3);
+		let symmetric = ((kind / 1000) % 100) < 2 && (kind % 4 == 0 || kind % 4 == 3);
 		check_biome_profiles(&g, &label, 0.15, symmetric, 0, &mut errors, &mut mismatches);
 	}
 	// Coast biome profiles are grouped by corner mask (same canonical
@@ -1583,7 +1589,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 	// Near-edge interior height profiles (slope continuity into the tile):
 	// canonical within the rim zone by contract, so profiles at 0.15/0.3m
 	// depth must match the reversed canonical profile; looser at 0.6m.
-		let mut kinds: Vec<u16> = river_interior.iter().map(|(_, _, k, _, _)| *k).collect();
+		let mut kinds: Vec<u32> = river_interior.iter().map(|(_, _, k, _, _)| *k).collect();
 	kinds.sort_unstable();
 	kinds.dedup();
 	for kind in kinds {
@@ -1754,7 +1760,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 	}
 
 	let mut max_river_diff = 0f64;
-		let mut kinds: Vec<u16> = river_profiles.iter().map(|(_, _, k, _)| *k).collect();
+		let mut kinds: Vec<u32> = river_profiles.iter().map(|(_, _, k, _)| *k).collect();
 	kinds.sort_unstable();
 	kinds.dedup();
 	for kind in kinds {
@@ -1763,7 +1769,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 				if *k != kind {
 					continue;
 				}
-				let symmetric = ((kind % 1000) / 100) < 2 && (kind % 4 == 0 || kind % 4 == 3);
+				let symmetric = ((kind / 1000) % 100) < 2 && (kind % 4 == 0 || kind % 4 == 3);
 				let diff = if symmetric {
 					vals.iter().zip(ref_river.iter().rev()).map(|(a, b)| (a - b).abs()).fold(0f64, f64::max)
 				} else {
@@ -1796,7 +1802,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 		}
 	}
 
-		let mut kinds: Vec<u16> = river_water_spans.iter().map(|(_, _, k, _, _)| *k).collect();
+		let mut kinds: Vec<u32> = river_water_spans.iter().map(|(_, _, k, _, _)| *k).collect();
 	kinds.sort_unstable();
 	kinds.dedup();
 	for kind in kinds {
@@ -1805,7 +1811,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 				if *k != kind {
 					continue;
 				}
-				let symmetric = ((kind % 1000) / 100) < 2 && (kind % 4 == 0 || kind % 4 == 3);
+				let symmetric = ((kind / 1000) % 100) < 2 && (kind % 4 == 0 || kind % 4 == 3);
 				let (exp_min, exp_max) = if symmetric { (-ref_tmax, -ref_tmin) } else { (*ref_tmin, *ref_tmax) };
 				let d_min = (tmin - exp_min).abs();
 				let d_max = (tmax - exp_max).abs();
@@ -1856,7 +1862,7 @@ pub fn assert_directory_seamless(directory: &Path, land_tol: f64, river_tol: f64
 		let first_of = |key: u32| fan_edges.iter().find(|(_, _, k, _)| *k == key);
 		for &key in &keys {
 			let Some((ref_name, ref_e, _, ref_ep)) = first_of(key) else { continue };
-			let symmetric = key < 100_000 && ((key % 1000) / 100) < 2 && (key % 4 == 0 || key % 4 == 3);
+			let symmetric = key < 100_000 && ((key / 100) % 100) < 2 && (key % 4 == 0 || key % 4 == 3);
 			for (name, e, k, ep) in &fan_edges {
 				if *k != key {
 					continue;

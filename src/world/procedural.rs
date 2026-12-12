@@ -32,6 +32,71 @@ pub enum WorldLayout {
 	#[default]
 	Strait,
 	Archipelago,
+	Reference,
+}
+
+/// Hand-authored geography for the Reference benchmark world (see
+/// `worlds/reference.json`). Runtime-loaded from the params file so the
+/// geography can be tuned without recompiling. Tile derivation, biome
+/// fields and spawning all derive from these fields/graphs — nothing
+/// is hand-placed per tile.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReferenceWorldDef {
+	/// Strait centreline: `zc(x) = strait_center_z + strait_slope*x + strait_curve*sin(x*0.04)`.
+	pub strait_center_z: f64,
+	pub strait_slope: f64,
+	pub strait_curve: f64,
+	pub half_width: f64,
+	/// Delta lobe on the north coast: gaussian bulge of the north
+	/// shoreline toward the strait (+z) at `delta_center_x`.
+	pub delta_center_x: f64,
+	pub delta_width: f64,
+	pub delta_protrusion: f64,
+	pub islet: Option<ReferenceIslet>,
+	/// Designed river polylines in world coords ([x, z]), authored
+	/// inland -> offshore. Shared points form junctions/distributaries.
+	pub rivers: Vec<ReferenceRiver>,
+	/// Benchmark camera (informational; CLI flags win): yaw 180 looks
+	/// south from the north (Arabia) shore.
+	pub camera_yaw_deg: f64,
+	pub camera_pan_world: [f64; 2],
+	pub camera_zoom: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReferenceIslet {
+	pub x: f64,
+	pub z: f64,
+	pub radius: f64,
+	pub height: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReferenceRiver {
+	pub name: String,
+	pub points: Vec<[f64; 2]>,
+}
+
+impl Default for ReferenceWorldDef {
+	fn default() -> Self {
+		Self {
+			strait_center_z: 0.0,
+			strait_slope: 0.06,
+			strait_curve: 1.2,
+			half_width: 9.0,
+			delta_center_x: 0.0,
+			delta_width: 7.0,
+			delta_protrusion: 5.0,
+			islet: None,
+			rivers: Vec::new(),
+			camera_yaw_deg: 180.0,
+			camera_pan_world: [0.0, -6.0],
+			camera_zoom: 1.0,
+		}
+	}
 }
 
 /// User-editable parameters controlling procedural terrain, channels, and tree densities.
@@ -60,6 +125,8 @@ pub struct ProceduralParams {
 	pub mangrove_micro_scale: f64,
 	pub mangrove_min_height: f64,
 	pub mangrove_max_height: f64,
+	/// Hand-authored geography when `layout == Reference` (see `ReferenceWorldDef`).
+	pub reference: Option<ReferenceWorldDef>,
 }
 
 impl Default for ProceduralParams {
@@ -80,13 +147,14 @@ impl Default for ProceduralParams {
 			acacia_density: 0.72,
 			acacia_broad_scale: 0.10,
 			acacia_clump_scale: 0.34,
-			mangrove_min_dist: 0.30,
+			mangrove_min_dist: 0.20,
 			mangrove_density_min: 0.30,
 			mangrove_density_max: 0.82,
 			mangrove_macro_scale: 0.24,
 			mangrove_micro_scale: 0.55,
 			mangrove_min_height: -0.18,
 			mangrove_max_height: 0.24,
+			reference: None,
 		}
 	}
 }
@@ -671,8 +739,6 @@ pub struct ProceduralWorld {
 	mud_segments: Vec<(f64, f64, f64, f64)>,
 	/// Hexes whose bab archetype was fallback-resolved (see BAB-FALLBACK warnings).
 	fallback_hexes: HashSet<(i32, i32)>,
-	/// Mudzone/estuary/mouth hex centres for the broad mudflat factor.
-	mud_centres: Vec<(f64, f64)>,
 	mud_epoch: u64,
 }
 
@@ -699,7 +765,6 @@ impl ProceduralWorld {
 			biome_cache: RefCell::new(Default::default()),
 			mud_segments: Vec::new(),
 			fallback_hexes: HashSet::new(),
-			mud_centres: Vec::new(),
 			mud_epoch: 0,
 		}
 	}
@@ -773,6 +838,50 @@ impl ProceduralWorld {
 		let base_elev = fbm2(wx * p.water_elev_scale + 3.1, wz * p.water_elev_scale - 2.4, p.seed ^ 0xC3, 3);
 
 		match p.layout {
+			WorldLayout::Reference => {
+				// Hand-authored geography from the runtime definition:
+				// analytic coasts + delta lobe + islet bump, small fbm
+				// detail inland. Rivers contribute chan_factor only;
+				// actual channel tiles come from the designed graph.
+				let def = p.reference.as_ref().expect("reference layout requires reference definition in params");
+				let zc = def.strait_center_z + def.strait_slope * x + def.strait_curve * (x * 0.04).sin();
+				let delta_bulge = def.delta_protrusion * (-(((x - def.delta_center_x) / def.delta_width).powi(2))).exp();
+				let coast_n = zc - def.half_width + delta_bulge;
+				let coast_s = zc + def.half_width;
+				let d = if z < coast_n {
+					coast_n - z
+				} else if z > coast_s {
+					z - coast_s
+				} else {
+					-(z - coast_n).min(coast_s - z)
+				};
+				let detail = fbm2(wx * 0.05 + 3.1, wz * 0.05 - 2.4, p.seed ^ 0xC3, 3) * 0.10 * smoothstep_f64(-1.0, 2.5, d);
+				let mut elev = lerp(-0.55, 0.34, smoothstep_f64(-2.5, 6.5, d)) + detail;
+				if let Some(islet) = &def.islet {
+					let dist = ((x - islet.x).powi(2) + (z - islet.z).powi(2)).sqrt();
+					elev += islet.height * (1. - smoothstep_f64(islet.radius * 0.55, islet.radius * 1.05, dist));
+				}
+				let mut d2min = f64::INFINITY;
+				for river in &def.rivers {
+					for w in river.points.windows(2) {
+						let (ax, az) = (w[0][0], w[0][1]);
+						let (bx, bz) = (w[1][0], w[1][1]);
+						let abx = bx - ax;
+						let abz = bz - az;
+						let len2 = abx * abx + abz * abz;
+						let tt = if len2 > 1e-9 { (((x - ax) * abx + (z - az) * abz) / len2).clamp(0., 1.) } else { 0. };
+						let dx = x - (ax + abx * tt);
+						let dz = z - (az + abz * tt);
+						d2min = d2min.min(dx * dx + dz * dz);
+					}
+				}
+				// Fade chan influence into deep water so shelf tint
+				// along drowned channel extensions dissolves offshore
+				// instead of ending in rectangles at polyline ends.
+				let deep_fade = 1. - smoothstep_f64(p.water_elev_threshold - 0.45, p.water_elev_threshold - 0.15, elev);
+				let chan_factor = ((d2min.sqrt() / 1.15).clamp(0., 1.)).max(deep_fade);
+				(elev, chan_factor)
+			},
 			WorldLayout::Archipelago => {
 				let c1 = fbm2(wx * p.channel1_scale + 0.4, wz * p.channel1_scale - 0.8, p.seed ^ 0xD4, 2).abs();
 				let c2 = fbm2(wx * p.channel2_scale - 17.2, wz * p.channel2_scale + 9.6, p.seed ^ 0xE5, 2).abs();
@@ -946,15 +1055,16 @@ impl ProceduralWorld {
 		elev_shelf.max(chan_shelf).clamp(0., 1.) as f32
 	}
 
-	/// World-space mud mask in `[0, 1]`: the whole mangrove system is
-	/// muddy — channel beds and banks along every river reach plus the
-	/// mudzone/estuary/mouth mudflats, with a noise breakup. No
-	/// elevation gate (the water-field elevation is unrelated to carved
-	/// channel banks, so gating on it zeroed mud along inland reaches
-	/// entirely). Salt/mud *geometry* still comes from the tiles; this
-	/// channel only tints, following curves tiles cannot.
-	fn mud_factor_from_field(&self, x: f64, z: f64, _field: (f64, f64)) -> f32 {
-		if self.mud_segments.is_empty() && self.mud_centres.is_empty() {
+	/// World-space mud mask in `[0, 1]` derived from the same sources
+	/// as tile placement: the river graph (centerline segments — beds
+	/// and banks along every reach) and the water field (intertidal
+	/// elevation band around the threshold, for delta mudflats).
+	/// No per-hex centres: both terms are continuous fields, so mud
+	/// contours follow terrain/network geometry, not tile boundaries.
+	/// Salt/mud *geometry* still comes from the tiles; this channel
+	/// only tints.
+	fn mud_factor_from_field(&self, x: f64, z: f64, field: (f64, f64)) -> f32 {
+		if self.mud_segments.is_empty() {
 			return 0.;
 		}
 		let mut d2min = f64::INFINITY;
@@ -968,16 +1078,12 @@ impl ProceduralWorld {
 			d2min = d2min.min(dx * dx + dz * dz);
 		}
 		let d_seg = d2min.sqrt();
-		let mut d2zone = f64::INFINITY;
-		for &(cx, cz) in &self.mud_centres {
-			let dx = x - cx;
-			let dz = z - cz;
-			d2zone = d2zone.min(dx * dx + dz * dz);
-		}
-		let d_zone = d2zone.sqrt();
+		let thr = self.params.water_elev_threshold;
+		let elev = field.0;
+		let tidal = smoothstep_f64(thr - 0.15, thr + 0.12, elev) * (1. - smoothstep_f64(thr + 0.45, thr + 1.05, elev));
 		let n = (fbm2(x * 0.33 + 7.7, z * 0.33 - 3.9, self.params.seed ^ 0xB10E, 2) * 0.5 + 0.5).clamp(0., 1.);
 		let bank = 1. - smoothstep_f64(0.55, 1.9, d_seg);
-		let zone = 1. - smoothstep_f64(1.15, 2.35, d_zone);
+		let zone = tidal * (1. - smoothstep_f64(1.3, 2.8, d_seg));
 		bank.max(zone).mul_add(0.55 + 0.45 * n, 0.).clamp(0., 1.) as f32
 	}
 
@@ -1019,22 +1125,6 @@ impl ProceduralWorld {
 				}
 			}
 		}
-		// Mudflat areas: estuary/mouth hexes plus their mudzone ring.
-		self.mud_centres.clear();
-		let mut zone_hexes: Vec<(i32, i32)> = Vec::new();
-		let zone_seeds: Vec<(i32, i32)> = self.estuary_tiles.iter().chain(self.mouth_tiles.iter()).copied().collect();
-		for coord in zone_seeds {
-			if !zone_hexes.contains(&coord) {
-				zone_hexes.push(coord);
-			}
-			for &(dq, dr) in &HEX_DIRS {
-				let n = (coord.0 + dq, coord.1 + dr);
-				if self.is_mudzone_hex(n.0, n.1) && !zone_hexes.contains(&n) {
-					zone_hexes.push(n);
-				}
-			}
-		}
-		self.mud_centres = zone_hexes.iter().map(|&(q, r)| hex_center_f64(q, r)).collect();
 		self.mud_epoch = self.mud_epoch.wrapping_add(1);
 	}
 
@@ -1268,6 +1358,73 @@ impl ProceduralWorld {
 					landmass.insert(n);
 					queue.push_back(n);
 				}
+			}
+		}
+
+		// Reference layout: install the hand-authored river graph from
+		// the runtime definition instead of growing rivers. Polylines
+		// are authored inland -> offshore; shared points form junctions
+		// and distributary fans. Mouths/estuary derive from the paths.
+		if self.params.layout == WorldLayout::Reference {
+			if let Some(def) = self.params.reference.clone() {
+				let mut committed: HashMap<(i32, i32), u8> = HashMap::new();
+				let mut mouths: Vec<((i32, i32), usize)> = Vec::new();
+				for river in &def.rivers {
+					let mut path: Vec<(i32, i32)> = Vec::new();
+					for w in river.points.windows(2) {
+						let (ax, az) = (w[0][0], w[0][1]);
+						let (bx, bz) = (w[1][0], w[1][1]);
+						let len = ((bx - ax).powi(2) + (bz - az).powi(2)).sqrt();
+						let steps = ((len / 0.3).ceil() as i32).max(1);
+						for i in 0..=steps {
+							let h = world_to_nearest_hex(ax + (bx - ax) * i as f64 / steps as f64, az + (bz - az) * i as f64 / steps as f64);
+							if path.last() != Some(&h) {
+								path.push(h);
+							}
+						}
+					}
+					for w in path.windows(2) {
+						let (a, b) = (w[0], w[1]);
+						if !landmass.contains(&a) || !landmass.contains(&b) {
+							continue;
+						}
+						if let Some(d) = HEX_DIRS.iter().position(|&(dq, dr)| (a.0 + dq, a.1 + dr) == b) {
+							*committed.entry(a).or_insert(0) |= 1u8 << d;
+							*committed.entry(b).or_insert(0) |= 1u8 << ((d + 3) % 6);
+						}
+					}
+					if let Some(mi) = path.iter().position(|h| !landmass.contains(h)) {
+						if mi >= 2 {
+							let mouth = path[mi - 1];
+							let prev = path[mi - 2];
+							if let Some(d) = HEX_DIRS.iter().position(|&(dq, dr)| (mouth.0 + dq, mouth.1 + dr) == prev)
+								&& !mouths.iter().any(|&(m, _)| m == mouth)
+							{
+								mouths.push((mouth, d));
+							}
+						}
+					}
+				}
+				for &(m, idir) in &mouths {
+					self.mouth_tiles.insert(m);
+					let mut cur = (m.0 + HEX_DIRS[idir].0, m.1 + HEX_DIRS[idir].1);
+					let mut from = (idir + 3) % 6;
+					for _ in 0..4 {
+						let Some(&mask) = committed.get(&cur) else { break };
+						if river_bit_count(mask) != 2 {
+							break;
+						}
+						self.estuary_tiles.insert(cur);
+						let Some(nd) = (0..6).find(|&d| d != from && (mask >> d) & 1 != 0) else { break };
+						cur = (cur.0 + HEX_DIRS[nd].0, cur.1 + HEX_DIRS[nd].1);
+						from = (nd + 3) % 6;
+					}
+				}
+				for coord in &landmass {
+					self.river_masks.insert(*coord, committed.get(coord).copied().unwrap_or(0));
+				}
+				self.rebuild_mud_segments();
+				return;
 			}
 		}
 
@@ -1909,11 +2066,18 @@ impl ProceduralWorld {
 		let (wx, wz, prio, u_thin, survival, clump_t) = self.mangrove_candidate_raw(gx, gz);
 		let (nq, nr) = world_to_nearest_hex(wx, wz);
 		let (variant_index, yaw_index) = self.resolve_tile(nq, nr);
-		// Coastal dual-blob shores keep the standard density/height window.
-		// River inlets (inland bands + mouth mudflats/spits) get boosted
-		// survival on their mud-bank height windows: mangrove banks line the
-		// inlets in the reference, on the outer (cut) bank inland.
+		// Mangroves grow only in inlets/deltas — never along exposed
+		// shorelines: candidates must be on estuary/mouth waterfront
+		// (dualblob or bab), an inland river hex, or a mudzone hex
+		// (mudzone hexes are waterfront by definition). River inlets
+		// get boosted survival on their mud-bank height windows.
+		let waterfront = self.estuary_tiles.contains(&(nq, nr))
+			|| self.mouth_tiles.contains(&(nq, nr))
+			|| HEX_DIRS.iter().any(|&(dq, dr)| self.estuary_tiles.contains(&(nq + dq, nr + dr)) || self.mouth_tiles.contains(&(nq + dq, nr + dr)));
 		let (py_glb, min_h, max_h, boost) = if (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) {
+			if !waterfront {
+				return None;
+			}
 			(
 				self.coastal_surface_glb_y(nq, nr, variant_index, yaw_index, wx, wz),
 				self.params.mangrove_min_height,
@@ -1922,15 +2086,12 @@ impl ProceduralWorld {
 			)
 		} else if (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&variant_index) {
 			let py_glb = self.bab_surface_glb_y(nq, nr, variant_index, yaw_index, wx, wz);
-			let waterfront = self.estuary_tiles.contains(&(nq, nr))
-				|| self.mouth_tiles.contains(&(nq, nr))
-				|| HEX_DIRS.iter().any(|&(dq, dr)| self.estuary_tiles.contains(&(nq + dq, nr + dr)) || self.mouth_tiles.contains(&(nq + dq, nr + dr)));
 			if waterfront {
 				(py_glb, 0.04, 0.20, 2.6)
 			} else if self.river_masks.get(&(nq, nr)).copied().unwrap_or(0) != 0 {
 				(py_glb, 0.08, 0.22, 1.7)
 			} else {
-				(py_glb, 0.04, 0.20, 1.2)
+				return None;
 			}
 		} else {
 			return None;
@@ -1955,9 +2116,9 @@ impl ProceduralWorld {
 		let clustered = if (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) {
 			0.45 + 0.55 * smoothstep_f64(0.40, 0.70, clump_t)
 		} else {
-			0.30 + 0.70 * smoothstep_f64(0.50, 0.80, clump_t)
+			0.45 + 0.55 * smoothstep_f64(0.45, 0.75, clump_t)
 		};
-		if u_thin >= (survival * boost * clustered * mud_gate).min(1.0) {
+		if u_thin >= (survival * boost * clustered).min(1.0) {
 			return None;
 		}
 		Some((wx, wz, prio, py_glb))
@@ -2476,21 +2637,42 @@ mod tests {
 	}
 
 	#[test]
-	fn high_mangrove_density_increases_shoreline_trees() {
-		let mut default_world = ProceduralWorld::default();
-		default_world.extend_radius(10);
-		let default_mangroves = default_world.cells().iter().filter(|c| (MANGROVE_FEATURE_START..MANGROVE_FEATURE_START + MANGROVE_FEATURE_COUNT).contains(&c.variant_index)).count();
+	fn reference_world_builds_connected_delta() {
+		// Hand-authored benchmark world (worlds/reference.json): designed
+		// distributary graph installs, connectivity validates, and every
+		// bab hex resolves exactly (no fallback placements).
+		let params: ProceduralParams = serde_json::from_str(include_str!("../../worlds/reference.json")).expect("reference preset parses");
+		assert_eq!(params.layout, WorldLayout::Reference);
+		let mut world = ProceduralWorld::with_params(params);
+		world.extend_radius(16);
+		assert!(world.mouth_tiles.len() >= 3, "expected >=3 designed delta mouths, got {:?}", world.mouth_tiles);
+		assert!(world.fallback_hexes.is_empty(), "reference world should have zero fallback placements: {:?}", world.fallback_hexes);
+		if let Err(e) = crate::world::validate_connectivity(world.cells()) {
+			panic!("reference world connectivity: {e}");
+		}
+	}
 
-		let mut dense_params = ProceduralParams::default();
-		dense_params.mangrove_density_min = 1.;
-		dense_params.mangrove_density_max = 1.;
-		let mut dense_world = ProceduralWorld::with_params(dense_params);
-		dense_world.extend_radius(10);
-		let dense_mangroves = dense_world.cells().iter().filter(|c| (MANGROVE_FEATURE_START..MANGROVE_FEATURE_START + MANGROVE_FEATURE_COUNT).contains(&c.variant_index)).count();
-
-		// River/mouth mud banks get boosted baseline survival, which raises the
-		// default count and compresses this ratio (was >1.5x pre-boost).
-		assert!(dense_mangroves > default_mangroves * 4 / 3, "expected dense mangroves ({dense_mangroves}) to be >1.33x default ({default_mangroves})");
+	#[test]
+	fn mangroves_only_in_inlets_and_deltas() {
+		// Mangroves cluster in inlets/deltas only — never along exposed
+		// shorelines: every mangrove's host hex must classify as
+		// estuary/mouth/river/mudzone, or sit on dualblob terrain
+		// adjacent to an estuary/mouth hex (waterfront allowance).
+		let mut world = ProceduralWorld::default();
+		world.extend_radius(20);
+		let mangrove_positions: Vec<(f32, f32)> = world
+			.cells()
+			.iter()
+			.filter(|c| (MANGROVE_FEATURE_START..MANGROVE_FEATURE_START + MANGROVE_FEATURE_COUNT).contains(&c.variant_index))
+			.map(|c| (c.world_pos[0], c.world_pos[2]))
+			.collect();
+		assert!(!mangrove_positions.is_empty(), "expected mangrove trees in procedural world");
+		for (wx, wz) in &mangrove_positions {
+			let (q, r) = world_to_nearest_hex(*wx as f64, *wz as f64);
+			let own = world.classify_hex(q, r);
+			let near_estuary = HEX_DIRS.iter().any(|&(dq, dr)| matches!(world.classify_hex(q + dq, r + dr), 2 | 3));
+			assert!(matches!(own, 2 | 3 | 4 | 5) || near_estuary, "mangrove at ({q},{r}) class {own} outside inlet/delta");
+		}
 	}
 
 	#[test]
