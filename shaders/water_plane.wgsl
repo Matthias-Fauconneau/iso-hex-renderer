@@ -115,8 +115,10 @@ fn fs_main(in: VertexOutput) -> FragmentOutput {
     }
     ray_depth = min(ray_depth, 0.25);
 
-    let color_t = 1.0 - exp(-ray_depth * 22.0);
-    let alpha_t = 1.0 - exp(-ray_depth * 22.0);
+    // Wide ramp: channel depths are only ~0.03 world, so a steep ramp
+    // stripes shallow banks (bowed-tile centres) as bright bands.
+    let color_t = 1.0 - exp(-ray_depth * 10.0);
+    let alpha_t = 1.0 - exp(-ray_depth * 10.0);
     // Elevated upland river water reads olive-teal in the reference (vs the
     // blue-teal sea): tint by local fan-center height.
     let river_t = smoothstep(0.42, 0.50, in.fan_center_y) * smoothstep(0.38, 0.44, in.fan_min_y);

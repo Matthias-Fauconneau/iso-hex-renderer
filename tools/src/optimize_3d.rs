@@ -333,7 +333,10 @@ fn strip_ignored_materials(doc: &mut GlbDoc, ignore_globs: &[glob::Pattern], max
 	// Canonical fan corners for Bab tiles: corner height is a deterministic
 	// function of the two adjacent edge states (sea > W > N > land), so
 	// neighbouring tiles' fans agree at shared corners of the same pair
-	// type instead of drifting with per-tile plane fits. Centre = corner avg.
+	// type instead of drifting with per-tile plane fits. Centre = the
+	// channel water level at tile centre (W > N > sea, matching ulam wl
+	// at the centre point): a corner-average centre sags below the
+	// centreline level on pure-channel tiles and bands pale at joins.
 	// Corner i sits between edges i and i+1 (fan_y[1+i] at hex_corners_xz()[i]).
 	let mut plane = plane;
 	if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
@@ -364,7 +367,15 @@ fn strip_ignored_materials(doc: &mut GlbDoc, ignore_globs: &[glob::Pattern], max
 					for i in 0..6 {
 						fan_y[1 + i] = level(states[i], states[(i + 1) % 6]);
 					}
-					fan_y[0] = fan_y[1..].iter().sum::<f64>() / 6.0;
+					fan_y[0] = if states.contains(&4) {
+						0.06 + off
+					} else if states.contains(&3) {
+						0.075 + off
+					} else if states.contains(&5) {
+						-0.03 + off
+					} else {
+						0.06 + off
+					};
 					plane.fan_y = fan_y;
 				}
 			}
