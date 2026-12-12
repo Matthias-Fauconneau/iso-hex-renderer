@@ -27,12 +27,12 @@
     "strait_curve": 1.2,
     "half_width": 9.0,
     "delta_center_x": 0.0,
-    "delta_width": 7.0,
-    "delta_protrusion": 5.0,
+    "delta_width": 9.0,
+    "delta_protrusion": 5.5,
     "islet": {
-      "x": 17.0,
+      "x": 11.0,
       "z": 1.5,
-      "radius": 2.4,
+      "radius": 3.6,
       "height": 0.9
     },
     "rivers": [
@@ -50,6 +50,27 @@
           [
             0,
             -12
+          ]
+        ]
+      },
+      {
+        "name": "west-outer",
+        "points": [
+          [
+            0,
+            -12
+          ],
+          [
+            -4,
+            -9.5
+          ],
+          [
+            -7,
+            -7
+          ],
+          [
+            -8,
+            -3.5
           ]
         ]
       },
@@ -117,6 +138,27 @@
         ]
       },
       {
+        "name": "east-outer",
+        "points": [
+          [
+            0,
+            -12
+          ],
+          [
+            4.5,
+            -9.5
+          ],
+          [
+            7.5,
+            -7
+          ],
+          [
+            8.5,
+            -3.5
+          ]
+        ]
+      },
+      {
         "name": "tributary",
         "points": [
           [
@@ -143,6 +185,6 @@
       0.0,
       -6.0
     ],
-    "camera_zoom": 1.0
+    "camera_zoom": 0.7
   }
 }
