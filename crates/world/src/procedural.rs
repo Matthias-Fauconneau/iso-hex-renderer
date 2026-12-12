@@ -923,7 +923,13 @@ impl ProceduralWorld {
 					elev = elev.max(shelf);
 				}
 				if let Some(islet) = &def.islet {
-					let dist = ((x - islet.x).powi(2) + (z - islet.z).powi(2)).sqrt();
+					// Irregular silhouette: warp the sample point (seeded fbm)
+					// so the bump and its reef shelf follow an amoeba contour
+					// instead of radial discs (plus-sign hexes, perfect
+					// elliptical halo).
+					let iwx = x + fbm2(x * 0.55 + 7.7, z * 0.55 - 3.1, p.seed ^ 0x1517, 3) * 0.6;
+					let iwz = z + fbm2(x * 0.55 - 9.4, z * 0.55 + 5.9, p.seed ^ 0x1517, 3) * 0.6;
+					let dist = ((iwx - islet.x).powi(2) + (iwz - islet.z).powi(2)).sqrt();
 					elev += islet.height * (1. - smoothstep_f64(islet.radius * 0.55, islet.radius * 1.05, dist));
 					if def.islet_shelf_width > 0.0 {
 						let reef = lerp(def.shelf_depth, -0.55, smoothstep_f64(islet.radius, islet.radius + def.islet_shelf_width, dist));
