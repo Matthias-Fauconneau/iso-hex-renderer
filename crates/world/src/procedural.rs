@@ -1122,7 +1122,7 @@ impl ProceduralWorld {
 
 	fn coastal_shelf_factor_from_field(&self, x: f64, z: f64, (elev, chan_factor): (f64, f64)) -> f32 {
 		let depth_below = (self.params.water_elev_threshold - elev).max(0.);
-		let warp = fbm2(x * 0.16 + 2.3, z * 0.16 - 4.7, self.params.seed ^ 0x54EF_0001, 3) * 0.09;
+		let warp = fbm2(x * 0.22 + 2.3, z * 0.22 - 4.7, self.params.seed ^ 0x54EF_0001, 3) * 0.16;
 		let elev_shelf = 1. - smoothstep_f64(0.06, 0.30, depth_below + warp);
 		let chan_shelf = 1. - smoothstep_f64(0.0, 0.85, chan_factor);
 		elev_shelf.max(chan_shelf).clamp(0., 1.) as f32

@@ -122,12 +122,12 @@ fn fs_main(in: VertexOutput) -> FragmentOutput {
     // Elevated upland river water reads olive-teal in the reference (vs the
     // blue-teal sea): tint by local fan-center height.
     let river_t = smoothstep(0.42, 0.50, in.fan_center_y) * smoothstep(0.38, 0.44, in.fan_min_y);
-    let shallow_rgb = mix(vec3<f32>(0.07, 0.36, 0.42), vec3<f32>(0.07, 0.30, 0.28), river_t);
-    let deep_rgb = mix(vec3<f32>(0.015, 0.11, 0.17), vec3<f32>(0.03, 0.10, 0.085), river_t);
+    let shallow_rgb = mix(vec3<f32>(0.08, 0.33, 0.29), vec3<f32>(0.07, 0.30, 0.28), river_t);
+    let deep_rgb = mix(vec3<f32>(0.007, 0.045, 0.100), vec3<f32>(0.03, 0.10, 0.085), river_t);
     let rgb = mix(shallow_rgb, deep_rgb, color_t);
     // Shallow water needs enough opacity to read as water: at 0.14 the
     // dark open-water bed dominated and the reef shelf looked grey-teal.
-    let alpha = mix(0.40, 0.80, alpha_t);
+    let alpha = mix(0.70, 0.92, alpha_t);
     out.color = vec4<f32>(rgb, alpha);
     return out;
 }

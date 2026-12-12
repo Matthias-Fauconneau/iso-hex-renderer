@@ -132,9 +132,15 @@ fn apply_benthic_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, world_y: f3
     if (sub_mask > 0.001) {
         let depth_band = smoothstep(0.20, 0.45, shelf_t) * (1.0 - smoothstep(0.74, 0.96, shelf_t));
         let meadow_n = benthic_noise(world_xz * 0.85) * 0.70 + benthic_noise(world_xz * 2.6) * 0.30;
-        let meadow_w = sub_mask * depth_band * smoothstep(0.32, 0.72, meadow_n) * 0.62;
+        let meadow_w = sub_mask * depth_band * smoothstep(0.32, 0.72, meadow_n) * 0.45;
         let emerald_rgb = vec3<f32>(0.032, 0.145, 0.064);
         rgb = mix(rgb, emerald_rgb, meadow_w);
+        // Bare pale sand on the shallowest shelf (landward of the
+        // seagrass band), so reef-shelf water reads bright turquoise
+        // over sand rather than dark mud.
+        let sand_patch = 0.55 + 0.45 * benthic_noise(world_xz * 0.5);
+        let sand_w = sub_mask * smoothstep(0.82, 0.98, shelf_t) * 0.65 * sand_patch;
+        rgb = mix(rgb, vec3<f32>(0.38, 0.36, 0.27), sand_w);
     }
 
 
@@ -322,7 +328,7 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
         let biome_uv = clamp(world_xz * u.world_to_biome_uv.xy + u.world_to_biome_uv.zw, vec2<f32>(0.0), vec2<f32>(1.0));
         let shelf_t = textureSampleLevel(textures[u.biome_map_tex_id], linear_sampler, biome_uv, 0.0).g;
         let submerged_t = clamp((WATER_LEVEL - pixel_world_y) / (WATER_LEVEL - 0.027), 0.0, 1.0);
-        pixel_world_y = pixel_world_y + mix(-0.42, 0.14, shelf_t) * SEABED_DEPTH_SCALE * submerged_t;
+        pixel_world_y = pixel_world_y + mix(-0.65, 0.22, shelf_t) * SEABED_DEPTH_SCALE * submerged_t;
     }
     let depth = clamp(0.5 - pixel_world_y * 0.1, 0.0, 0.9999);
 
