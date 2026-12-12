@@ -6,15 +6,15 @@ use image::{ImageBuffer, Rgb, RgbImage, imageops::FilterType};
 #[derive(Args, Debug, Clone)]
 pub struct CompareArgs {
 	/// CLI flags for render A
-	#[arg(long, default_value = "--renderer scatter")]
+	#[arg(long, default_value = "--renderer scatter", allow_hyphen_values = true)]
 	pub a: String,
 
 	/// CLI flags for render B
-	#[arg(long, default_value = "--renderer 3d --3d-shadow map")]
+	#[arg(long, default_value = "--renderer 3d --3d-shadow map", allow_hyphen_values = true)]
 	pub b: String,
 
 	/// Extra CLI flags passed to both renders (e.g. '--debug-world --yaw 15')
-	#[arg(long, default_value = "")]
+	#[arg(long, default_value = "", allow_hyphen_values = true)]
 	pub common: String,
 
 	/// Headless render resolution WxH
@@ -218,8 +218,43 @@ pub fn run(args: CompareArgs, repo_root: &Path) -> Result<(), String> {
 	let a_args = split_args(&args.a);
 	let b_args = split_args(&args.b);
 
-	run_render(&bin_path, &a_args, &common_args, &args.resolution, &a_path, false)?;
-	run_render(&bin_path, &b_args, &common_args, &args.resolution, &b_path, false)?;
+	// Batched path: when A and B share world selection, render both in one
+	// --batch process (world/Vulkan/assets loaded once). Differing worlds
+	// cannot share a batch process, so fall back to two single renders.
+	let (common_world, common_view) = crate::e2e::split_world_args(&common_args);
+	let (a_world, a_view) = crate::e2e::split_world_args(&a_args);
+	let (b_world, b_view) = crate::e2e::split_world_args(&b_args);
+	if a_world == b_world {
+		let a_job_args: Vec<String> = [common_view.clone(), a_view].concat();
+		let b_job_args: Vec<String> = [common_view, b_view].concat();
+		let jobs = [
+			serde_json::json!({ "output": a_path, "args": a_job_args }),
+			serde_json::json!({ "output": b_path, "args": b_job_args }),
+		];
+		let jobs_path = args.out_dir.join("jobs.jsonl");
+		let text = jobs.iter().map(|j| j.to_string()).collect::<Vec<_>>().join("\n") + "\n";
+		std::fs::write(&jobs_path, text).map_err(|e| format!("Failed to write {}: {e}", jobs_path.display()))?;
+		let mut world_flags = common_world;
+		world_flags.extend(a_world);
+		let output = Command::new(&bin_path)
+			.args(["--resolution", &args.resolution])
+			.args(&world_flags)
+			.args(["--batch", &jobs_path.to_string_lossy()])
+			.output()
+			.map_err(|e| format!("Failed to run {}: {e}", bin_path.display()))?;
+		if !output.status.success() {
+			let stderr = String::from_utf8_lossy(&output.stderr);
+			let lines: Vec<&str> = stderr.lines().collect();
+			let tail = lines[lines.len().saturating_sub(12)..].join("\n");
+			return Err(format!("Batch render failed ({}): {tail}", output.status));
+		}
+		if !output.stdout.is_empty() {
+			print!("{}", String::from_utf8_lossy(&output.stdout));
+		}
+	} else {
+		run_render(&bin_path, &a_args, &common_args, &args.resolution, &a_path, false)?;
+		run_render(&bin_path, &b_args, &common_args, &args.resolution, &b_path, false)?;
+	}
 
 	let img_a = load_rgb(&a_path)?;
 	let img_b = load_rgb(&b_path)?;
