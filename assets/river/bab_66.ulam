@@ -1,0 +1,3 @@
+#!/usr/bin/env -S ulam ../dualblob/common.ulam common.ulam bab_66.ulam
+// Bab archetype 66: quadruple-sea bay corner, mudflat sides (engine states [5, 5, 5, 2, 2, 5], bow 0.0).
+fn main(seed: int) -> Surface = build_bab_tile(seed: seed, s0: 5, s1: 5, s2: 5, s3: 2, s4: 2, s5: 5, bow: 0.0);

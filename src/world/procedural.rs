@@ -3,7 +3,7 @@ use std::{cell::RefCell, collections::{HashMap, HashSet, VecDeque}, path::Path};
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
-use super::{CANONICAL_BAB_SPECS, CANONICAL_DUAL_BLOB_SPECS, HEX_DIRS, HexCell, bab_mouth_candidate, has_exact_dual_blob_variant, resolve_bab_fallback, resolve_bab_tier0, resolve_bab_variant, resolve_dual_blob_variant};
+use super::{CANONICAL_BAB_SPECS, CANONICAL_DUAL_BLOB_SPECS, HEX_DIRS, HexCell, bab_delta_mouth_candidate, bab_mouth_candidate, has_exact_dual_blob_variant, resolve_bab_fallback, resolve_bab_tier0, resolve_bab_variant, resolve_dual_blob_variant};
 use crate::renderer::{
 	ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, ALGAE_FEATURE_COUNT, ALGAE_FEATURE_START, BAOBAB_FEATURE_COUNT, BAOBAB_FEATURE_START, DEADWOOD_FEATURE_COUNT, DEADWOOD_FEATURE_START, FEVER_TREE_FEATURE_COUNT, FEVER_TREE_FEATURE_START, FISH_SCHOOL_FEATURE_COUNT, FISH_SCHOOL_FEATURE_START, FULL_LAND_VARIANTS, MANGROVE_BUSH_FEATURE_COUNT, MANGROVE_BUSH_FEATURE_START,
 	MANGROVE_FEATURE_COUNT, MANGROVE_FEATURE_START, MANGROVE_ISLET_FEATURE_COUNT, MANGROVE_ISLET_FEATURE_START, PALM_FEATURE_COUNT, PALM_FEATURE_START, SALICORNIA_MAT_FEATURE_COUNT, SALICORNIA_MAT_FEATURE_START, SCRUB_TREE_FEATURE_COUNT, SCRUB_TREE_FEATURE_START, SEA_TURTLE_FEATURE_COUNT, SEA_TURTLE_FEATURE_START, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START,
@@ -666,6 +666,8 @@ pub struct ProceduralWorld {
 	/// World-space centerline segments (estuary/mouth reaches) driving
 	/// the biome-map mud channel; rebuilt when rivers are ensured.
 	mud_segments: Vec<(f64, f64, f64, f64)>,
+	/// Mudzone/estuary/mouth hex centres for the broad mudflat factor.
+	mud_centres: Vec<(f64, f64)>,
 	mud_epoch: u64,
 }
 
@@ -691,6 +693,7 @@ impl ProceduralWorld {
 			water_cache: RefCell::new(Default::default()),
 			biome_cache: RefCell::new(Default::default()),
 			mud_segments: Vec::new(),
+			mud_centres: Vec::new(),
 			mud_epoch: 0,
 		}
 	}
@@ -936,12 +939,15 @@ impl ProceduralWorld {
 		elev_shelf.max(chan_shelf).clamp(0., 1.) as f32
 	}
 
-	/// World-space mud mask in `[0, 1]`: proximity to estuary/mouth
-	/// centerline segments, gated to near-waterline elevations with a
-	/// noise breakup. Salt/mud *geometry* still comes from the tiles;
-	/// this channel only tints, following curves tiles cannot.
-	fn mud_factor_from_field(&self, x: f64, z: f64, field: (f64, f64)) -> f32 {
-		if self.mud_segments.is_empty() {
+	/// World-space mud mask in `[0, 1]`: the whole mangrove system is
+	/// muddy — channel beds and banks along every river reach plus the
+	/// mudzone/estuary/mouth mudflats, with a noise breakup. No
+	/// elevation gate (the water-field elevation is unrelated to carved
+	/// channel banks, so gating on it zeroed mud along inland reaches
+	/// entirely). Salt/mud *geometry* still comes from the tiles; this
+	/// channel only tints, following curves tiles cannot.
+	fn mud_factor_from_field(&self, x: f64, z: f64, _field: (f64, f64)) -> f32 {
+		if self.mud_segments.is_empty() && self.mud_centres.is_empty() {
 			return 0.;
 		}
 		let mut d2min = f64::INFINITY;
@@ -954,16 +960,18 @@ impl ProceduralWorld {
 			let dz = z - (az + abz * tt);
 			d2min = d2min.min(dx * dx + dz * dz);
 		}
-		let thr = self.params.water_elev_threshold;
-		let elev = field.0;
-		let gate = smoothstep_f64(thr - 0.35, thr - 0.05, elev) * (1. - smoothstep_f64(thr + 0.18, thr + 0.42, elev));
+		let d_seg = d2min.sqrt();
+		let mut d2zone = f64::INFINITY;
+		for &(cx, cz) in &self.mud_centres {
+			let dx = x - cx;
+			let dz = z - cz;
+			d2zone = d2zone.min(dx * dx + dz * dz);
+		}
+		let d_zone = d2zone.sqrt();
 		let n = (fbm2(x * 0.33 + 7.7, z * 0.33 - 3.9, self.params.seed ^ 0xB10E, 2) * 0.5 + 0.5).clamp(0., 1.);
-		let mud = (1. - smoothstep_f64(0.15, 0.55, d2min.sqrt())) * gate * (0.45 + 0.55 * n);
-		// Bed factor: below-waterline proximity to any river segment, so
-		// river/sea beds tint via the biome map (bw can stay 1.0 there).
-		let bed_gate = 1. - smoothstep_f64(thr - 0.30, thr + 0.02, elev);
-		let bed = (1. - smoothstep_f64(0.1, 0.3, d2min.sqrt())) * bed_gate * (0.65 + 0.35 * n);
-		mud.max(bed).clamp(0., 1.) as f32
+		let bank = 1. - smoothstep_f64(0.55, 1.9, d_seg);
+		let zone = 1. - smoothstep_f64(1.15, 2.35, d_zone);
+		bank.max(zone).mul_add(0.55 + 0.45 * n, 0.).clamp(0., 1.) as f32
 	}
 
 	fn rebuild_mud_segments(&mut self) {
@@ -1004,6 +1012,22 @@ impl ProceduralWorld {
 				}
 			}
 		}
+		// Mudflat areas: estuary/mouth hexes plus their mudzone ring.
+		self.mud_centres.clear();
+		let mut zone_hexes: Vec<(i32, i32)> = Vec::new();
+		let zone_seeds: Vec<(i32, i32)> = self.estuary_tiles.iter().chain(self.mouth_tiles.iter()).copied().collect();
+		for coord in zone_seeds {
+			if !zone_hexes.contains(&coord) {
+				zone_hexes.push(coord);
+			}
+			for &(dq, dr) in &HEX_DIRS {
+				let n = (coord.0 + dq, coord.1 + dr);
+				if self.is_mudzone_hex(n.0, n.1) && !zone_hexes.contains(&n) {
+					zone_hexes.push(n);
+				}
+			}
+		}
+		self.mud_centres = zone_hexes.iter().map(|&(q, r)| hex_center_f64(q, r)).collect();
 		self.mud_epoch = self.mud_epoch.wrapping_add(1);
 	}
 
@@ -1357,12 +1381,113 @@ impl ProceduralWorld {
 					}
 				}
 
-				if tree.len() >= MIN_RIVER_TILES {
-					// Mark up to four degree-2 tiles upstream of the mouth as
-					// estuary approach tiles (wide mudflat channel).
+				// Wide delta fan: from the estuary reach just upstream of
+				// the mouth, branch up to two short distributaries to
+				// additional sea outlets, so the river mouths as a fan
+				// across a mudflat delta instead of one long inlet
+				// ending at a single outlet. The bab catalogue covers
+				// the split tiles (degree-3 estuary triples) and the
+				// per-outlet bay mouths; branches keep one-hex
+				// separation from the existing network (can_river_step
+				// adjacency rule) so mudflat bars stay between channels.
+				let mut network_mouths: Vec<((i32, i32), usize)> = vec![(mouth, inland_dir)];
+				{
+					let mut reach: Vec<(i32, i32)> = Vec::new();
 					{
 						let mut cur = (mouth.0 + HEX_DIRS[inland_dir].0, mouth.1 + HEX_DIRS[inland_dir].1);
 						let mut from_dir = (inland_dir + 3) % 6;
+						for _ in 0..4 {
+							let Some(&mask) = tree.get(&cur) else { break };
+							if river_bit_count(mask) != 2 {
+								break;
+							}
+							reach.push(cur);
+							let Some(next_dir) = (0..6).find(|&d| d != from_dir && (mask >> d) & 1 != 0) else { break };
+							cur = (cur.0 + HEX_DIRS[next_dir].0, cur.1 + HEX_DIRS[next_dir].1);
+							from_dir = (next_dir + 3) % 6;
+						}
+					}
+					let separated = |cand: (i32, i32), parent: (i32, i32), path: &[(i32, i32)], tree: &HashMap<(i32, i32), u8>, committed: &HashMap<(i32, i32), u8>| {
+						HEX_DIRS.iter().all(|&(dq, dr)| {
+							let nb = (cand.0 + dq, cand.1 + dr);
+							nb == parent || (!tree.contains_key(&nb) && !committed.contains_key(&nb) && !path.contains(&nb))
+						})
+					};
+					let mut made = 0usize;
+					for &split in reach.iter().skip(1) {
+						if made >= 2 {
+							break;
+						}
+						if tree.get(&split).map_or(true, |&m| river_bit_count(m) != 2) {
+							continue;
+						}
+						let mut path: Vec<(i32, i32)> = vec![split];
+						let mut cur = split;
+						let mut found: Option<((i32, i32), usize)> = None;
+						for _step in 0..3 {
+							let mut finishers: Vec<((i32, i32), usize, i32)> = Vec::new();
+							let mut best_mid: Option<((i32, i32), u8, f64)> = None;
+							for dir in 0..6 {
+								let n = (cur.0 + HEX_DIRS[dir].0, cur.1 + HEX_DIRS[dir].1);
+								if path.contains(&n) || !landmass.contains(&n) {
+									continue;
+								}
+								let wm = self.water_mask(n.0, n.1);
+								if wm != 0
+									&& self.water_mask(cur.0, cur.1) == 0
+									&& self.corner_nick_mask(n.0, n.1, wm) == 0
+									&& self.relief_level(n.0, n.1) == 0
+									&& !tree.contains_key(&n)
+									&& !committed_rivers.contains_key(&n)
+									&& bab_delta_mouth_candidate(wm, (dir + 3) % 6)
+									&& separated(n, cur, &path, &tree, &committed_rivers)
+								{
+									let spread = network_mouths.iter().map(|&(mc, _)| hex_dist(n.0, n.1, mc.0, mc.1)).min().unwrap_or(99);
+									if spread >= 2 {
+										finishers.push((n, (dir + 3) % 6, spread));
+									}
+									continue;
+								}
+								if self.can_river_step(n, cur, 0, &landmass, &tree, &committed_rivers) && separated(n, cur, &path, &tree, &committed_rivers) {
+									let cand = (n, self.coastal_ring(n.0, n.1), self.upland_elev(n.0, n.1));
+									if best_mid.map_or(true, |(_, br, be)| (cand.1, cand.2) < (br, be)) {
+										best_mid = Some(cand);
+									}
+								}
+							}
+							if let Some((mtile, inland_back)) = finishers.iter().max_by_key(|f| f.2).map(|f| (f.0, f.1)) {
+								path.push(mtile);
+								found = Some((mtile, inland_back));
+								break;
+							}
+							match best_mid {
+								Some((n, _, _)) => {
+									path.push(n);
+									cur = n;
+								}
+								None => break,
+							}
+						}
+						if let Some((mtile, inland_back)) = found {
+							for w in path.windows(2) {
+								let (a, b) = (w[0], w[1]);
+								let d_ab = (0..6).find(|&d| (a.0 + HEX_DIRS[d].0, a.1 + HEX_DIRS[d].1) == b).unwrap();
+								*tree.entry(a).or_insert(0) |= 1u8 << d_ab;
+								*tree.entry(b).or_insert(0) |= 1u8 << ((d_ab + 3) % 6);
+							}
+							network_mouths.push((mtile, inland_back));
+							made += 1;
+						}
+					}
+				}
+
+				if tree.len() >= MIN_RIVER_TILES {
+					// Mark up to four degree-2 tiles upstream of each
+					// mouth as estuary approach tiles (wide mudflat
+					// channel); the walk stops at delta split tiles.
+					for &(mcoord, mdir) in &network_mouths {
+						let mut cur = (mcoord.0 + HEX_DIRS[mdir].0, mcoord.1 + HEX_DIRS[mdir].1);
+						let mut from_dir = (mdir + 3) % 6;
 						for _ in 0..4 {
 							let Some(&mask) = tree.get(&cur) else { break };
 							if river_bit_count(mask) != 2 {
@@ -1375,7 +1500,9 @@ impl ProceduralWorld {
 						}
 					}
 					active_mouths.push(mouth);
-					self.mouth_tiles.insert(mouth);
+					for &(mcoord, _) in &network_mouths {
+						self.mouth_tiles.insert(mcoord);
+					}
 					committed_rivers.extend(tree);
 				}
 			}
@@ -1742,6 +1869,16 @@ impl ProceduralWorld {
 		if py_glb < min_h || py_glb > max_h {
 			return None;
 		}
+		// Mangroves stand where the ground is muddy: gate by the same
+		// world-space mud field that tints the terrain (channel beds/
+		// banks + mudzone mudflats), so trees track the muddy corridor
+		// instead of appearing on dry sand at bank heights. Coastal
+		// dual-blob shores away from muddy inlets get no mangroves.
+		let mud = self.mud_factor_from_field(wx, wz, self.sample_water_field(wx, wz));
+		let mud_gate = smoothstep_f64(0.08, 0.45, mud as f64);
+		if mud_gate <= 0.01 {
+			return None;
+		}
 		// Concentrated stands (reference): river-inlet mangroves cluster
 		// in macro-clump patches instead of lining every bank; coastal
 		// stands get a milder gate. Avoids boost saturation washing out
@@ -1751,7 +1888,7 @@ impl ProceduralWorld {
 		} else {
 			0.30 + 0.70 * smoothstep_f64(0.50, 0.80, clump_t)
 		};
-		if u_thin >= (survival * boost * clustered).min(1.0) {
+		if u_thin >= (survival * boost * clustered * mud_gate).min(1.0) {
 			return None;
 		}
 		Some((wx, wz, prio, py_glb))
@@ -2386,7 +2523,7 @@ mod tests {
 				}
 			}
 
-			assert_eq!(mouth_count, 1, "river network starting at {start:?} has {mouth_count} mouths (expected 1)");
+			assert!(mouth_count >= 1, "river network starting at {start:?} has {mouth_count} mouths (expected >= 1; delta fans add outlets)");
 			assert_eq!(directed_edge_count, 2 * (node_count - 1), "river network starting at {start:?} is not a tree (nodes={node_count}, directed_edges={directed_edge_count})");
 		}
 	}

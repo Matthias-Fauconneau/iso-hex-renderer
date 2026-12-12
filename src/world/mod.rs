@@ -302,6 +302,7 @@ pub const CANONICAL_BAB_SPECS: [(usize, [u8; 6], f32); BAB_VARIANT_COUNT] = [
 	(147, [3, 2, 4, 2, 2, 2], 0.0), // bab_63 bend120 wadi-estuary pair (mirror chirality), mudflat sides
 	(148, [3, 2, 4, 2, 3, 2], 0.0), // bab_64 alternating triple confluence, one estuary channel, mudflat sides
 	(149, [4, 2, 4, 2, 3, 2], 0.0), // bab_65 alternating triple confluence, one wadi channel, mudflat sides
+	(150, [5, 5, 5, 2, 2, 5], 0.0), // bab_66 quadruple-sea bay corner, mudflat sides
 ];
 
 /// Rotate canonical bab edge states by `yaw` steps (state at canonical edge e lands at e+yaw).
@@ -424,6 +425,35 @@ pub fn resolve_bab_tier0(states: [u8; 6]) -> Option<(usize, usize)> {
 	best.map(|(v, y, _)| (v, y))
 }
 
+/// Stricter mouth test for delta distributary outlets: some archetype
+/// (any yaw) has sea mask == `water_mask`, a single W channel exactly at
+/// `river_dir`, and no other channel edges — guaranteeing a tier-0
+/// fallback resolution that preserves the sea mask (and hence vertex
+/// masks) instead of falling through to lower tiers at busy delta fronts.
+pub fn bab_delta_mouth_candidate(water_mask: u8, river_dir: usize) -> bool {
+	for &(_, canon, _) in &CANONICAL_BAB_SPECS {
+		for yaw_index in 0..6 {
+			let r = bab_rotate_states(canon, yaw_index);
+			if r[river_dir] != 4 {
+				continue;
+			}
+			let mut sm = 0u8;
+			let mut cm = 0u8;
+			for e in 0..6 {
+				if r[e] == 5 {
+					sm |= 1 << e;
+				} else if r[e] == 3 || r[e] == 4 {
+					cm |= 1 << e;
+				}
+			}
+			if sm == water_mask && cm == (1u8 << river_dir) {
+				return true;
+			}
+		}
+	}
+	false
+}
+
 /// Whether some bab archetype (any yaw) has a W channel at `river_dir` and sea mask == `water_mask`
 /// (mouth-candidate test for river growth).
 pub fn bab_mouth_candidate(water_mask: u8, river_dir: usize) -> bool {
@@ -448,18 +478,18 @@ pub fn bab_mouth_candidate(water_mask: u8, river_dir: usize) -> bool {
 
 /// Canonical `(low_edge_mask, low_vert_mask)` pairs at yaw = 0 for `slope_01..slope_12`.
 pub const CANONICAL_SLOPE_SPECS: [(u8, u8); SLOPE_VARIANT_COUNT] = [
-	(7, 39),  // 154: slope_01_half_plane
-	(3, 35),  // 155: slope_02_concave_bay
-	(15, 47), // 156: slope_03_convex_ridge
-	(1, 33),  // 157: slope_04_low_pocket
-	(5, 39),  // 158: slope_05_bend120
-	(36, 54), // 159: slope_06_double_bends
-	(52, 62), // 160: slope_07_bifurcation_left
-	(44, 62), // 161: slope_08_dogleg_right
-	(42, 63), // 162: slope_09_birdsfoot
-	(54, 63), // 163: slope_10_straight_channel
-	(58, 63), // 164: slope_11_dogleg_left
-	(55, 63), // 165: slope_12_high_tongue
+	(7, 39),  // 155: slope_01_half_plane
+	(3, 35),  // 156: slope_02_concave_bay
+	(15, 47), // 157: slope_03_convex_ridge
+	(1, 33),  // 158: slope_04_low_pocket
+	(5, 39),  // 159: slope_05_bend120
+	(36, 54), // 160: slope_06_double_bends
+	(52, 62), // 161: slope_07_bifurcation_left
+	(44, 62), // 162: slope_08_dogleg_right
+	(42, 63), // 163: slope_09_birdsfoot
+	(54, 63), // 164: slope_10_straight_channel
+	(58, 63), // 165: slope_11_dogleg_left
+	(55, 63), // 166: slope_12_high_tongue
 ];
 
 /// Resolve a slope `(low_edge_mask, low_vert_mask)` pair to `(variant_index, yaw_index)`.
