@@ -25,7 +25,19 @@ use vulkano::{
 	render_pass::{AttachmentLoadOp, AttachmentStoreOp}, shader::{ShaderModule, ShaderModuleCreateInfo, ShaderStages, spirv::bytes_to_words}, sync::GpuFuture,
 };
 
-const BAKER_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/baker.spv"));
+unsafe extern "C" {
+	#[link_name = "_binary_baker_spv_start"]
+	static BAKER_SPV_START: [u8; 1];
+	#[link_name = "_binary_baker_spv_end"]
+	static BAKER_SPV_END: [u8; 1];
+}
+
+/// ld-embedded baker SPIR-V (linked from the iso-hex-shaders archive), so
+/// shader-body edits relink without recompiling this binary.
+fn baker_spv() -> &'static [u8] {
+	let len = unsafe { BAKER_SPV_END.as_ptr() as usize - BAKER_SPV_START.as_ptr() as usize };
+	unsafe { std::slice::from_raw_parts(BAKER_SPV_START.as_ptr(), len) }
+}
 
 const SHADOW_MAP_SIZE: u32 = 2048;
 
@@ -1758,7 +1770,7 @@ fn run_baker(args: CliArgs) -> Result {
 
 	let pipeline_layout = PipelineLayout::new(&device, &PipelineLayoutCreateInfo { set_layouts: &[&pass_layout, &mat_layout], ..Default::default() }).unwrap();
 
-	let spv_words = bytes_to_words(BAKER_SPV).unwrap();
+	let spv_words = bytes_to_words(baker_spv()).unwrap();
 	let shader_mod = unsafe { ShaderModule::new(&device, &ShaderModuleCreateInfo::new(&spv_words)) }.unwrap();
 
 	let alpha_blend = ColorBlendAttachmentState {

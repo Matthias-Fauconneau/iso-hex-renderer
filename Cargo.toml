@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "tools", "crates/world"]
+members = [".", "tools", "crates/world", "crates/shaders"]
 exclude = ["glb-opt"]
 
 [package]
@@ -33,7 +33,13 @@ image= { version= '*', default-features= false, features= ['png'] }
 iso-hex-world = { path = 'crates/world' }
 
 [build-dependencies]
-naga= { version= '*', features= ['wgsl-in', 'spv-out'] }
+# Ordering only: forces this crate's build script to run before the
+# renderer's, so build.rs discovery finds the compiled SPIR-V outputs.
+iso-hex-shaders = { path = 'crates/shaders' }
 
 [patch.'https://github.com/Matthias-Fauconneau/ui']
 ui= { path= 'ui' }
+
+[patch.'https://github.com/Matthias-Fauconneau/vulkano-spirv']
+vulkano-spirv= { path= 'vulkano-spirv' }
+vulkano-spirv-fingerprint= { path= 'vulkano-spirv/crates/fingerprint' }

@@ -37,14 +37,16 @@ pub const SHADOW_FORMAT: Format = Format::R16G16_UNORM;
 /// Background clear color shared by every render path. Linear `[1, 0, 1]` maps
 /// to sRGB #FF00FF (magenta), a hue no baked asset uses, so holes are unambiguous.
 pub const BACKGROUND_CLEAR: [f32; 4] = [1., 0., 1., 1.];
-include!(concat!(env!("OUT_DIR"), "/bindless.rs"));
+// Bindless array size: single source of truth shared with the WGSL token
+// substitution in crates/shaders/build.rs (see file).
+include!("../../crates/shaders/bindless.rs");
 
-/// Fails early if the device cannot bind `MAX_BINDLESS_TEXTURES` sampled images (the array size is fixed at shader compile time in `build.rs`).
+/// Fails early if the device cannot bind `BINDLESS_TEXTURES` sampled images (the array size is fixed at shader compile time; see `crates/shaders/bindless.rs`).
 pub fn check_bindless_limits(device: &Device) -> Result<()> {
 	let props = device.physical_device().properties();
 	let limit = props.max_per_stage_descriptor_sampled_images.min(props.max_descriptor_set_sampled_images);
-	if limit < MAX_BINDLESS_TEXTURES {
-		return Err(format!("Device supports only {limit} sampled images per descriptor set, but the bindless array needs {MAX_BINDLESS_TEXTURES} (BINDLESS_TEXTURES in build.rs)").into());
+	if limit < BINDLESS_TEXTURES {
+		return Err(format!("Device supports only {limit} sampled images per descriptor set, but the bindless array needs {BINDLESS_TEXTURES} (crates/shaders/bindless.rs)").into());
 	}
 	Ok(())
 }
@@ -508,6 +510,22 @@ fn load_spv_module(device: &Arc<Device>, bytes: &[u8]) -> Result<Arc<ShaderModul
 	unsafe { Ok(ShaderModule::new(device, &ShaderModuleCreateInfo::new(&words))?) }
 }
 
+/// Load a shader module from the ld-embedded `_binary_<stem>_spv` symbols
+/// (objects archived by the iso-hex-shaders build script), avoiding an
+/// `include_bytes!` dep edge on the `.spv` file so body-only shader edits
+/// relink without recompiling this crate.
+macro_rules! linked_spv_module {
+	($device:expr, $stem:literal) => {{
+		unsafe extern "C" {
+			#[link_name = concat!("_binary_", $stem, "_spv_start")]
+			static START: [u8; 1];
+			#[link_name = concat!("_binary_", $stem, "_spv_end")]
+			static END: [u8; 1];
+		}
+		load_spv_module($device, unsafe { std::slice::from_ptr_range(START.as_ptr()..END.as_ptr()) })?
+	}};
+}
+
 fn upload_2d_texture(context: &Context, commands: &mut Commands, format: Format, width: u32, height: u32, bytes: &[u8]) -> Result<Arc<ImageView>> {
 	let image = Image::new(
 		&context.memory_allocator,
@@ -532,7 +550,7 @@ fn create_set_layouts(device: &Arc<Device>, include_shadow_buffer: bool) -> Resu
 	})?;
 
 	let mut set1_bindings = vec![
-		DescriptorSetLayoutBinding { binding: 0, descriptor_count: MAX_BINDLESS_TEXTURES, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
+		DescriptorSetLayoutBinding { binding: 0, descriptor_count: BINDLESS_TEXTURES, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
 		DescriptorSetLayoutBinding { binding: 1, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler) },
 	];
 
@@ -609,7 +627,7 @@ impl HexRenderer {
 			..GraphicsPipelineCreateInfo::new(&hex_layout)
 		})?;
 
-		let scatter_module = load_spv_module(device, include_bytes!(concat!(env!("OUT_DIR"), "/scatter.spv")))?;
+		let scatter_module = linked_spv_module!(device, "scatter");
 		let scatter_cs = scatter_module.entry_point("scatter_main").unwrap();
 		let scatter_depth_cs = scatter_module.entry_point("scatter_depth").unwrap();
 		let scatter_accum_cs = scatter_module.entry_point("scatter_accum").unwrap();
@@ -626,7 +644,7 @@ impl HexRenderer {
 		})?;
 		let scatter_set1 = DescriptorSetLayout::new(device, &DescriptorSetLayoutCreateInfo {
 			bindings: &[
-				DescriptorSetLayoutBinding { binding: 0, descriptor_count: MAX_BINDLESS_TEXTURES, stages: ShaderStages::COMPUTE, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
+				DescriptorSetLayoutBinding { binding: 0, descriptor_count: BINDLESS_TEXTURES, stages: ShaderStages::COMPUTE, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
 				DescriptorSetLayoutBinding { binding: 1, stages: ShaderStages::COMPUTE, ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler) },
 				DescriptorSetLayoutBinding { binding: 2, stages: ShaderStages::COMPUTE, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
 				DescriptorSetLayoutBinding { binding: 3, stages: ShaderStages::COMPUTE, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
@@ -638,7 +656,7 @@ impl HexRenderer {
 		let scatter_depth_pipeline = ComputePipeline::new(device, None, &ComputePipelineCreateInfo::new(PipelineShaderStageCreateInfo::new(&scatter_depth_cs), &scatter_layout))?;
 		let scatter_accum_pipeline = ComputePipeline::new(device, None, &ComputePipelineCreateInfo::new(PipelineShaderStageCreateInfo::new(&scatter_accum_cs), &scatter_layout))?;
 
-		let resolve_module = load_spv_module(device, include_bytes!(concat!(env!("OUT_DIR"), "/scatter_resolve.spv")))?;
+		let resolve_module = linked_spv_module!(device, "scatter_resolve");
 		let resolve_vs = resolve_module.entry_point("vertex").unwrap();
 		let resolve_fs = resolve_module.entry_point("fragment").unwrap();
 		let resolve_stages = [PipelineShaderStageCreateInfo::new(&resolve_vs), PipelineShaderStageCreateInfo::new(&resolve_fs)];
@@ -665,7 +683,7 @@ impl HexRenderer {
 			..GraphicsPipelineCreateInfo::new(&resolve_layout)
 		})?;
 
-		let water_module = load_spv_module(device, include_bytes!(concat!(env!("OUT_DIR"), "/water_plane.spv")))?;
+		let water_module = linked_spv_module!(device, "water_plane");
 		let water_vs = water_module.entry_point("vs_main").unwrap();
 		let water_fs = water_module.entry_point("fs_main").unwrap();
 		let water_stages = [PipelineShaderStageCreateInfo::new(&water_vs), PipelineShaderStageCreateInfo::new(&water_fs)];
@@ -875,7 +893,7 @@ impl HexRenderer {
 			foliage_buf_dirty: std::cell::Cell::new(true),
 			asset_root: asset_root.to_path_buf(),
 			skip_clear,
-			slot_tracker: TextureSlotTracker::new(textures.len(), MAX_BINDLESS_TEXTURES as usize),
+			slot_tracker: TextureSlotTracker::new(textures.len(), BINDLESS_TEXTURES as usize),
 			textures,
 			biome_map_tex_id,
 			world_to_biome_uv: [0., 0., 0.5, 0.5],
@@ -1091,7 +1109,7 @@ impl HexRenderer {
 
 	pub fn texture_descriptors(&self) -> Vec<DescriptorImageInfo<'_>> {
 		let fallback = &self.textures[0];
-		(0..MAX_BINDLESS_TEXTURES as usize)
+		(0..BINDLESS_TEXTURES as usize)
 			.map(|i| {
 				let view = self.textures.get(i).unwrap_or(fallback);
 				DescriptorImageInfo { image_view: Some(view), ..default() }
