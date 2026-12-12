@@ -9,7 +9,7 @@ pub use procedural::{DEFAULT_WORLD_PARAMS_PATH, ProceduralParams, ProceduralWorl
 use crate::renderer::{BAB_VARIANT_COUNT, BAB_VARIANT_START, DEBUG_VARIANT_INDEX, FEATURE_VARIANT_START, FULL_LAND_VARIANTS, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START, TILE_VARIANT_DIRS, WATER_VARIANT_INDEX};
 
 pub const DEFAULT_WORLD_RADIUS: i32 = 7;
-/// Vertical step height in GLB units (`STEP_H = 1.25` in `ulam/slope/common.ulam`).
+/// Vertical step height in GLB units (`STEP_H = 1.25` in `assets/slope/common.ulam`).
 pub const SLOPE_STEP_H_GLB: f32 = 1.25;
 /// Vertical step height in world space (`SLOPE_STEP_H_GLB * sqrt(3) / 12`).
 pub const SLOPE_STEP_H_WORLD: f32 = SLOPE_STEP_H_GLB * 0.144_337_57;

@@ -22,14 +22,14 @@
 
 ## 2. Geometry & Asset Pipeline
 
-- **Geometry Authority in `ulam`**: All 3D tile meshes originate from declarative `.ulam` scripts in `ulam/`—never edit `.glb` binaries directly. Trace geometric, seam, or bounding errors back to the originating `.ulam` sources.
+- **Geometry Authority in `assets/`**: All 3D tile meshes originate from declarative `.ulam` scripts under `assets/` (`river/`, `dualblob/`, `slope/`, `features/`)—never edit `.glb` binaries directly. `ulam/` is only the compiler checkout, never an asset location. Trace geometric, seam, or bounding errors back to the originating `.ulam` sources.
 - **Geometry Clarification**: Confirm edge heights, water bank profiles, and placement semantics before generating or altering `.ulam` procedural geometry.
 - **No Skirt Workarounds**: Hex tiles must be seamless by connecting their edges directly—never add side/bottom skirts to hide seam gaps (exposing gaps to the hole detector is preferred).
 - **Hero-Tile Iteration**: When refining a tile family (e.g. `coast_*`, `mouth_*`, `tile_*`), iterate on a single representative hero tile first—compiling and **visually inspecting** it directly with `glbviewer` (without baking) to ensure it meets the visual goals before generalizing to family constraints and batch-compiling/baking the full family.
 - **Incremental Gallery Monitoring**: When batch-compiling a tile family, run `./scripts/gallery.py --watch` alongside the build so the contact-sheet gallery updates incrementally as tiles finish.
 - **Quick Iteration Bakes**: All iteration/visual-check bakes use quick encode (`hero.fish --quick` / `bake.fish --quick`, ~3× faster, slightly lower BC7 quality). Quick vs normal encode quality difference is negligible (user ruling 2026-12-12) — use quick freely, no need to gate normal bakes (note `.baked` stamps don't distinguish quick vs normal; touch the baker binary or delete stamps to force a rebake).
 - **Standard Asset Progression** (see `specs/baking.md`):
-  1. Compile procedural `.glb` assets from `ulam/`.
+  1. Compile procedural `.glb` assets from `assets/**/*.ulam`.
   2. Normalize bounds via `asset-tools -- align` so global ground minimum height is standardized at zero.
   3. Optimize source meshes to runtime variants (`optimize-3d`, `optimize-impostors`).
   4. Bake view passes, normal maps, and shadow casters using `./scripts/bake.fish` (never hand-roll one-off baking loops).
@@ -75,5 +75,5 @@ All detailed formulas, axis orientations, and matrix layouts live in `specs/`. A
 - **Render Pipelines & Shaders**: `src/renderer/`, `shaders/`
 - **Offline Baker**: `src/bin/baker.rs`, `shaders/baker.wgsl`, `scripts/bake.fish`
 - **Tooling & Asset Processing**: `tools/src/main.rs`
-- **Procedural Geometry**: `ulam/`
+- **Procedural Geometry**: `assets/{river,dualblob,slope,features}/*.ulam`
 - **System Specifications**: `specs/`

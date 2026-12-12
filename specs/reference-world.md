@@ -20,8 +20,8 @@ A normal `ProceduralParams` file with `layout: "reference"` plus a
   authored inland → offshore. Shared points form junctions and the
   distributary fan; mouths/estuary tiles derive from the paths.
 - `camera_yaw_deg` (180 = looking south from the north/Arabia shore),
-  `camera_pan_world`, `camera_zoom` — benchmark framing (informational;
-  CLI flags win).
+  `camera_pan` (CLI pan units), `camera_zoom` — benchmark framing
+  (informational; CLI flags win).
 
 Elevation: signed coast distance → `lerp(-0.55, 0.34, smoothstep(-2.5, 6.5, d))`
 plus small fbm detail and the islet bump. `chan_factor` from distance
@@ -36,7 +36,7 @@ offshore instead of ending in rectangles.
 # --yaw/--zoom/--pan flags override it)
 ```
 
-(Preset camera: yaw 180, zoom 0.7, pan centred at world (-2,-4) —
+(Preset camera: yaw 180, zoom 0.65, pan centred at world (-2,-4) —
 delta centre-left, islet (west, x=-11) right-of-centre at yaw 180,
 ~51% land in frame. Pan ≈ world × (295, 209) px, zoom-invariant;
 verify with `--pick 960,540`.)

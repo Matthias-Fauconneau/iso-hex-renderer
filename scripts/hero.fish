@@ -31,21 +31,26 @@ for input in $argv
     set -l name (string replace -r '\.(ulam|glb)$' '' (basename $input))
     set -a names $name
     set -l entry
-    set -l commons assets/dualblob/common.ulam
+    set -l commons
     set -l outdir assets/source
     if test -f assets/river/$name.ulam
         set entry assets/river/$name.ulam
-        set -a commons assets/river/common.ulam
+        set commons assets/dualblob/common.ulam assets/river/common.ulam
+    else if test -f assets/slope/$name.ulam
+        set entry assets/slope/$name.ulam
+        set commons assets/slope/common.ulam
     else if test -f assets/dualblob/$name.ulam
         set entry assets/dualblob/$name.ulam
+        set commons assets/dualblob/common.ulam
     else if test -f assets/features/$name.ulam
         set entry assets/features/$name.ulam
+        set commons assets/dualblob/common.ulam
         set outdir assets/source/features
     else
-        echo "Error: no assets/river/$name.ulam, assets/dualblob/$name.ulam or assets/features/$name.ulam" >&2
+        echo "Error: no assets/{river,dualblob,slope,features}/$name.ulam" >&2
         exit 1
     end
-    # Skip compile when the GLB is at least as new as the entry and both
+    # Skip compile when the GLB is at least as new as the entry and all
     # commons (e.g. tiles already rebuilt by an earlier hero subset run).
     set -l up_to_date 0
     if not set -q _flag_force[1]; and test -f $outdir/$name.glb

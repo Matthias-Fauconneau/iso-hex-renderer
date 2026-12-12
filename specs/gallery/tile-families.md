@@ -1,6 +1,6 @@
 # Hex Tile Families Gallery
 
-After enabling the 2-pass `smooth_water_step` filter in [procedural.rs](../src/world/procedural.rs#L521-L567) and widening the `L-W` corner inset to `2.55` in [ulam/dualblob/common.ulam](../ulam/dualblob/common.ulam#L212-L213), the 82 terrain tiles partition into the following functional families.
+After enabling the 2-pass `smooth_water_step` filter in [procedural.rs](../src/world/procedural.rs#L521-L567) and widening the `L-W` corner inset to `2.55` in [assets/dualblob/common.ulam](../assets/dualblob/common.ulam#L212-L213), the 82 terrain tiles partition into the following functional families.
 
 ---
 

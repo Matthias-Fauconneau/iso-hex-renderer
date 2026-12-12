@@ -5,7 +5,7 @@ Centralized specification for the asset preparation and offline baking pipeline:
 ## 1. Pipeline Stages & Directory Layout
 
 ```text
-ulam/*.ulam
+assets/**/*.ulam
   │  (ulam compiler)
   ▼
 assets/source/<tile>.glb          # Original unoptimized full-detail meshes (6m hex apothem)
@@ -26,7 +26,7 @@ Non-tile feature overlays follow the same layout under a `features/` subdirector
 
 ## 2. Source Mesh Conventions (`assets/source/*.glb`)
 
-- **Generated with `ulam`**: All `.glb` geometry is synthesized from `.ulam` scripts in `ulam/` (never hand-patch `.glb` binaries).
+- **Generated with `ulam`**: All `.glb` geometry is synthesized from `.ulam` scripts under `assets/` (never hand-patch `.glb` binaries; `ulam/` is only the compiler checkout).
 - **Metric scale**: Regular hexes have center-to-side apothem `6.0` (`--scale "1/2/6"` in `scripts/bake.fish`).
 - **Receiver-only materials**: Ground, mud, and water primitives are tagged `material(..., name: "receiver_*")`:
   - `baker` marks them `!prim.casts_shadow` and excludes them from `--sun-out` sun-caster passes.

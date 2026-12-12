@@ -1,6 +1,6 @@
 # Essential Hexagonal Dual-Blob Tile Set Specification
 
-Modular 3D hexagonal estuary/saltmarsh tiles generated with `ulam` from `ulam/dualblob/common.ulam`.
+Modular 3D hexagonal estuary/saltmarsh tiles generated with `ulam` from `assets/dualblob/common.ulam`.
 
 ## 1. Geometry & Seam Invariants
 
@@ -32,9 +32,9 @@ Modular 3D hexagonal estuary/saltmarsh tiles generated with `ulam` from `ulam/du
 # Watch gallery incrementally while compiling
 ./scripts/gallery.py -i assets/source -o gallery.png -c 8 --watch &
 
-for f in ulam/dualblob/db_*.ulam; do
+for f in assets/dualblob/db_*.ulam; do
   name=$(basename "$f" .ulam)
-  ulam ulam/dualblob/common.ulam "$f" -o "assets/source/$name.glb" --seed=1
+  ulam assets/dualblob/common.ulam "$f" -o "assets/source/$name.glb"
 done
 
 cargo run --release -p asset-tools -- align assets/source
