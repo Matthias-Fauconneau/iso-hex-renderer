@@ -504,6 +504,16 @@ fn parse_foliage_bin(bytes: &[u8], dst: &mut Vec<u32>) -> Result<Vec<(u32, u32)>
 	Ok(mips)
 }
 
+/// Read a float metadata file; `Ok(None)` when missing (variant mid-bake),
+/// hard error on parse/other IO failures.
+fn read_meta_f32(path: &Path) -> Result<Option<f32>> {
+	match std::fs::read_to_string(path) {
+		Ok(s) => Ok(Some(s.trim().parse::<f32>().map_err(|e| format!("Failed to parse {}: {e}", path.display()))?)),
+		Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+		Err(e) => Err(format!("Failed to read {}: {e}", path.display()).into()),
+	}
+}
+
 fn read_glb_json(path: &Path) -> Option<serde_json::Value> {
 	use std::io::Read;
 	let mut f = std::fs::File::open(path).ok()?;
@@ -844,27 +854,38 @@ impl HexRenderer {
 			variants.push(LazyTileVariant::default());
 
 			if pitch.is_none() {
-				let pitch_path = asset_dir.join("pitch");
-				let pitch_str = std::fs::read_to_string(&pitch_path).map_err(|e| format!("Failed to read {}: {e}", pitch_path.display()))?;
-				pitch = Some(pitch_str.trim().parse::<f32>().map_err(|e| format!("Failed to parse {}: {e}", pitch_path.display()))?.to_radians());
+				match read_meta_f32(&asset_dir.join("pitch"))? {
+					Some(pitch_deg) => pitch = Some(pitch_deg.to_radians()),
+					None => eprintln!("warning: missing pitch in {}; skipping (bake in progress?)", asset_dir.display()),
+				}
 			}
 
 			let elev_path = asset_dir.join("sun_elev");
-			let elev_str = std::fs::read_to_string(&elev_path).map_err(|e| format!("Failed to read {}: {e}", elev_path.display()))?;
-			let elev_rad = elev_str.trim().parse::<f32>().map_err(|e| format!("Failed to parse {}: {e}", elev_path.display()))?.to_radians();
-			if dir_name == "debug_tile" {
-				debug_sun_elev = Some(elev_rad);
-			} else if let Some(expected) = sun_elev {
-				assert!((elev_rad - expected).abs() < 1e-4, "Mismatched sun_elev in {}: {} vs {}", elev_path.display(), elev_rad.to_degrees(), expected.to_degrees());
-			} else {
-				sun_elev = Some(elev_rad);
+			match read_meta_f32(&elev_path)? {
+				Some(elev_deg) => {
+					let elev_rad = elev_deg.to_radians();
+					if dir_name == "debug_tile" {
+						debug_sun_elev = Some(elev_rad);
+					} else if let Some(expected) = sun_elev {
+						assert!((elev_rad - expected).abs() < 1e-4, "Mismatched sun_elev in {}: {} vs {}", elev_path.display(), elev_rad.to_degrees(), expected.to_degrees());
+					} else {
+						sun_elev = Some(elev_rad);
+					}
+				},
+				None => eprintln!("warning: missing sun_elev in {}; skipping sun check", elev_path.display()),
 			}
 
 			let hs_path = asset_dir.join("height_scale");
-			let hs_str = std::fs::read_to_string(&hs_path).map_err(|e| format!("Failed to read {}: {e}", hs_path.display()))?;
-			let hs = hs_str.trim().parse::<f32>().map_err(|e| format!("Failed to parse {}: {e}", hs_path.display()))?;
-			assert!(hs > 0. && hs.is_finite(), "Invalid height_scale in {}: {hs}", hs_path.display());
-			height_scales.push(hs);
+			match read_meta_f32(&hs_path)? {
+				Some(hs) => {
+					assert!(hs > 0. && hs.is_finite(), "Invalid height_scale in {}: {hs}", hs_path.display());
+					height_scales.push(hs);
+				},
+				None => {
+					eprintln!("warning: missing height_scale in {}; using global max", hs_path.display());
+					height_scales.push(0.0);
+				},
+			}
 		}
 
 		let pitch = pitch.ok_or("No tile variants configured")?;
@@ -872,7 +893,12 @@ impl HexRenderer {
 		let debug_sun_elev = debug_sun_elev.unwrap_or(sun_elev);
 		// The shared shadow buffer stores caster heights normalized by a single
 		// global scale, while each variant's height textures use their own scale.
-		let height_scale = height_scales.iter().copied().reduce(f32::max).ok_or("No tile variants configured")?;
+		let height_scale = height_scales.iter().copied().filter(|&v| v > 0.).reduce(f32::max).ok_or("No tile variants configured")?;
+		for hs in &mut height_scales {
+			if *hs <= 0. {
+				*hs = height_scale;
+			}
+		}
 
 		let dummy_depth_img = Image::new(
 			&context.memory_allocator,
