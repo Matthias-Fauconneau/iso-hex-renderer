@@ -427,7 +427,7 @@ pub const CANONICAL_BAB_SPECS: [(usize, [u8; 6], f32); BAB_VARIANT_COUNT] = [
 	(269, [0, 1, 3, 1, 1, 3], 1.1), // bab_185 derived-signature coverage (x2 geography)
 	(270, [1, 1, 1, 4, 1, 3], -0.95), // bab_186 derived-signature coverage (x2 geography)
 	(271, [2, 4, 2, 5, 2, 4], 0.85), // bab_187 derived-signature coverage (x2 geography)
-	(272, [2, 5, 5, 4, 4, 2], -0.6), // bab_188 derived-signature coverage (x2 geography)
+	(272, [2, 5, 5, 4, 4, 2], -0.3), // bab_188 derived-signature coverage (x2 geography)
 	(273, [3, 0, 3, 1, 0, 0], 0.85), // bab_189 derived-signature coverage (x2 geography)
 	(274, [3, 0, 3, 3, 0, 3], 0.7), // bab_190 derived-signature coverage (x2 geography)
 	(275, [3, 3, 3, 0, 0, 0], -0.65), // bab_191 derived-signature coverage (x2 geography)
@@ -454,6 +454,13 @@ pub const CANONICAL_BAB_SPECS: [(usize, [u8; 6], f32); BAB_VARIANT_COUNT] = [
 	(296, [3, 2, 1, 1, 3, 0], -0.65), // bab_212 derived-signature coverage (graph v2)
 	(297, [4, 2, 5, 2, 2, 2], -0.6), // bab_213 derived-signature coverage (graph v2)
 	(298, [4, 5, 5, 5, 4, 2], 0.5), // bab_214 derived-signature coverage (graph v2)
+	(299, [0, 3, 2, 3, 0, 0], 0.65), // bab_215 derived-signature coverage (graph v2)
+	(300, [2, 5, 5, 4, 2, 4], -0.55), // bab_216 derived-signature coverage (graph v2)
+	(301, [3, 2, 2, 2, 3, 0], 0.8), // bab_217 derived-signature coverage (graph v2)
+	(302, [3, 3, 1, 1, 0, 0], -0.7), // bab_218 derived-signature coverage (graph v2)
+	(303, [3, 5, 5, 2, 3, 0], 0.6), // bab_219 derived-signature coverage (graph v2)
+	(304, [2, 1, 3, 0, 1, 1], 0.6), // bab_220 derived-signature coverage (graph v2 r32)
+	(305, [5, 5, 5, 3, 0, 0], 0.7), // bab_221 derived-signature coverage (graph v2 r32)
 ];
 
 /// Rotate canonical bab edge states by `yaw` steps (state at canonical edge e lands at e+yaw).
@@ -632,18 +639,18 @@ pub fn bab_mouth_candidate(water_mask: u8, river_dir: usize) -> bool {
 
 /// Canonical `(low_edge_mask, low_vert_mask)` pairs at yaw = 0 for `slope_01..slope_12`.
 pub const CANONICAL_SLOPE_SPECS: [(u8, u8); SLOPE_VARIANT_COUNT] = [
-	(7, 39),  // 303: slope_01_half_plane
-	(3, 35),  // 304: slope_02_concave_bay
-	(15, 47), // 305: slope_03_convex_ridge
-	(1, 33),  // 306: slope_04_low_pocket
-	(5, 39),  // 307: slope_05_bend120
-	(36, 54), // 308: slope_06_double_bends
-	(52, 62), // 309: slope_07_bifurcation_left
-	(44, 62), // 310: slope_08_dogleg_right
-	(42, 63), // 311: slope_09_birdsfoot
-	(54, 63), // 312: slope_10_straight_channel
-	(58, 63), // 313: slope_11_dogleg_left
-	(55, 63), // 314: slope_12_high_tongue
+	(7, 39),  // 310: slope_01_half_plane
+	(3, 35),  // 311: slope_02_concave_bay
+	(15, 47), // 312: slope_03_convex_ridge
+	(1, 33),  // 313: slope_04_low_pocket
+	(5, 39),  // 314: slope_05_bend120
+	(36, 54), // 315: slope_06_double_bends
+	(52, 62), // 316: slope_07_bifurcation_left
+	(44, 62), // 317: slope_08_dogleg_right
+	(42, 63), // 318: slope_09_birdsfoot
+	(54, 63), // 319: slope_10_straight_channel
+	(58, 63), // 320: slope_11_dogleg_left
+	(55, 63), // 321: slope_12_high_tongue
 ];
 
 /// Resolve a slope `(low_edge_mask, low_vert_mask)` pair to `(variant_index, yaw_index)`.
