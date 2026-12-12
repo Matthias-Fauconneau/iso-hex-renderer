@@ -314,21 +314,38 @@ fn queue_render(queue: &mut Vec<QueuedRender>, output: PathBuf, extra: &[String]
 }
 
 /// Render every queued job. Jobs sharing world selection go to one batch
-/// process (one Vulkan device and baked-asset load) sharded across up to
-/// `--jobs` processes, and all shards run on a shared rayon pool. Returns
-/// render errors keyed by output path so each check reports independently.
+/// process (one Vulkan device and baked-asset load); the total shard count
+/// is capped at about `--jobs` — a group is subdivided only when there are
+/// fewer groups than workers, splitting the group with the most renders per
+/// shard first — so duplicate loads stay bounded while workers stay busy.
+/// Shards run on a shared rayon pool. Returns render errors keyed by output
+/// path so each check reports independently.
 fn execute_queue(queue: &[QueuedRender], bin_path: &Path, out_dir: &Path, resolution: &str, jobs: usize) -> Result<HashMap<PathBuf, String>, String> {
 	let mut groups: BTreeMap<Vec<String>, Vec<&QueuedRender>> = BTreeMap::new();
 	for job in queue {
 		groups.entry(job.world.clone()).or_default().push(job);
 	}
+	let groups: Vec<(&Vec<String>, &Vec<&QueuedRender>)> = groups.iter().collect();
+
+	// One shard per group, then keep splitting the group with the most
+	// renders per shard until the shard budget (≈ --jobs) is exhausted.
+	let budget = jobs.max(1);
+	let mut counts: Vec<usize> = vec![1; groups.len()];
+	while counts.iter().sum::<usize>() < budget {
+		let Some(best) = (0..groups.len())
+			.filter(|&i| counts[i] < groups[i].1.len())
+			.max_by_key(|&i| (groups[i].1.len() * 1024 / counts[i], groups[i].1.len()))
+		else {
+			break;
+		};
+		counts[best] += 1;
+	}
 
 	let mut shards: Vec<(usize, Vec<String>, Vec<&QueuedRender>)> = Vec::new();
-	for (world, group) in &groups {
-		let count = jobs.max(1).min(group.len());
+	for ((world, group), &count) in groups.iter().zip(&counts) {
 		for offset in 0..count {
 			let selected = group.iter().skip(offset).step_by(count).copied().collect();
-			shards.push((shards.len(), world.clone(), selected));
+			shards.push((shards.len(), (*world).clone(), selected));
 		}
 	}
 
