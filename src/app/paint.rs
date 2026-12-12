@@ -74,8 +74,9 @@ impl App {
 		self.ensure_mangrove_coverage(width, height, px_per_world, sin, view_angle, cam_off_px);
 		if self.biome_map_epoch != Some(self.world_epoch) {
 			let proc_world = (!self.debug_world && !self.water_world && !self.shrub_world).then_some(&self.mangrove_world);
-			let (data, uv) = ProceduralWorld::build_biome_map(&self.cells, proc_world, 256, self.shrub_world);
-			self.renderer.set_biome_map(context, commands, 256, 256, &data, uv)?;
+			const BIOME_MAP_SIZE: u32 = 1024;
+			let (data, uv) = ProceduralWorld::build_biome_map(&self.cells, proc_world, BIOME_MAP_SIZE, self.shrub_world);
+			self.renderer.set_biome_map(context, commands, BIOME_MAP_SIZE, BIOME_MAP_SIZE, &data, uv)?;
 			let (decals, decal_indices, slices) = if !self.debug_world && !self.water_world && !self.shrub_world {
 				build_terrain_decals(
 					&self.cells,
