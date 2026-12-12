@@ -3,7 +3,7 @@ use std::{cell::RefCell, collections::{HashMap, HashSet, VecDeque}, path::Path};
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
-use super::{CANONICAL_BAB_SPECS, CANONICAL_DUAL_BLOB_SPECS, HEX_DIRS, HexCell, bab_delta_mouth_candidate, bab_mouth_candidate, has_exact_dual_blob_variant, resolve_bab_fallback, resolve_bab_tier0, resolve_bab_variant, resolve_dual_blob_variant};
+use super::{CANONICAL_BAB_SPECS, CANONICAL_DUAL_BLOB_SPECS, HEX_DIRS, HexCell, bab_delta_mouth_candidate, bab_mouth_candidate, bab_rotate_states, has_exact_dual_blob_variant, resolve_bab_fallback, resolve_bab_tier0, resolve_bab_variant, resolve_dual_blob_variant};
 use crate::renderer::{
 	ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, ALGAE_FEATURE_COUNT, ALGAE_FEATURE_START, BAOBAB_FEATURE_COUNT, BAOBAB_FEATURE_START, DEADWOOD_FEATURE_COUNT, DEADWOOD_FEATURE_START, FEVER_TREE_FEATURE_COUNT, FEVER_TREE_FEATURE_START, FISH_SCHOOL_FEATURE_COUNT, FISH_SCHOOL_FEATURE_START, FULL_LAND_VARIANTS, MANGROVE_BUSH_FEATURE_COUNT, MANGROVE_BUSH_FEATURE_START,
 	MANGROVE_FEATURE_COUNT, MANGROVE_FEATURE_START, MANGROVE_ISLET_FEATURE_COUNT, MANGROVE_ISLET_FEATURE_START, PALM_FEATURE_COUNT, PALM_FEATURE_START, SALICORNIA_MAT_FEATURE_COUNT, SALICORNIA_MAT_FEATURE_START, SCRUB_TREE_FEATURE_COUNT, SCRUB_TREE_FEATURE_START, SEA_TURTLE_FEATURE_COUNT, SEA_TURTLE_FEATURE_START, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START,
@@ -640,6 +640,9 @@ pub struct WorldMapCell {
 	pub savanna: f32,
 	pub shelf: f32,
 	pub mud: f32,
+	/// True when this hex's bab archetype came from fallback resolution
+	/// (no exact catalogue match; placed states differ from derived).
+	pub bab_fallback: bool,
 }
 
 /// Infinite, deterministic procedural mangrove world that generates hexes just-in-time
@@ -666,6 +669,8 @@ pub struct ProceduralWorld {
 	/// World-space centerline segments (estuary/mouth reaches) driving
 	/// the biome-map mud channel; rebuilt when rivers are ensured.
 	mud_segments: Vec<(f64, f64, f64, f64)>,
+	/// Hexes whose bab archetype was fallback-resolved (see BAB-FALLBACK warnings).
+	fallback_hexes: HashSet<(i32, i32)>,
 	/// Mudzone/estuary/mouth hex centres for the broad mudflat factor.
 	mud_centres: Vec<(f64, f64)>,
 	mud_epoch: u64,
@@ -693,6 +698,7 @@ impl ProceduralWorld {
 			water_cache: RefCell::new(Default::default()),
 			biome_cache: RefCell::new(Default::default()),
 			mud_segments: Vec::new(),
+			fallback_hexes: HashSet::new(),
 			mud_centres: Vec::new(),
 			mud_epoch: 0,
 		}
@@ -753,6 +759,7 @@ impl ProceduralWorld {
 					savanna: self.biome_savanna_factor_from_field(wx as f64, wz as f64, field),
 					shelf: self.coastal_shelf_factor_from_field(wx as f64, wz as f64, field),
 					mud: self.mud_factor_from_field(wx as f64, wz as f64, field),
+					bab_fallback: self.fallback_hexes.contains(&(q, r)),
 				}
 			})
 			.collect()
@@ -1596,14 +1603,80 @@ impl ProceduralWorld {
 		HEX_DIRS.iter().any(|&(dq, dr)| self.is_mudzone_hex(q + dq, r + dr))
 	}
 
-	/// Derive Bab-el-Mandeb edge states symmetrically from classifications
-	/// (shared edges always agree from both sides) and resolve an archetype.
-	fn resolve_bab_hex(&mut self, q: i32, r: i32, edge_mask: u8, river_mask: u8, lvl: u8) -> Option<(usize, usize)> {
+	fn bab_zone_flags(&mut self, q: i32, r: i32, river_mask: u8) -> (bool, bool, bool, bool, bool) {
 		let is_est = self.estuary_tiles.contains(&(q, r));
 		let is_mouth = self.mouth_tiles.contains(&(q, r));
 		let is_river = river_mask != 0;
 		let mudzone = !is_est && !is_mouth && !is_river && self.is_mudzone_hex(q, r);
 		let sabkha = !is_est && !is_mouth && !is_river && !mudzone && self.is_sabkha_hex(q, r);
+		(is_est, is_mouth, is_river, mudzone, sabkha)
+	}
+
+	/// Whether hex `n` will actually resolve as a bab tile: hard zones
+	/// (estuary/mouth/river/mudzone) always do via fallback; sabkha-only
+	/// hexes only when a tier-0 archetype exists for their derived
+	/// signature. Used to predict neighbour rim heights during derivation.
+	fn neighbour_will_be_bab(&mut self, n: (i32, i32), depth: u32) -> bool {
+		if self.relief_level(n.0, n.1) > 0 {
+			return false;
+		}
+		let n_river_mask = self.resolved_river_mask(n.0, n.1);
+		let (is_est, is_mouth, is_river, mudzone, sabkha) = self.bab_zone_flags(n.0, n.1, n_river_mask);
+		if is_est || is_mouth || is_river || mudzone {
+			return true;
+		}
+		if !sabkha {
+			return false;
+		}
+		let n_edge_mask = self.water_mask(n.0, n.1);
+		let (derived, _) = self.derive_bab_states(n.0, n.1, n_edge_mask, n_river_mask, is_est, is_mouth, mudzone, sabkha, depth);
+		resolve_bab_variant(derived, 0).is_some() || resolve_bab_tier0(derived, 0).is_some()
+	}
+
+	/// Derive edge states for one hex. At depth > 0, edges toward
+	/// neighbours that will not resolve as bab derive L (their datum
+	/// rims) and are marked must-match for fallback; depth 0 is the
+	/// plain zone rule (used for neighbour prediction).
+	#[allow(clippy::too_many_arguments)]
+	fn derive_bab_states(
+		&mut self,
+		q: i32,
+		r: i32,
+		edge_mask: u8,
+		river_mask: u8,
+		is_est: bool,
+		is_mouth: bool,
+		mudzone: bool,
+		sabkha: bool,
+		depth: u32,
+	) -> ([u8; 6], u8) {
+		let mut states = [0u8; 6];
+		let mut must_match: u8 = 0;
+		for (e, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
+			let n = (q + dq, r + dr);
+			states[e] = if (edge_mask >> e) & 1 != 0 {
+				5
+			} else if (river_mask >> e) & 1 != 0 {
+				must_match |= 1 << e;
+				if is_est || is_mouth || self.estuary_tiles.contains(&n) || self.mouth_tiles.contains(&n) { 4 } else { 3 }
+			} else {
+				let n_mud = self.is_mudzone_hex(n.0, n.1);
+				let n_sab = !n_mud && self.is_sabkha_hex(n.0, n.1);
+				let n_bab = depth == 0 || self.neighbour_will_be_bab(n, depth - 1);
+				if depth > 0 && !n_bab {
+					must_match |= 1 << e;
+				}
+				let est_ctx = is_est || is_mouth || self.estuary_tiles.contains(&n) || self.mouth_tiles.contains(&n);
+				if est_ctx && n_bab { 2 } else if mudzone && n_mud && n_bab { 2 } else if n_bab && (mudzone || n_mud || sabkha || n_sab) { 1 } else { 0 }
+			};
+		}
+		(states, must_match)
+	}
+
+	/// Derive Bab-el-Mandeb edge states symmetrically from classifications
+	/// (shared edges always agree from both sides) and resolve an archetype.
+	fn resolve_bab_hex(&mut self, q: i32, r: i32, edge_mask: u8, river_mask: u8, lvl: u8) -> Option<(usize, usize)> {
+		let (is_est, is_mouth, is_river, mudzone, sabkha) = self.bab_zone_flags(q, r, river_mask);
 		if !(is_est || is_mouth || is_river || mudzone || sabkha) {
 			return None;
 		}
@@ -1612,21 +1685,7 @@ impl ProceduralWorld {
 		if lvl > 0 {
 			return None;
 		}
-		let mut states = [0u8; 6];
-		for (e, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
-			let n = (q + dq, r + dr);
-			states[e] = if (edge_mask >> e) & 1 != 0 {
-				5
-			} else if (river_mask >> e) & 1 != 0 {
-				if is_est || is_mouth || self.estuary_tiles.contains(&n) || self.mouth_tiles.contains(&n) { 4 } else { 3 }
-			} else if is_est || is_mouth || self.estuary_tiles.contains(&n) || self.mouth_tiles.contains(&n) {
-				2
-			} else {
-				let n_mud = self.is_mudzone_hex(n.0, n.1);
-				let n_sab = !n_mud && self.is_sabkha_hex(n.0, n.1);
-				if mudzone && n_mud { 2 } else if mudzone || n_mud || sabkha || n_sab { 1 } else { 0 }
-			};
-		}
+		let (states, must_match) = self.derive_bab_states(q, r, edge_mask, river_mask, is_est, is_mouth, mudzone, sabkha, 2);
 		let roll = (hash_2d(q, r, self.params.seed ^ 0xBAB5) % 100) as u8;
 		if let Some(res) = resolve_bab_variant(states, roll) {
 			return Some(res);
@@ -1634,11 +1693,21 @@ impl ProceduralWorld {
 		// Hard zones (channel/estuary/mouth/mudzone) always resolve (tiered
 		// fallback preserves sea+channel masks); sabkha-only hexes fall
 		// through to dualblob/slope instead of breaking coastal connectivity.
-		if is_est || is_mouth || is_river || mudzone {
-			Some(resolve_bab_fallback(states))
+		// Fallback placement is never silent: warn with the flipped
+		// edges and record the hex for world-map export/tools.
+		let resolved = if is_est || is_mouth || is_river || mudzone {
+			Some(resolve_bab_fallback(states, must_match))
 		} else {
-			resolve_bab_tier0(states)
+			resolve_bab_tier0(states, must_match)
+		};
+		if let Some((variant_index, yaw_index)) = resolved {
+			let canon = CANONICAL_BAB_SPECS[variant_index - BAB_VARIANT_START].1;
+			let placed = bab_rotate_states(canon, yaw_index);
+			let flips: Vec<usize> = (0..6).filter(|&e| placed[e] != states[e]).collect();
+			eprintln!("BAB-FALLBACK ({q},{r}) derived={states:?} -> var {variant_index} yaw {yaw_index} flips={flips:?}");
+			self.fallback_hexes.insert((q, r));
 		}
+		resolved
 	}
 
 	fn resolve_tile(&mut self, q: i32, r: i32) -> (usize, usize) {

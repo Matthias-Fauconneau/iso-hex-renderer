@@ -303,6 +303,104 @@ pub const CANONICAL_BAB_SPECS: [(usize, [u8; 6], f32); BAB_VARIANT_COUNT] = [
 	(148, [3, 2, 4, 2, 3, 2], 0.0), // bab_64 alternating triple confluence, one estuary channel, mudflat sides
 	(149, [4, 2, 4, 2, 3, 2], 0.0), // bab_65 alternating triple confluence, one wadi channel, mudflat sides
 	(150, [5, 5, 5, 2, 2, 5], 0.0), // bab_66 quadruple-sea bay corner, mudflat sides
+	(151, [1, 1, 1, 1, 1, 1], 0.0), // bab_67 all-sabkha salt crust
+	(152, [0, 1, 1, 5, 5, 5], 0.0), // bab_68 derived-signature coverage
+	(153, [0, 0, 0, 3, 1, 1], 0.0), // bab_69 derived-signature coverage
+	(154, [0, 5, 5, 5, 1, 1], 0.0), // bab_70 derived-signature coverage
+	(155, [0, 0, 0, 0, 1, 1], 0.0), // bab_71 derived-signature coverage
+	(156, [0, 0, 0, 3, 1, 3], 0.0), // bab_72 derived-signature coverage
+	(157, [0, 3, 1, 3, 1, 3], 0.0), // bab_73 derived-signature coverage
+	(158, [0, 1, 1, 4, 1, 1], 0.0), // bab_74 derived-signature coverage
+	(159, [0, 0, 0, 1, 1, 5], 0.0), // bab_75 derived-signature coverage
+	(160, [0, 0, 0, 0, 0, 3], 0.0), // bab_76 derived-signature coverage
+	(161, [0, 4, 1, 4, 1, 3], 0.0), // bab_77 derived-signature coverage
+	(162, [0, 3, 1, 1, 1, 3], 0.0), // bab_78 derived-signature coverage
+	(163, [0, 0, 0, 0, 1, 3], 0.0), // bab_79 derived-signature coverage
+	(164, [0, 5, 1, 1, 1, 1], 0.0), // bab_80 derived-signature coverage
+	(165, [0, 3, 1, 4, 1, 3], 0.0), // bab_81 derived-signature coverage
+	(166, [0, 0, 5, 1, 1, 1], 0.0), // bab_82 derived-signature coverage
+	(167, [0, 0, 0, 1, 1, 3], 0.0), // bab_83 derived-signature coverage
+	(168, [0, 0, 0, 0, 3, 1], 0.0), // bab_84 derived-signature coverage
+	(169, [0, 0, 0, 5, 1, 1], 0.0), // bab_85 derived-signature coverage
+	(170, [0, 0, 0, 3, 0, 3], 0.0), // bab_86 derived-signature coverage
+	(171, [0, 1, 1, 1, 0, 5], 0.0), // bab_87 derived-signature coverage
+	(172, [0, 1, 1, 1, 1, 5], 0.0), // bab_88 derived-signature coverage
+	(173, [0, 0, 1, 1, 1, 5], 0.0), // bab_89 derived-signature coverage
+	(174, [0, 0, 0, 0, 0, 1], 0.0), // bab_90 derived-signature coverage
+	(175, [0, 1, 1, 3, 1, 1], 0.0), // bab_91 derived-signature coverage
+	(176, [0, 1, 0, 1, 1, 4], 0.0), // bab_92 derived-signature coverage
+	(177, [0, 3, 0, 3, 1, 1], 0.0), // bab_93 derived-signature coverage
+	(178, [0, 3, 0, 3, 1, 3], 0.0), // bab_94 derived-signature coverage
+	(179, [0, 1, 1, 4, 1, 3], 0.0), // bab_95 derived-signature coverage
+	(180, [0, 0, 1, 3, 1, 1], 0.0), // bab_96 derived-signature coverage
+	(181, [0, 3, 0, 3, 0, 3], 0.0), // bab_97 derived-signature coverage
+	(182, [0, 0, 1, 0, 0, 1], 0.0), // bab_98 derived-signature coverage
+	(183, [0, 0, 1, 1, 3, 1], 0.0), // bab_99 derived-signature coverage
+	(184, [0, 0, 0, 1, 0, 1], 0.0), // bab_100 derived-signature coverage
+	(185, [0, 0, 1, 3, 1, 3], 0.0), // bab_101 derived-signature coverage
+	(186, [0, 0, 0, 1, 1, 4], 0.0), // bab_102 derived-signature coverage
+	(187, [0, 1, 1, 3, 1, 3], 0.0), // bab_103 derived-signature coverage
+	(188, [0, 1, 1, 3, 0, 3], 0.0), // bab_104 derived-signature coverage
+	(189, [0, 0, 1, 3, 0, 3], 0.0), // bab_105 derived-signature coverage
+	(190, [0, 3, 1, 4, 1, 1], 0.0), // bab_106 derived-signature coverage
+	(191, [0, 0, 1, 1, 1, 3], 0.0), // bab_107 derived-signature coverage
+	(192, [0, 0, 5, 1, 1, 5], 0.0), // bab_108 derived-signature coverage
+	(193, [0, 0, 3, 1, 3, 1], 0.0), // bab_109 derived-signature coverage
+	(194, [0, 0, 0, 4, 2, 4], 0.0), // bab_110 derived-signature coverage
+	(195, [0, 0, 2, 4, 2, 4], 0.0), // bab_111 derived-signature coverage
+	(196, [0, 4, 2, 4, 2, 2], 0.0), // bab_112 derived-signature coverage
+	(197, [0, 0, 4, 2, 4, 2], 0.0), // bab_113 derived-signature coverage
+	(198, [0, 4, 2, 2, 2, 4], 0.0), // bab_114 derived-signature coverage
+	(199, [0, 2, 2, 4, 2, 4], 0.0), // bab_115 derived-signature coverage
+	(200, [0, 0, 1, 1, 1, 1], 0.0), // bab_116 derived-signature coverage
+	(201, [1, 1, 2, 2, 2, 2], 0.0), // bab_117 derived-signature coverage
+	(202, [0, 0, 0, 1, 1, 1], 0.0), // bab_118 derived-signature coverage
+	(203, [1, 1, 1, 1, 2, 2], 0.0), // bab_119 derived-signature coverage
+	(204, [1, 2, 2, 2, 2, 2], 0.0), // bab_120 derived-signature coverage
+	(205, [1, 1, 2, 2, 2, 5], 0.0), // bab_121 derived-signature coverage
+	(206, [2, 2, 4, 2, 2, 5], 0.0), // bab_122 derived-signature coverage
+	(207, [0, 5, 5, 1, 1, 1], 0.0), // bab_123 derived-signature coverage
+	(208, [1, 1, 1, 5, 5, 5], 0.0), // bab_124 derived-signature coverage
+	(209, [0, 1, 1, 1, 1, 1], 0.0), // bab_125 derived-signature coverage
+	(210, [1, 3, 1, 4, 1, 4], 0.0), // bab_126 derived-signature coverage
+	(211, [1, 5, 5, 2, 2, 2], 0.0), // bab_127 derived-signature coverage
+	(212, [1, 5, 2, 2, 2, 2], 0.0), // bab_128 derived-signature coverage
+	(213, [0, 1, 1, 1, 5, 5], 0.0), // bab_129 derived-signature coverage
+	(214, [0, 0, 5, 5, 1, 1], 0.0), // bab_130 derived-signature coverage
+	(215, [1, 1, 1, 1, 5, 5], 0.0), // bab_131 derived-signature coverage
+	(216, [1, 5, 5, 5, 2, 2], 0.0), // bab_132 derived-signature coverage
+	(217, [1, 2, 2, 2, 5, 5], 0.0), // bab_133 derived-signature coverage
+	(218, [2, 2, 2, 2, 5, 5], 0.0), // bab_134 derived-signature coverage
+	(219, [1, 1, 1, 5, 2, 2], 0.0), // bab_135 derived-signature coverage
+	(220, [1, 1, 2, 2, 5, 5], 0.0), // bab_136 derived-signature coverage
+	(221, [1, 2, 2, 2, 2, 5], 0.0), // bab_137 derived-signature coverage
+	(222, [0, 0, 1, 1, 5, 5], 0.0), // bab_138 derived-signature coverage
+	(223, [1, 1, 5, 5, 2, 2], 0.0), // bab_139 derived-signature coverage
+	(224, [1, 1, 5, 2, 2, 5], 0.0), // bab_140 derived-signature coverage
+	(225, [0, 1, 1, 2, 2, 2], 0.0), // bab_141 derived-signature coverage
+	(226, [1, 1, 5, 2, 2, 2], 0.0), // bab_142 derived-signature coverage
+	(227, [1, 1, 5, 5, 5, 5], 0.0), // bab_143 derived-signature coverage
+	(228, [0, 1, 3, 1, 0, 3], 0.0), // bab_144 derived-signature coverage
+	(229, [0, 0, 3, 1, 1, 3], 0.0), // bab_145 derived-signature coverage
+	(230, [1, 2, 2, 5, 5, 5], 0.0), // bab_146 derived-signature coverage
+	(231, [1, 1, 3, 1, 1, 3], 0.0), // bab_147 derived-signature coverage
+	(232, [0, 0, 1, 2, 2, 2], 0.0), // bab_148 derived-signature coverage
+	(233, [1, 1, 3, 1, 1, 4], 0.0), // bab_149 derived-signature coverage
+	(234, [0, 2, 2, 2, 1, 1], 0.0), // bab_150 derived-signature coverage
+	(235, [0, 0, 0, 2, 2, 1], 0.0), // bab_151 derived-signature coverage
+	(236, [0, 2, 2, 2, 2, 1], 0.0), // bab_152 derived-signature coverage
+	(237, [1, 1, 1, 2, 2, 5], 0.0), // bab_153 derived-signature coverage
+	(238, [1, 3, 1, 3, 1, 4], 0.0), // bab_154 derived-signature coverage
+	(239, [1, 1, 1, 2, 5, 5], 0.0), // bab_155 derived-signature coverage
+	(240, [1, 1, 2, 2, 1, 2], 0.0), // bab_156 derived-signature coverage
+	(241, [1, 1, 2, 1, 2, 2], 0.0), // bab_157 derived-signature coverage
+	(242, [0, 1, 2, 2, 2, 2], 0.0), // bab_158 derived-signature coverage
+	(243, [1, 2, 2, 2, 1, 5], 0.0), // bab_159 derived-signature coverage
+	(244, [0, 1, 0, 1, 1, 1], 0.0), // bab_160 derived-signature coverage
+	(245, [0, 0, 2, 2, 2, 1], 0.0), // bab_161 derived-signature coverage
+	(246, [0, 1, 0, 2, 1, 1], 0.0), // bab_162 derived-signature coverage
+	(247, [0, 1, 1, 1, 2, 2], 0.0), // bab_163 derived-signature coverage
+	(248, [1, 2, 2, 5, 2, 2], 0.0), // bab_164 derived-signature coverage
 ];
 
 /// Rotate canonical bab edge states by `yaw` steps (state at canonical edge e lands at e+yaw).
@@ -343,8 +441,11 @@ fn bab_state_cost(a: u8, b: u8) -> u32 {
 	}
 }
 
-/// Nearest bab archetype by weighted Hamming distance (water/channel mismatches dominate).
-pub fn resolve_bab_fallback(states: [u8; 6]) -> (usize, usize) {
+/// Nearest bab archetype by weighted Hamming distance (water/channel
+/// mismatches dominate). Edges in `must_match` (toward neighbours that
+/// will not resolve as bab, and channel edges) carry a prohibitive
+/// flip cost: flipping one cracks the seam against that neighbour.
+pub fn resolve_bab_fallback(states: [u8; 6], must_match: u8) -> (usize, usize) {
 	let s_mask = |r: &[u8; 6]| -> u8 {
 		let mut m = 0u8;
 		for e in 0..6 {
@@ -375,7 +476,7 @@ pub fn resolve_bab_fallback(states: [u8; 6]) -> (usize, usize) {
 				if !ok {
 					continue;
 				}
-				let cost: u32 = (0..6).map(|e| bab_state_cost(states[e], r[e])).sum();
+				let cost: u32 = (0..6).map(|e| bab_state_cost(states[e], r[e]) + if (must_match >> e) & 1 != 0 && r[e] != states[e] { 10_000 } else { 0 }).sum();
 				if best.is_none_or(|(_, _, bc)| cost < bc) {
 					best = Some((variant_index, yaw_index, cost));
 				}
@@ -389,8 +490,8 @@ pub fn resolve_bab_fallback(states: [u8; 6]) -> (usize, usize) {
 	(v, y)
 }
 
-/// Tier-0 fallback: archetype matching sea+channel masks exactly (min weighted cost).
-pub fn resolve_bab_tier0(states: [u8; 6]) -> Option<(usize, usize)> {
+/// Tier-0 fallback: archetype matching sea+channel masks exactly (min weighted cost, must-match edges priced out).
+pub fn resolve_bab_tier0(states: [u8; 6], must_match: u8) -> Option<(usize, usize)> {
 	let s_mask = |r: &[u8; 6]| -> u8 {
 		let mut m = 0u8;
 		for e in 0..6 {
@@ -415,7 +516,7 @@ pub fn resolve_bab_tier0(states: [u8; 6]) -> Option<(usize, usize)> {
 		for yaw_index in 0..6 {
 			let r = bab_rotate_states(canon, yaw_index);
 			if s_mask(&r) == target_s && c_mask(&r) == target_c {
-				let cost: u32 = (0..6).map(|e| bab_state_cost(states[e], r[e])).sum();
+				let cost: u32 = (0..6).map(|e| bab_state_cost(states[e], r[e]) + if (must_match >> e) & 1 != 0 && r[e] != states[e] { 10_000 } else { 0 }).sum();
 				if best.is_none_or(|(_, _, bc)| cost < bc) {
 					best = Some((variant_index, yaw_index, cost));
 				}
@@ -478,18 +579,18 @@ pub fn bab_mouth_candidate(water_mask: u8, river_dir: usize) -> bool {
 
 /// Canonical `(low_edge_mask, low_vert_mask)` pairs at yaw = 0 for `slope_01..slope_12`.
 pub const CANONICAL_SLOPE_SPECS: [(u8, u8); SLOPE_VARIANT_COUNT] = [
-	(7, 39),  // 155: slope_01_half_plane
-	(3, 35),  // 156: slope_02_concave_bay
-	(15, 47), // 157: slope_03_convex_ridge
-	(1, 33),  // 158: slope_04_low_pocket
-	(5, 39),  // 159: slope_05_bend120
-	(36, 54), // 160: slope_06_double_bends
-	(52, 62), // 161: slope_07_bifurcation_left
-	(44, 62), // 162: slope_08_dogleg_right
-	(42, 63), // 163: slope_09_birdsfoot
-	(54, 63), // 164: slope_10_straight_channel
-	(58, 63), // 165: slope_11_dogleg_left
-	(55, 63), // 166: slope_12_high_tongue
+	(7, 39),  // 253: slope_01_half_plane
+	(3, 35),  // 254: slope_02_concave_bay
+	(15, 47), // 255: slope_03_convex_ridge
+	(1, 33),  // 256: slope_04_low_pocket
+	(5, 39),  // 257: slope_05_bend120
+	(36, 54), // 258: slope_06_double_bends
+	(52, 62), // 259: slope_07_bifurcation_left
+	(44, 62), // 260: slope_08_dogleg_right
+	(42, 63), // 261: slope_09_birdsfoot
+	(54, 63), // 262: slope_10_straight_channel
+	(58, 63), // 263: slope_11_dogleg_left
+	(55, 63), // 263: slope_12_high_tongue
 ];
 
 /// Resolve a slope `(low_edge_mask, low_vert_mask)` pair to `(variant_index, yaw_index)`.
@@ -641,19 +742,42 @@ pub fn validate_connectivity(cells: &[HexCell]) -> Result<(), String> {
 				));
 			}
 
-			// Bab channel subtype (N wadi vs W estuary) must agree across
-			// a shared edge: bed depth and water level differ by subtype,
-			// so an N|W join (only possible via fallback resolution)
-			// steps the channel bed and fan surface at the seam.
-			if (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&cell.variant_index)
-				&& (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&neighbor.variant_index)
-			{
+			// Bab placed edge states must agree across a shared bab edge
+			// (rim heights are canonical per state: L/K/M levels and
+			// N/W channel beds differ), and a bab edge facing non-bab
+			// terrain must be L, whose rim height matches dualblob and
+			// slope low-edge rims. Fallback resolutions that flip an
+			// edge state step/crack the seam here.
+			let cell_bab = (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&cell.variant_index);
+			let neighbor_bab = (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&neighbor.variant_index);
+			if cell_bab && neighbor_bab {
 				let sa = bab_rotate_states(CANONICAL_BAB_SPECS[cell.variant_index - BAB_VARIANT_START].1, cell.yaw_index);
 				let sb = bab_rotate_states(CANONICAL_BAB_SPECS[neighbor.variant_index - BAB_VARIANT_START].1, neighbor.yaw_index);
 				if (sa[dir] == 3 || sa[dir] == 4) && (sb[opp] == 3 || sb[opp] == 4) && sa[dir] != sb[opp] {
 					return Err(format!(
 						"channel subtype mismatch at ({}, {}) [{} yaw {}] dir {} (state {}) vs ({}, {}) [{} yaw {}] dir {} (state {})",
 						cell.q, cell.r, TILE_VARIANT_DIRS[cell.variant_index], cell.yaw_index, dir, sa[dir], neighbor.q, neighbor.r, TILE_VARIANT_DIRS[neighbor.variant_index], neighbor.yaw_index, opp, sb[opp],
+					));
+				}
+			} else if cell_bab != neighbor_bab && cell.variant_index != WATER_VARIANT_INDEX && neighbor.variant_index != WATER_VARIANT_INDEX {
+				let (bv, byaw, bdir, nv, nq, nr) = if cell_bab {
+					(cell.variant_index, cell.yaw_index, dir, neighbor.variant_index, neighbor.q, neighbor.r)
+				} else {
+					(neighbor.variant_index, neighbor.yaw_index, opp, cell.variant_index, cell.q, cell.r)
+				};
+				let sb = bab_rotate_states(CANONICAL_BAB_SPECS[bv - BAB_VARIANT_START].1, byaw);
+				if sb[bdir] != 0 {
+					return Err(format!(
+						"bab edge toward non-bab terrain must be L at ({}, {}) [{} yaw {}] dir {} (state {}) vs ({}, {}) [{}]",
+						if cell_bab { cell.q } else { neighbor.q },
+						if cell_bab { cell.r } else { neighbor.r },
+						TILE_VARIANT_DIRS[bv],
+						byaw,
+						bdir,
+						sb[bdir],
+						nq,
+						nr,
+						TILE_VARIANT_DIRS[nv],
 					));
 				}
 			}
@@ -891,11 +1015,11 @@ pub fn export_world_map(cells_data: &[WorldMapCell], dir: &std::path::Path) -> R
 	class_img.save(dir.join("classification.png")).map_err(|e| e.to_string())?;
 	biome_img.save(dir.join("biome.png")).map_err(|e| e.to_string())?;
 
-	let mut csv = String::from("q,r,world_x,world_y,world_z,variant,yaw,classification,savanna,shelf,mud\n");
+	let mut csv = String::from("q,r,world_x,world_y,world_z,variant,yaw,classification,savanna,shelf,mud,bab_fallback\n");
 	for c in cells_data {
 		csv.push_str(&format!(
-			"{},{},{:.4},{:.4},{:.4},{},{},{},{:.4},{:.4},{:.4}\n",
-			c.q, c.r, c.world_x, c.world_y, c.world_z, c.variant_index, c.yaw_index, c.classification, c.savanna, c.shelf, c.mud
+			"{},{},{:.4},{:.4},{:.4},{},{},{},{:.4},{:.4},{:.4},{}\n",
+			c.q, c.r, c.world_x, c.world_y, c.world_z, c.variant_index, c.yaw_index, c.classification, c.savanna, c.shelf, c.mud, c.bab_fallback as u8
 		));
 	}
 	std::fs::write(dir.join("cells.csv"), csv).map_err(|e| e.to_string())?;

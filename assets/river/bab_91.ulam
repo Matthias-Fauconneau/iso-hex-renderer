@@ -1,0 +1,3 @@
+#!/usr/bin/env -S ulam ../dualblob/common.ulam common.ulam bab_91.ulam
+// Bab archetype 91: derived-signature coverage (engine states [0, 1, 1, 3, 1, 1], bow 0.0).
+fn main(seed: int) -> Surface = build_bab_tile(seed: seed, s0: 0, s1: 1, s2: 1, s3: 3, s4: 1, s5: 1, bow: 0.0);
