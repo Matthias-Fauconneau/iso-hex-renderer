@@ -32,8 +32,8 @@
 		"islet": {
 			"x": -11.0,
 			"z": 1.5,
-			"radius": 2.2,
-			"height": 0.9
+			"radius": 3.1,
+			"height": 1.1
 		},
 		"shelf_width": 1.2,
 		"shelf_depth": -0.22,
@@ -263,6 +263,12 @@
 				"z": -2.6,
 				"radius": 1.1,
 				"height": 0.32
+			},
+			{
+				"x": -14.2,
+				"z": -2.4,
+				"radius": 1.0,
+				"height": 0.85
 			}
 		],
 		"camera_pan": [

@@ -884,10 +884,10 @@ impl ProceduralWorld {
 	}
 
 	/// Shared terrain elevation and channel factor `(elev, chan_factor)` for both `Strait` and `Archipelago`.
-	pub fn sample_water_field(&self, x: f64, z: f64) -> (f64, f64) { self.sample_water_field_inner(x, z, true) }
+	pub fn sample_water_field(&self, x: f64, z: f64) -> (f64, f64) { self.sample_water_field_inner(x, z, true, true) }
 
 	/// Water field with sand bars optionally excluded (bar-contribution probes).
-	fn sample_water_field_inner(&self, x: f64, z: f64, include_bars: bool) -> (f64, f64) {
+	fn sample_water_field_inner(&self, x: f64, z: f64, include_bars: bool, include_islet: bool) -> (f64, f64) {
 		let p = &self.params;
 		let wx = x + fbm2(x * p.water_warp_scale + 11.3, z * p.water_warp_scale - 7.1, p.seed ^ 0xA1, 2) * p.water_warp_amp;
 		let wz = z + fbm2(x * p.water_warp_scale - 5.7, z * p.water_warp_scale + 19.4, p.seed ^ 0xB2, 2) * p.water_warp_amp;
@@ -931,6 +931,7 @@ impl ProceduralWorld {
 					let shelf = lerp(-0.55, def.shelf_depth, smoothstep_f64(-(2.5 + def.shelf_width), -1.0, d));
 					elev = elev.max(shelf);
 				}
+				if include_islet {
 				if let Some(islet) = &def.islet {
 					// Irregular silhouette: warp the sample point (seeded fbm)
 					// so the bump and its reef shelf follow an amoeba contour
@@ -944,6 +945,7 @@ impl ProceduralWorld {
 						let reef = lerp(def.shelf_depth, -0.55, smoothstep_f64(islet.radius, islet.radius + def.islet_shelf_width, dist));
 						elev = elev.max(reef);
 					}
+				}
 				}
 				if include_bars {
 					for bar in &def.bars {
@@ -1207,7 +1209,15 @@ impl ProceduralWorld {
 		let n = (fbm2(x * 0.33 + 7.7, z * 0.33 - 3.9, self.params.seed ^ 0xB10E, 2) * 0.5 + 0.5).clamp(0., 1.);
 		let bank = 1. - smoothstep_f64(0.5, 1.5, d_seg);
 		let zone = tidal * (1. - smoothstep_f64(1.2, 2.4, d_seg));
-		bank.max(zone).mul_add(0.55 + 0.45 * n, 0.).clamp(0., 1.) as f32
+		let mut mud = bank.max(zone).mul_add(0.55 + 0.45 * n, 0.);
+		// Rocky islet tops: elevation supplied by the islet bump (but not
+		// sand bars, which stay pale) reads as dark rock (mud tint).
+		if elev > thr {
+			let bump = elev - self.sample_water_field_inner(x, z, true, false).0;
+			let rock = smoothstep_f64(0.25, 0.6, bump) * smoothstep_f64(thr, thr + 0.2, elev) * 0.85;
+			mud = mud.max(rock);
+		}
+		mud.clamp(0., 1.) as f32
 	}
 
 	fn rebuild_mud_segments(&mut self) {
@@ -2242,7 +2252,7 @@ impl ProceduralWorld {
 		// Sand spits stay bare: where a reference sand bar supplies most of
 		// the elevation above the base field, skip mangroves so the spit
 		// reads as open sand with the grove set back behind it.
-		if field.0 - self.sample_water_field_inner(wx, wz, false).0 > 0.18 {
+		if field.0 - self.sample_water_field_inner(wx, wz, false, true).0 > 0.18 {
 			return None;
 		}
 		// Dry sand stays open: strong sand factor (beach face/bar tops)
