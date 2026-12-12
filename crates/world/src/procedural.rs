@@ -680,9 +680,10 @@ fn bob_channel_y_mirror(x: f64, z: f64, states: [u8; 6], apothem: f64, bow: f64)
 		} else {
 			(0., 0.)
 		};
+		let sk = if bow == 0.0 { 0.0001 } else { 0.35 };
 		let smin = |a: f64, b: f64| {
-			let h = (0.5 + 0.5 * (b - a) / 0.35).clamp(0., 1.);
-			lerp(b, a, h) - 0.35 * h * (1. - h)
+			let h = (0.5 + 0.5 * (b - a) / sk).clamp(0., 1.);
+			lerp(b, a, h) - sk * h * (1. - h)
 		};
 		let mut y = 999f64;
 		for &e in &ch {

@@ -190,15 +190,17 @@ fn bob_channel_y(x: float, z: float, s0: int, s1: int, s2: int, s3: int, s4: int
         jn = if ea >= 0 { bob_out_dir(ea) } else { (x: 0.0, z: 0.0) };
         jx = jn.x * bow * apothem * 0.45;
         jz = jn.z * bow * apothem * 0.45;
-        // Smooth-min fold: inter-arm wedges round off instead of creasing
-        // into spikes along the spoke bisectors.
+        // Smooth-min fold (bow-gated: bow=0 keeps exact hard-min so
+        // catalogue rim spans stay matched): inter-arm wedges round
+        // off instead of creasing into spikes along the bisectors.
+        sk = if bow == 0.0 { 0.0001 } else { 0.35 };
         y = 999.0;
-        y = if bob_is_ch(s0) { smin_f(y, bob_ch_spoke_y(x, z, 0, s0, apothem, jx, jz), 0.35) } else { y };
-        y = if bob_is_ch(s1) { smin_f(y, bob_ch_spoke_y(x, z, 1, s1, apothem, jx, jz), 0.35) } else { y };
-        y = if bob_is_ch(s2) { smin_f(y, bob_ch_spoke_y(x, z, 2, s2, apothem, jx, jz), 0.35) } else { y };
-        y = if bob_is_ch(s3) { smin_f(y, bob_ch_spoke_y(x, z, 3, s3, apothem, jx, jz), 0.35) } else { y };
-        y = if bob_is_ch(s4) { smin_f(y, bob_ch_spoke_y(x, z, 4, s4, apothem, jx, jz), 0.35) } else { y };
-        y = if bob_is_ch(s5) { smin_f(y, bob_ch_spoke_y(x, z, 5, s5, apothem, jx, jz), 0.35) } else { y };
+        y = if bob_is_ch(s0) { smin_f(y, bob_ch_spoke_y(x, z, 0, s0, apothem, jx, jz), sk) } else { y };
+        y = if bob_is_ch(s1) { smin_f(y, bob_ch_spoke_y(x, z, 1, s1, apothem, jx, jz), sk) } else { y };
+        y = if bob_is_ch(s2) { smin_f(y, bob_ch_spoke_y(x, z, 2, s2, apothem, jx, jz), sk) } else { y };
+        y = if bob_is_ch(s3) { smin_f(y, bob_ch_spoke_y(x, z, 3, s3, apothem, jx, jz), sk) } else { y };
+        y = if bob_is_ch(s4) { smin_f(y, bob_ch_spoke_y(x, z, 4, s4, apothem, jx, jz), sk) } else { y };
+        y = if bob_is_ch(s5) { smin_f(y, bob_ch_spoke_y(x, z, 5, s5, apothem, jx, jz), sk) } else { y };
         y
     }
 }
