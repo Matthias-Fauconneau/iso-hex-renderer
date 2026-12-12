@@ -58,7 +58,10 @@ def load_font(size: int) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
         "/usr/share/fonts/noto/NotoSansMono-Regular.ttf",
     ):
         if Path(candidate).is_file():
-            return ImageFont.truetype(candidate, size)
+            try:
+                return ImageFont.truetype(candidate, size)
+            except (ImportError, OSError):
+                break  # Pillow built without freetype (_imagingft missing)
     return ImageFont.load_default()
 
 
