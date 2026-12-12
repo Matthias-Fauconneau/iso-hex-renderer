@@ -11,11 +11,11 @@ High-level map of the render modes and where each contract lives in detail: impo
 - **impostor**: trimmed meshes from `assets/impostors` with projective sprite shading (`--impostor-shading mesh|proj-checked|proj`) reprojecting baked foliage detail onto the mesh.
 - **3d**: full meshes from `assets/3d` (or unoptimized `assets/source` with `--3d-source`); also selected automatically at close zoom above `--3d-tile-px` (0 disables).
 
-All modes share world-space biome shading ([biome.md](biome.md)), runtime hex-fan water ([water.md](water.md)), and the shadow system below.
+All modes share world-space biome shading ([biome.md](biome.md)), runtime hex-fan water ([water.md](water.md)), the shadow system below, and `--lighting albedo|diffuse|shadowed|shadow-debug` (key `m`; albedo/diffuse skip shadow terms). Verification tiers: [testing.md](testing.md).
 
 ## Shadows (summary)
 
-`--3d-shadow map|caster|proj|both` (key `g`): baked intra-tile visibility (`map`/`proj`) and/or runtime sun-caster inter-tile shadows composited through a shared `shadow_buffer` in `world_y` space. Details — modes, 60°-bracketed caching, height gating, tradeoffs: [shadows.md](shadows.md). Baking: [baking.md](baking.md) §5–§7.
+`--3d-shadow map|caster|proj|both` (key `g`): runtime shadow map (`map`), baked intra-tile visibility (`proj`), and/or runtime sun-caster inter-tile shadows composited through a shared `shadow_buffer` in `world_y` space. Details — modes, 60°-bracketed caching, height gating, tradeoffs: [shadows.md](shadows.md). Baking: [baking.md](baking.md) §5–§7.
 
 ## Biome shading (summary)
 
