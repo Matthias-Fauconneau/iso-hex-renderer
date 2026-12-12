@@ -506,19 +506,8 @@ struct FragmentOutput {
 fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var out: FragmentOutput;
     out.color = shade_main(in, is_front);
-    // Offshore seabed drops deeper than the coastal shelf: shift depth per pixel (same as hex_tile.wgsl)
-    // so the water pass sees smooth shelf-driven depth instead of coarse per-vertex interpolation.
-    var dy = 0.0;
-    let inst_y = in.world_pos.y - in.local_world_pos.y;
-    if (abs(inst_y) < 0.001 && in.world_pos.y < WATER_LEVEL) {
-        let submerged_t = clamp((WATER_LEVEL - in.world_pos.y) / (WATER_LEVEL - 0.027), 0.0, 1.0);
-        let biome_uv = clamp(in.world_pos.xz * u.world_to_biome_uv.xy + u.world_to_biome_uv.zw, vec2<f32>(0.0), vec2<f32>(1.0));
-        let shelf_t = textureSampleLevel(biome_map_tex, proj_linear_sampler, biome_uv, 0.0).g;
-        dy = mix(-0.65, 0.22, shelf_t) * SEABED_DEPTH_SCALE * submerged_t;
-    }
-    // The water pass measures ray length along the view direction; a vertical offset dy corresponds to
-    // dy / sin_pitch of ray length (same convention as hex_tile.wgsl), i.e. dy / sin_pitch * |dz_clip/dray|.
-    let dz_per_ray = length(vec3<f32>(u.view_proj[0][2], u.view_proj[1][2], u.view_proj[2][2]));
-    out.depth = clamp(in.clip_pos.z + sign(u.view_proj[1][2]) * dz_per_ray * dy / max(u.proj_pitch_sc.x, 1e-4), 0.0, 1.0);
+    // True surface depth (see hex_tile.wgsl): shelf tint modulation for
+    // the water pass lives in water_plane.wgsl, not in this depth.
+    out.depth = in.clip_pos.z;
     return out;
 }

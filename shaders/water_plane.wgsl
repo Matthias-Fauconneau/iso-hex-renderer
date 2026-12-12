@@ -3,11 +3,13 @@ struct WaterPlaneUniforms {
     glb_to_world: f32,
     use_world_y_depth: u32,
     sin_pitch: f32,
-    _pad1: u32,
+    world_to_biome_uv: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: WaterPlaneUniforms;
 @group(0) @binding(1) var terrain_depth: texture_depth_2d;
+@group(0) @binding(2) var biome_map: texture_2d<f32>;
+@group(0) @binding(3) var biome_sampler: sampler;
 
 struct InstanceInput {
     @location(0) world_pos: vec3<f32>,
@@ -28,6 +30,7 @@ struct VertexOutput {
     @location(2) fan_min_y: f32,
     // Corner height spread: sloped channel/mouth fans >> flat sea fans.
     @location(3) fan_spread: f32,
+    @location(4) world_xz: vec2<f32>,
 };
 
 fn hex_corner_xz(idx: u32) -> vec2<f32> {
@@ -90,6 +93,7 @@ fn vs_main(@builtin(vertex_index) vid: u32, inst: InstanceInput) -> VertexOutput
     out.fan_min_y = min(min(min(inst.fan_y_0.y, inst.fan_y_0.z), min(inst.fan_y_0.w, inst.fan_y_1.x)), min(inst.fan_y_1.y, inst.fan_y_1.z));
     let fan_max_y = max(max(max(inst.fan_y_0.y, inst.fan_y_0.z), max(inst.fan_y_0.w, inst.fan_y_1.x)), max(inst.fan_y_1.y, inst.fan_y_1.z));
     out.fan_spread = fan_max_y - out.fan_min_y;
+    out.world_xz = world_pos.xz;
     return out;
 }
 
@@ -116,6 +120,23 @@ fn fs_main(in: VertexOutput) -> FragmentOutput {
         ray_depth = vertical_depth / max(u.sin_pitch, 0.01);
     } else {
         ray_depth = max((terrain_z - water_z) * 100.0, 0.0);
+    }
+    // Shelf-driven depth tint (formerly baked into terrain depth by the
+    // benthic shift in hex_tile/mesh3d, which corrupted the fan depth
+    // test at mouths): adjust ray depth here, where it only affects tint.
+    if (terrain_z < 0.9999) {
+        let water_level = 0.49 * u.glb_to_world;
+        let terrain_y = in.world_y - ray_depth * u.sin_pitch;
+        let submerged_t = clamp((water_level - terrain_y) / (water_level - 0.027), 0.0, 1.0);
+        let raw_uv = in.world_xz * u.world_to_biome_uv.xy + u.world_to_biome_uv.zw;
+        let biome_uv = clamp(raw_uv, vec2<f32>(0.0), vec2<f32>(1.0));
+        let shelf_t = textureSampleLevel(biome_map, biome_sampler, biome_uv, 0.0).g;
+        // Fade modulation out at the biome-map border: outside the map
+        // the clamped edge texels (far-shore shelf) would otherwise
+        // create a hard tint discontinuity in open sea.
+        let border = smoothstep(0.0, 0.03, min(min(raw_uv.x, 1.0 - raw_uv.x), min(raw_uv.y, 1.0 - raw_uv.y)));
+        let dy = mix(-0.65, 0.22, shelf_t) * (1.0 / 6.0) * submerged_t * border;
+        ray_depth = max(ray_depth - dy / max(u.sin_pitch, 0.01), 0.0);
     }
     ray_depth = min(ray_depth, 0.25);
 

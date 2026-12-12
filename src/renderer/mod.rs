@@ -408,7 +408,11 @@ pub struct WaterPlaneUniforms {
 	pub glb_to_world: f32,
 	pub use_world_y_depth: u32,
 	pub sin_pitch: f32,
+	// Explicit pad: WGSL aligns the following vec4 to 16 bytes
+	// (offset 80); [f32; 4] alone would pack at offset 76 and the
+	// shader would read shifted garbage.
 	pub _pad1: u32,
+	pub world_to_biome_uv: [f32; 4],
 }
 
 #[repr(C)]
@@ -754,6 +758,8 @@ impl HexRenderer {
 			bindings: &[
 				DescriptorSetLayoutBinding { binding: 0, stages: ShaderStages::VERTEX | ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::UniformBuffer) },
 				DescriptorSetLayoutBinding { binding: 1, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
+				DescriptorSetLayoutBinding { binding: 2, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::SampledImage) },
+				DescriptorSetLayoutBinding { binding: 3, stages: ShaderStages::FRAGMENT, ..DescriptorSetLayoutBinding::new(DescriptorType::Sampler) },
 			],
 			..default()
 		})?;
@@ -1455,10 +1461,17 @@ impl HexRenderer {
 		let u_buf = from_iter(context, BufferUsage::UNIFORM_BUFFER, [*uniforms])?;
 		let u_info = DescriptorBufferInfo { buffer: Some(u_buf.buffer()), offset: u_buf.offset(), range: None };
 		let depth_info = DescriptorImageInfo { image_view: Some(&copy_view), ..default() };
+		let biome_info = DescriptorImageInfo { image_view: Some(self.biome_map_view()), ..default() };
+		let sampler_info = DescriptorImageInfo { sampler: Some(&self.shadow_sampler), ..default() };
 		let set0 = DescriptorSet::new(
 			&context.descriptor_set_allocator,
 			&self.water_pipeline.layout().set_layouts()[0],
-			&[WriteDescriptorSet::buffer(0, &u_info), WriteDescriptorSet::image(1, &depth_info)],
+			&[
+				WriteDescriptorSet::buffer(0, &u_info),
+				WriteDescriptorSet::image(1, &depth_info),
+				WriteDescriptorSet::image(2, &biome_info),
+				WriteDescriptorSet::image(3, &sampler_info),
+			],
 			&[],
 		)?;
 		let inst_vb = from_slice(context, BufferUsage::VERTEX_BUFFER, instances)?;

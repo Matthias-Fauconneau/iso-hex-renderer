@@ -325,20 +325,10 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     }
 
     let local_y = textureSampleLevel(textures[in.height_tex_id], linear_sampler, in.uv, 0.0).r * in.height_scale;
-    var pixel_world_y = in.world_base.y + local_y;
-    if (!is_feature && abs(in.world_base.y) < 0.001 && pixel_world_y < WATER_LEVEL) {
-        let dx_view = in.rel_px.x / max(u.px_per_world, 1e-4);
-        let dz_view = (in.rel_px.y + local_y * u.y_scale) / (max(u.px_per_world, 1e-4) * max(u.sin_pitch, 1e-4));
-        let view_xz = in.world_base.xz + vec2<f32>(dx_view, dz_view);
-        let world_xz = vec2<f32>(
-            view_xz.x * u.view_sin_cos.y + view_xz.y * u.view_sin_cos.x,
-            -view_xz.x * u.view_sin_cos.x + view_xz.y * u.view_sin_cos.y,
-        );
-        let biome_uv = clamp(world_xz * u.world_to_biome_uv.xy + u.world_to_biome_uv.zw, vec2<f32>(0.0), vec2<f32>(1.0));
-        let shelf_t = textureSampleLevel(textures[u.biome_map_tex_id], linear_sampler, biome_uv, 0.0).g;
-        let submerged_t = clamp((WATER_LEVEL - pixel_world_y) / (WATER_LEVEL - 0.027), 0.0, 1.0);
-        pixel_world_y = pixel_world_y + mix(-0.65, 0.22, shelf_t) * SEABED_DEPTH_SCALE * submerged_t;
-    }
+    // True surface depth: the water pass depth-tests its fan against
+    // this buffer, so shelf tint modulation must not be baked into it
+    // (it lives in water_plane.wgsl's ray-depth adjustment instead).
+    let pixel_world_y = in.world_base.y + local_y;
     let depth = clamp(0.5 - pixel_world_y * 0.1, 0.0, 0.9999);
 
     var out: FragmentOutput;
