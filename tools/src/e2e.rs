@@ -1,8 +1,9 @@
-use std::{path::{Path, PathBuf}, process::Command};
+use std::{collections::{BTreeMap, HashMap}, path::{Path, PathBuf}, process::Command};
 
 use clap::Args;
+use image::RgbImage;
 
-use crate::compare::{compute_stats, ensure_release_binary, foreground_centroid, load_rgb, run_render, save_preview, split_args};
+use crate::compare::{compute_stats, ensure_release_binary, foreground_centroid, load_rgb, save_preview, split_args};
 
 #[derive(Args, Debug, Clone)]
 pub struct E2eArgs {
@@ -43,7 +44,8 @@ pub struct E2eArgs {
 	#[arg(long)]
 	pub quick: bool,
 
-	/// Maximum concurrent headless renders (each render is an independent process)
+	/// Maximum concurrent batch processes (jobs sharing a world selection are
+	/// grouped into one process per shard, each loading Vulkan/assets once)
 	#[arg(long, default_value_t = 4)]
 	pub jobs: usize,
 }
@@ -175,8 +177,8 @@ const PARITY_CASES: &[ParityCase] = &[
 ];
 
 /// Map `f` over `items` on up to `jobs` rayon threads, preserving item order.
-/// Each GPU case is a separate process, so this overlaps Vulkan init and
-/// baked-asset loading (the dominant cost of a parity run).
+/// Used to run batch-render shards concurrently so their Vulkan init and
+/// baked-asset loads overlap.
 fn par_map<T: Sync, R: Send>(items: &[T], jobs: usize, f: impl Fn(&T) -> R + Sync + Send) -> Vec<R> {
 	use rayon::prelude::*;
 	match rayon::ThreadPoolBuilder::new().num_threads(jobs.max(1)).build() {
@@ -260,27 +262,154 @@ fn check_baked_assets(repo_root: &Path) -> Result<usize, String> {
 	Ok(checked_files)
 }
 
-/// Always disable close-zoom auto-switching to 3D in E2E renders so each mode is tested directly.
-fn run_e2e_render(bin_path: &Path, extra_args: &[String], common_args: &[String], resolution: &str, out_path: &Path, quiet: bool) -> Result<(), String> {
-	let mut with_flag = Vec::with_capacity(common_args.len() + 2);
-	with_flag.push("--3d-tile-px".to_string());
-	with_flag.push("0".to_string());
-	with_flag.extend_from_slice(common_args);
-	run_render(bin_path, extra_args, &with_flag, resolution, out_path, quiet)
+/// One queued headless render. `world` holds world-selection flags, which are
+/// fixed per batch process; `args` are that view's per-render flags.
+struct QueuedRender {
+	output: PathBuf,
+	world: Vec<String>,
+	args: Vec<String>,
 }
 
-fn check_pan_direction_mode(bin_path: &Path, args: &E2eArgs, (mode_name, mode_flags): &(&str, &str)) -> Result<String, String> {
+const WORLD_FLAGS: &[&str] = &["--debug-world", "--water-world", "--shrub-world"];
+const WORLD_VALUE_FLAGS: &[&str] = &["--world-params", "--world-layout"];
+
+/// Split flags into world selection (one batch process per combination) and
+/// per-view flags (one job each).
+fn split_world_args(args: &[String]) -> (Vec<String>, Vec<String>) {
+	let mut world = Vec::new();
+	let mut view = Vec::new();
+	let mut i = 0;
+	while i < args.len() {
+		let arg = &args[i];
+		let name = arg.split_once('=').map_or(arg.as_str(), |(name, _)| name);
+		if WORLD_FLAGS.contains(&name) {
+			world.push(arg.clone());
+			i += 1;
+		} else if WORLD_VALUE_FLAGS.contains(&name) {
+			world.push(arg.clone());
+			if !arg.contains('=') && i + 1 < args.len() {
+				world.push(args[i + 1].clone());
+				i += 2;
+			} else {
+				i += 1;
+			}
+		} else {
+			view.push(arg.clone());
+			i += 1;
+		}
+	}
+	(world, view)
+}
+
+/// Always disable close-zoom auto-switching to 3D in E2E renders so each mode is
+/// tested directly, then queue `common + extra` as one job.
+fn queue_render(queue: &mut Vec<QueuedRender>, output: PathBuf, extra: &[String], common: &[String]) {
+	let mut args = Vec::with_capacity(extra.len() + common.len() + 2);
+	args.push("--3d-tile-px".to_string());
+	args.push("0".to_string());
+	args.extend_from_slice(common);
+	args.extend_from_slice(extra);
+	let (world, args) = split_world_args(&args);
+	queue.push(QueuedRender { output, world, args });
+}
+
+/// Render every queued job. Jobs sharing world selection go to one batch
+/// process (one Vulkan device and baked-asset load) sharded across up to
+/// `--jobs` processes, and all shards run on a shared rayon pool. Returns
+/// render errors keyed by output path so each check reports independently.
+fn execute_queue(queue: &[QueuedRender], bin_path: &Path, out_dir: &Path, resolution: &str, jobs: usize) -> Result<HashMap<PathBuf, String>, String> {
+	let mut groups: BTreeMap<Vec<String>, Vec<&QueuedRender>> = BTreeMap::new();
+	for job in queue {
+		groups.entry(job.world.clone()).or_default().push(job);
+	}
+
+	let mut shards: Vec<(usize, Vec<String>, Vec<&QueuedRender>)> = Vec::new();
+	for (world, group) in &groups {
+		let count = jobs.max(1).min(group.len());
+		for offset in 0..count {
+			let selected = group.iter().skip(offset).step_by(count).copied().collect();
+			shards.push((shards.len(), world.clone(), selected));
+		}
+	}
+
+	let shard_dir = out_dir.join("_batch");
+	std::fs::create_dir_all(&shard_dir).map_err(|e| format!("Failed to create {}: {e}", shard_dir.display()))?;
+	let shard_jobs = jobs.max(1);
+	let results = par_map(&shards, shard_jobs, |(index, world, selected)| -> (Vec<PathBuf>, Option<String>) {
+		let outputs: Vec<PathBuf> = selected.iter().map(|job| job.output.clone()).collect();
+		let file = shard_dir.join(format!("shard-{index}.jsonl"));
+		let mut text = String::new();
+		for job in selected {
+			text.push_str(&serde_json::json!({ "output": &job.output, "args": &job.args }).to_string());
+			text.push('\n');
+		}
+		if let Err(e) = std::fs::write(&file, text) {
+			return (outputs, Some(format!("Failed to write {}: {e}", file.display())));
+		}
+		match Command::new(bin_path).arg("--resolution").arg(resolution).args(world).arg("--batch").arg(&file).output() {
+			Ok(out) if out.status.success() => (outputs, None),
+			Ok(out) => {
+				let stderr = String::from_utf8_lossy(&out.stderr);
+				let lines: Vec<&str> = stderr.lines().collect();
+				let tail = lines[lines.len().saturating_sub(12)..].join("\n");
+				(outputs, Some(format!("batch process failed ({} {}): {tail}", out.status, world.join(" "))))
+			},
+			Err(e) => (outputs, Some(format!("Failed to run {}: {e}", bin_path.display()))),
+		}
+	});
+
+	let mut failures = HashMap::new();
+	for (outputs, error) in results {
+		if let Some(error) = error {
+			for output in outputs {
+				failures.insert(output, error.clone());
+			}
+		}
+	}
+	Ok(failures)
+}
+
+fn load_rendered(path: &Path, failures: &HashMap<PathBuf, String>) -> Result<RgbImage, String> {
+	if let Some(error) = failures.get(path) {
+		return Err(error.clone());
+	}
+	load_rgb(path)
+}
+
+fn report(result: Result<String, String>, failures: &mut Vec<String>) {
+	match result {
+		Ok(message) => println!("{message}"),
+		Err(message) => {
+			eprintln!("[FAIL] {message}");
+			failures.push(message);
+		},
+	}
+}
+
+struct PanRender {
+	mode_name: &'static str,
+	case_dir: PathBuf,
+	a_path: PathBuf,
+	b_path: PathBuf,
+}
+
+fn queue_pan_direction(queue: &mut Vec<QueuedRender>, args: &E2eArgs, mode_name: &'static str, mode_flags: &'static str) -> Result<PanRender, String> {
 	let case_dir = args.out_dir.join(format!("pan_direction_{mode_name}"));
 	std::fs::create_dir_all(&case_dir).map_err(|e| format!("Failed to create {}: {e}", case_dir.display()))?;
 	let a_path = case_dir.join("a.png");
 	let b_path = case_dir.join("b.png");
 
 	let common = split_args(&format!("{mode_flags} --debug-world"));
-	run_e2e_render(bin_path, &split_args("--pan 0,0"), &common, &args.resolution, &a_path, true)?;
-	run_e2e_render(bin_path, &split_args("--pan 0,120"), &common, &args.resolution, &b_path, true)?;
+	queue_render(queue, a_path.clone(), &split_args("--pan 0,0"), &common);
+	queue_render(queue, b_path.clone(), &split_args("--pan 0,120"), &common);
+	Ok(PanRender { mode_name, case_dir, a_path, b_path })
+}
 
-	let img_a = load_rgb(&a_path)?;
-	let img_b = load_rgb(&b_path)?;
+fn eval_pan_direction(args: &E2eArgs, render: &PanRender, failures: &HashMap<PathBuf, String>) -> Result<String, String> {
+	let mode_name = render.mode_name;
+	let case_dir = &render.case_dir;
+	let img_a = load_rendered(&render.a_path, failures)?;
+	let img_b = load_rendered(&render.b_path, failures)?;
 	let height = img_a.height() as f64;
 	let expected_shift = 120. * (height / 2400.);
 	let (_, cy_a, count_a) = foreground_centroid(&img_a).ok_or_else(|| format!("pan_direction_{mode_name}: no foreground pixels in pan 0,0"))?;
@@ -298,19 +427,21 @@ fn check_pan_direction_mode(bin_path: &Path, args: &E2eArgs, (mode_name, mode_fl
 	}
 
 	if !args.keep_artifacts {
-		let _ = std::fs::remove_dir_all(&case_dir);
+		let _ = std::fs::remove_dir_all(case_dir);
 	}
 	Ok(format!("[PASS] pan_direction_{mode_name} (dy = {dy:+.2}px, shifted upward)"))
 }
 
-fn check_upright_and_culling(bin_path: &Path, args: &E2eArgs) -> Result<(), String> {
+fn queue_upright_and_culling(queue: &mut Vec<QueuedRender>, args: &E2eArgs) -> Result<(PathBuf, PathBuf), String> {
 	let case_dir = args.out_dir.join("upright_and_culling");
 	std::fs::create_dir_all(&case_dir).map_err(|e| format!("Failed to create {}: {e}", case_dir.display()))?;
 	let out_path = case_dir.join("3d_albedo.png");
+	queue_render(queue, out_path.clone(), &split_args("--renderer 3d --3d-shadow map --lighting albedo --debug-world --pan 0,0"), &[]);
+	Ok((case_dir, out_path))
+}
 
-	run_e2e_render(bin_path, &split_args("--renderer 3d --3d-shadow map --lighting albedo --debug-world --pan 0,0"), &[], &args.resolution, &out_path, true)?;
-
-	let img = load_rgb(&out_path)?;
+fn eval_upright_and_culling(args: &E2eArgs, case_dir: &Path, out_path: &Path, failures: &HashMap<PathBuf, String>) -> Result<String, String> {
+	let img = load_rendered(out_path, failures)?;
 	let (w, h) = img.dimensions();
 	// Sample around the center tile's East pillar (cx=3.6, cz=0.0 in GLB):
 	// at 1280x720, base is around (686, 360) and orange tip is around (686, 319).
@@ -365,20 +496,21 @@ fn check_upright_and_culling(bin_path: &Path, args: &E2eArgs) -> Result<(), Stri
 	}
 
 	if !args.keep_artifacts {
-		let _ = std::fs::remove_dir_all(&case_dir);
+		let _ = std::fs::remove_dir_all(case_dir);
 	}
-	println!("[PASS] upright_and_culling (blue_front={blue_front}, yellow_back={yellow_back}, tip_y={orange_mean_y:.1} < wall_y={blue_mean_y:.1})");
-	Ok(())
+	Ok(format!("[PASS] upright_and_culling (blue_front={blue_front}, yellow_back={yellow_back}, tip_y={orange_mean_y:.1} < wall_y={blue_mean_y:.1})"))
 }
 
-fn check_no_holes_3d(bin_path: &Path, args: &E2eArgs, name: &str, cli_flags: &str, roi: (f64, f64, f64, f64)) -> Result<String, String> {
+fn queue_no_holes_3d(queue: &mut Vec<QueuedRender>, args: &E2eArgs, name: &str, cli_flags: &str) -> Result<(PathBuf, PathBuf), String> {
 	let case_dir = args.out_dir.join(name);
 	std::fs::create_dir_all(&case_dir).map_err(|e| format!("Failed to create {}: {e}", case_dir.display()))?;
 	let out_path = case_dir.join(format!("{name}.png"));
+	queue_render(queue, out_path.clone(), &split_args(cli_flags), &[]);
+	Ok((case_dir, out_path))
+}
 
-	run_e2e_render(bin_path, &split_args(cli_flags), &[], &args.resolution, &out_path, true)?;
-
-	let img = load_rgb(&out_path)?;
+fn eval_no_holes_3d(args: &E2eArgs, name: &str, case_dir: &Path, out_path: &Path, roi: (f64, f64, f64, f64), failures: &HashMap<PathBuf, String>) -> Result<String, String> {
+	let img = load_rendered(out_path, failures)?;
 	let (w, h) = img.dimensions();
 	let x0 = ((w as f64) * roi.0).round() as u32;
 	let x1 = ((w as f64) * roi.1).round() as u32;
@@ -411,20 +543,23 @@ fn check_no_holes_3d(bin_path: &Path, args: &E2eArgs, name: &str, cli_flags: &st
 	}
 
 	if !args.keep_artifacts {
-		let _ = std::fs::remove_dir_all(&case_dir);
+		let _ = std::fs::remove_dir_all(case_dir);
 	}
 	Ok(format!("[PASS] {name} (0 hole pixels)"))
 }
 
-fn check_mouth_water_seamless(bin_path: &Path, args: &E2eArgs) -> Result<(), String> {
+fn queue_mouth_water_seamless(queue: &mut Vec<QueuedRender>, args: &E2eArgs) -> Result<(PathBuf, PathBuf), String> {
 	let name = "mouth_water_seamless_3d";
 	let case_dir = args.out_dir.join(name);
 	std::fs::create_dir_all(&case_dir).map_err(|e| format!("Failed to create {}: {e}", case_dir.display()))?;
 	let out_path = case_dir.join(format!("{name}.png"));
+	queue_render(queue, out_path.clone(), &split_args("--renderer 3d --lighting albedo --pan 400,0 --zoom 6"), &[]);
+	Ok((case_dir, out_path))
+}
 
-	run_e2e_render(bin_path, &split_args("--renderer 3d --lighting albedo --pan 400,0 --zoom 6"), &[], &args.resolution, &out_path, true)?;
-
-	let img = load_rgb(&out_path)?;
+fn eval_mouth_water_seamless(args: &E2eArgs, case_dir: &Path, out_path: &Path, failures: &HashMap<PathBuf, String>) -> Result<String, String> {
+	let name = "mouth_water_seamless_3d";
+	let img = load_rendered(out_path, failures)?;
 	let (w, h) = img.dimensions();
 	let is_water = |x: u32, y: u32| -> bool {
 		let p = img.get_pixel(x, y);
@@ -472,23 +607,27 @@ fn check_mouth_water_seamless(bin_path: &Path, args: &E2eArgs) -> Result<(), Str
 	}
 
 	if !args.keep_artifacts {
-		let _ = std::fs::remove_dir_all(&case_dir);
+		let _ = std::fs::remove_dir_all(case_dir);
 	}
-	println!("[PASS] {name} (0 water seam pixels)");
-	Ok(())
+	Ok(format!("[PASS] {name} (0 water seam pixels)"))
 }
 
-fn run_parity_case(bin_path: &Path, args: &E2eArgs, case: &ParityCase) -> Result<String, String> {
+fn queue_parity_case(queue: &mut Vec<QueuedRender>, args: &E2eArgs, case: &ParityCase) -> Result<(PathBuf, PathBuf, PathBuf), String> {
 	let case_dir = args.out_dir.join(case.name);
 	std::fs::create_dir_all(&case_dir).map_err(|e| format!("{}: mkdir failed: {e}", case.name))?;
 	let a_path = case_dir.join("a.png");
 	let b_path = case_dir.join("b.png");
 	let common = split_args(case.common_args);
+	queue_render(queue, a_path.clone(), &split_args(case.a_args), &common);
+	queue_render(queue, b_path.clone(), &split_args(case.b_args), &common);
+	Ok((case_dir, a_path, b_path))
+}
 
-	let res_a = run_e2e_render(bin_path, &split_args(case.a_args), &common, &args.resolution, &a_path, true);
-	let res_b = run_e2e_render(bin_path, &split_args(case.b_args), &common, &args.resolution, &b_path, true);
+fn eval_parity_case(args: &E2eArgs, case: &ParityCase, case_dir: &Path, a_path: &Path, b_path: &Path, failures: &HashMap<PathBuf, String>) -> Result<String, String> {
+	let res_a = load_rendered(a_path, failures);
+	let res_b = load_rendered(b_path, failures);
 	let (img_a, img_b) = match (res_a, res_b) {
-		(Ok(()), Ok(())) => (load_rgb(&a_path)?, load_rgb(&b_path)?),
+		(Ok(a), Ok(b)) => (a, b),
 		(Err(e), _) | (_, Err(e)) => return Err(format!("{}: {e}", case.name)),
 	};
 	let stats = compute_stats(&img_a, &img_b)?;
@@ -508,7 +647,7 @@ fn run_parity_case(bin_path: &Path, args: &E2eArgs, case: &ParityCase) -> Result
 	if args.keep_artifacts {
 		let _ = save_preview(&img_a, &img_b, 480, &case_dir.join("preview.png"));
 	} else {
-		let _ = std::fs::remove_dir_all(&case_dir);
+		let _ = std::fs::remove_dir_all(case_dir);
 	}
 	Ok(format!("[PASS] {} (diff={:.2}%, mae={:.2})", case.name, stats.pct_differ, stats.mae))
 }
@@ -555,52 +694,63 @@ pub fn run(args: E2eArgs, repo_root: &Path) -> Result<(), String> {
 		let bin_path = ensure_release_binary(repo_root, args.no_build)?;
 		let filter = args.filter.as_deref();
 
+		// Queue every render first, then execute them as batch shards (one
+		// device/asset load per shard). Evaluation order below is unchanged.
+		let mut queue: Vec<QueuedRender> = Vec::new();
+		let mut pan_renders: Vec<PanRender> = Vec::new();
+		let mut upright_render: Option<(PathBuf, PathBuf)> = None;
+		let mut hole_renders: Vec<(&'static str, (f64, f64, f64, f64), PathBuf, PathBuf)> = Vec::new();
+		let mut mouth_render: Option<(PathBuf, PathBuf)> = None;
+		let mut parity_renders: Vec<(&ParityCase, PathBuf, PathBuf, PathBuf)> = Vec::new();
+
 		if !args.quick {
 			let modes = [("sprite", "--renderer sprite"), ("3d", "--renderer 3d --3d-shadow map"), ("impostor", "--renderer impostor"), ("scatter", "--renderer scatter")];
-			let modes: Vec<(&str, &str)> = modes
-				.into_iter()
-				.filter(|(mode_name, _)| filter.is_none_or(|f| format!("pan_direction_{mode_name}").contains(f)))
-				.collect();
-			for result in par_map(&modes, args.jobs, |mode| check_pan_direction_mode(&bin_path, &args, mode)) {
-				match result {
-					Ok(msg) => println!("{msg}"),
-					Err(msg) => {
-						eprintln!("[FAIL] {msg}");
-						failures.push(msg);
+			for (mode_name, mode_flags) in modes.into_iter().filter(|(mode_name, _)| filter.is_none_or(|f| format!("pan_direction_{mode_name}").contains(f))) {
+				match queue_pan_direction(&mut queue, &args, mode_name, mode_flags) {
+					Ok(render) => pan_renders.push(render),
+					Err(e) => {
+						eprintln!("[FAIL] {e}");
+						failures.push(e);
 					},
 				}
 			}
 
 			if filter.is_none_or(|f| "upright_and_culling".contains(f)) {
-				if let Err(e) = check_upright_and_culling(&bin_path, &args) {
-					eprintln!("[FAIL] {e}");
-					failures.push(e);
+				match queue_upright_and_culling(&mut queue, &args) {
+					Ok(render) => upright_render = Some(render),
+					Err(e) => {
+						eprintln!("[FAIL] {e}");
+						failures.push(e);
+					},
 				}
 			}
 
 			// At zoom=6, the radius=1 waterworld covers the frame and its 4 inner tile
 			// triple-junctions lie well inside the central ROI.
-			let hole_cases: Vec<(&str, &str, (f64, f64, f64, f64))> = [
+			let hole_cases: Vec<(&'static str, &'static str, (f64, f64, f64, f64))> = [
 				("waterworld_closeup_3d", "--renderer 3d --3d-shadow map --water-world --zoom 6", (0.10, 0.90, 0.15, 0.85)),
 				("land_closeup_3d", "--renderer 3d --zoom 16 --pan 400,-200", (0., 1., 0., 1.)),
 			]
 			.into_iter()
 			.filter(|(name, _, _)| filter.is_none_or(|f| name.contains(f)))
 			.collect();
-			for result in par_map(&hole_cases, args.jobs, |(name, cli, roi)| check_no_holes_3d(&bin_path, &args, name, cli, *roi)) {
-				match result {
-					Ok(msg) => println!("{msg}"),
-					Err(msg) => {
-						eprintln!("[FAIL] {msg}");
-						failures.push(msg);
+			for (name, cli, roi) in hole_cases {
+				match queue_no_holes_3d(&mut queue, &args, name, cli) {
+					Ok((case_dir, out_path)) => hole_renders.push((name, roi, case_dir, out_path)),
+					Err(e) => {
+						eprintln!("[FAIL] {e}");
+						failures.push(e);
 					},
 				}
 			}
 
 			if filter.is_none_or(|f| "mouth_water_seamless_3d".contains(f)) {
-				if let Err(e) = check_mouth_water_seamless(&bin_path, &args) {
-					eprintln!("[FAIL] {e}");
-					failures.push(e);
+				match queue_mouth_water_seamless(&mut queue, &args) {
+					Ok(render) => mouth_render = Some(render),
+					Err(e) => {
+						eprintln!("[FAIL] {e}");
+						failures.push(e);
+					},
 				}
 			}
 		}
@@ -609,15 +759,34 @@ pub fn run(args: E2eArgs, repo_root: &Path) -> Result<(), String> {
 		if args.quick {
 			cases.retain(|c| QUICK_CASES.contains(&c.name));
 		}
-		let results = par_map(&cases, args.jobs, |case| run_parity_case(&bin_path, &args, case));
-		for result in results {
-			match result {
-				Ok(msg) => println!("{msg}"),
-				Err(msg) => {
-					eprintln!("[FAIL] {msg}");
-					failures.push(msg);
+		for case in &cases {
+			match queue_parity_case(&mut queue, &args, case) {
+				Ok((case_dir, a_path, b_path)) => parity_renders.push((case, case_dir, a_path, b_path)),
+				Err(e) => {
+					eprintln!("[FAIL] {e}");
+					failures.push(e);
 				},
 			}
+		}
+
+		let render_failures = execute_queue(&queue, &bin_path, &args.out_dir, &args.resolution, args.jobs)?;
+		for render in &pan_renders {
+			report(eval_pan_direction(&args, render, &render_failures), &mut failures);
+		}
+		if let Some((case_dir, out_path)) = &upright_render {
+			report(eval_upright_and_culling(&args, case_dir, out_path, &render_failures), &mut failures);
+		}
+		for (name, roi, case_dir, out_path) in &hole_renders {
+			report(eval_no_holes_3d(&args, name, case_dir, out_path, *roi, &render_failures), &mut failures);
+		}
+		if let Some((case_dir, out_path)) = &mouth_render {
+			report(eval_mouth_water_seamless(&args, case_dir, out_path, &render_failures), &mut failures);
+		}
+		for (case, case_dir, a_path, b_path) in &parity_renders {
+			report(eval_parity_case(&args, case, case_dir, a_path, b_path, &render_failures), &mut failures);
+		}
+		if !args.keep_artifacts {
+			let _ = std::fs::remove_dir_all(args.out_dir.join("_batch"));
 		}
 	}
 
