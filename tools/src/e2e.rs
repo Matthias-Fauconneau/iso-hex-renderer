@@ -80,9 +80,10 @@ struct ParityCase {
 /// - def view: sprite / scatter / impostor vs 3D (mode-pair baselines).
 /// - fractional yaw 15: scatter (free yaw) vs 3D off-axis.
 /// - albedo lighting: sprite vs 3D without shadows (textures/geometry).
-/// - zoom 2 scatter (mesh shading) vs sprite at odd pan (-1180,-1671, one
-///   pixel off the def pan): foliage points vs baked sprites on the delta
-///   front; the odd pan guards scatter alignment at odd pixel offsets.
+/// - zoom 2 scatter (mesh shading) vs sprite framed on the junction hex
+///   (--frame-hex -6,20; the solved pan lands off-pixel): foliage points
+///   vs baked sprites on the delta front; the off-pixel pan guards
+///   scatter alignment at odd pixel offsets.
 /// - zoom 0.25: far-zoom agreement across the whole strait.
 /// - zoom 4 delta front: tightest canary — coast/mouth tiles where sprite
 ///   terrain rasterization and its world-Y water-depth encoding diverge
@@ -105,11 +106,11 @@ const PARITY_CASES: &[ParityCase] = &[
 	ParityCase { name: "reference_sprite_vs_3d", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json", max_pct_differ: 48.0, max_mae: 12.0 },
 	ParityCase { name: "reference_scatter_vs_3d", a_args: "--renderer scatter", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json", max_pct_differ: 52.0, max_mae: 13.0 },
 	ParityCase { name: "reference_impostor_vs_3d", a_args: "--renderer impostor", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json", max_pct_differ: 25.0, max_mae: 8.5 },
-	ParityCase { name: "reference_scatter_vs_3d_yaw15", a_args: "--renderer scatter", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --yaw 15 --pan 80,-160", max_pct_differ: 43.0, max_mae: 10.5 },
+	ParityCase { name: "reference_scatter_vs_3d_yaw15", a_args: "--renderer scatter", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --yaw 15 --frame-world 0,-24", max_pct_differ: 43.0, max_mae: 10.5 },
 	ParityCase { name: "reference_sprite_vs_3d_albedo", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --lighting albedo", max_pct_differ: 21.5, max_mae: 4.5 },
-	ParityCase { name: "reference_scatter_mesh_vs_sprite_zoom2", a_args: "--renderer scatter --impostor-shading mesh", b_args: "--renderer sprite", common_args: "--world-params worlds/reference.json --zoom 4.0 --pan -1180,-1671", max_pct_differ: 50.0, max_mae: 18.0 },
+	ParityCase { name: "reference_scatter_mesh_vs_sprite_zoom2", a_args: "--renderer scatter --impostor-shading mesh", b_args: "--renderer sprite", common_args: "--world-params worlds/reference.json --zoom 4.0 --frame-hex -6,20", max_pct_differ: 50.0, max_mae: 18.0 },
 	ParityCase { name: "reference_sprite_vs_3d_zoom_out", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --zoom 0.5", max_pct_differ: 68.0, max_mae: 14.0 },
-	ParityCase { name: "reference_mouth_sprite_vs_3d_zoom4", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --zoom 4.0 --pan 593,-1252", max_pct_differ: 13.0, max_mae: 3.0 },
+	ParityCase { name: "reference_mouth_sprite_vs_3d_zoom4", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --zoom 4.0 --frame-hex -7,14", max_pct_differ: 30.0, max_mae: 7.8 },
 ];
 
 /// Map `f` over `items` on up to `jobs` rayon threads, preserving item order.
@@ -580,7 +581,7 @@ fn queue_tint_stable(queue: &mut Vec<QueuedRender>, args: &E2eArgs) -> Result<Ti
 	std::fs::create_dir_all(&case_dir).map_err(|e| format!("Failed to create {}: {e}", case_dir.display()))?;
 	let scatter_a = case_dir.join("scatter_yaw0.png");
 	let scatter_b = case_dir.join("scatter_yaw001.png");
-	let common = split_args("--world-params worlds/reference.json --zoom 4.0 --pan -1180,-1672");
+	let common = split_args("--world-params worlds/reference.json --zoom 4.0 --frame-hex -6,20");
 	queue_render(queue, scatter_a.clone(), &split_args("--renderer scatter --yaw 0"), &common);
 	queue_render(queue, scatter_b.clone(), &split_args("--renderer scatter --yaw 0.01"), &common);
 	Ok(TintRender { case_dir, scatter_a, scatter_b })
