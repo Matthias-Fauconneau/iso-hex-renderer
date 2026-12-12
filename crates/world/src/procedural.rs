@@ -2245,6 +2245,11 @@ impl ProceduralWorld {
 		if field.0 - self.sample_water_field_inner(wx, wz, false).0 > 0.18 {
 			return None;
 		}
+		// Dry sand stays open: strong sand factor (beach face/bar tops)
+		// gets no mangrove trees — groves sit on mud behind the apron.
+		if self.sand_factor_from_field(wx, wz, field) > 0.55 {
+			return None;
+		}
 		// Concentrated stands (reference): river-inlet mangroves cluster
 		// in macro-clump patches instead of lining every bank; coastal
 		// stands get a milder gate. Avoids boost saturation washing out
