@@ -1696,22 +1696,7 @@ impl ProceduralWorld {
 		if let Some(&lvl) = self.raw_relief_levels.get(&(q, r)) {
 			return lvl;
 		}
-		// Reference islet: authored rocky elevation (slope tiers) on
-		// inland-flat islet-core hexes; coastal ring hexes stay level 0
-		// and resolve as coast tiles at datum.
-		if self.params.layout == WorldLayout::Reference && self.is_inland_flat(q, r) {
-			if let Some(def) = &self.params.reference {
-				if let Some(islet) = &def.islet {
-					let (wx, wz) = hex_center_f64(q, r);
-					let dist = ((wx - islet.x).powi(2) + (wz - islet.z).powi(2)).sqrt();
-					if dist < islet.radius * 0.85 {
-						self.raw_relief_levels.insert((q, r), 1);
-						return 1;
-					}
-				}
-			}
-		}
-		// Reference delta plain is flat (islet handled above); fbm relief
+		// Reference delta plain is flat; fbm relief
 		// patches would step against coastal tiles at the shoreline.
 		if self.params.layout == WorldLayout::Reference {
 			self.raw_relief_levels.insert((q, r), 0);

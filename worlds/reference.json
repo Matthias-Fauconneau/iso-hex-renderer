@@ -182,8 +182,8 @@
     ],
     "camera_yaw_deg": 180.0,
     "camera_pan_world": [
-      0.0,
-      -6.0
+      3.0,
+      -5.3
     ],
     "camera_zoom": 0.7
   }
