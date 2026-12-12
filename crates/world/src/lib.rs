@@ -297,8 +297,8 @@ pub const CANONICAL_BAB_SPECS: [(usize, [u8; 6], f32); BAB_VARIANT_COUNT] = [
 	(139, [3, 0, 0, 3, 0, 0], 1.2), // bab_55 straight wadi pair, limestone sides, bowed +
 	(140, [3, 0, 0, 3, 0, 0], -1.2), // bab_56 straight wadi pair, limestone sides, bowed -
 	(141, [4, 2, 2, 4, 2, 2], 0.0), // bab_57 straight estuary pair, mudflat sides
-	(142, [4, 2, 2, 4, 2, 2], 1.2), // bab_58 straight estuary pair, mudflat sides, bowed +
-	(143, [4, 2, 2, 4, 2, 2], -1.2), // bab_59 straight estuary pair, mudflat sides, bowed -
+	(142, [4, 2, 2, 4, 2, 2], 1.05), // bab_58 straight estuary pair, mudflat sides, bowed +
+	(143, [4, 2, 2, 4, 2, 2], -1.05), // bab_59 straight estuary pair, mudflat sides, bowed -
 	(144, [4, 2, 3, 2, 2, 2], 0.0), // bab_60 bend120 estuary-wadi pair, mudflat sides
 	(145, [4, 3, 2, 2, 2, 2], 0.0), // bab_61 bend60 estuary-wadi pair, mudflat sides
 	(146, [3, 4, 2, 2, 2, 2], 0.0), // bab_62 bend60 wadi-estuary pair (mirror chirality), mudflat sides
@@ -431,7 +431,7 @@ pub const CANONICAL_BAB_SPECS: [(usize, [u8; 6], f32); BAB_VARIANT_COUNT] = [
 	(273, [3, 0, 3, 1, 0, 0], 0.85), // bab_189 derived-signature coverage (x2 geography)
 	(274, [3, 0, 3, 3, 0, 3], 0.7), // bab_190 derived-signature coverage (x2 geography)
 	(275, [3, 3, 3, 0, 0, 0], -0.65), // bab_191 derived-signature coverage (x2 geography)
-	(276, [4, 4, 5, 2, 2, 2], -0.6), // bab_192 derived-signature coverage (x2 geography)
+	(276, [4, 4, 5, 2, 2, 2], -0.3), // bab_192 derived-signature coverage (x2 geography)
 	(277, [4, 5, 5, 2, 2, 2], 0.85), // bab_193 derived-signature coverage (x2 geography)
 	(278, [0, 0, 3, 3, 0, 3], 0.55), // bab_194 derived-signature coverage (generated streams)
 	(279, [0, 3, 0, 3, 3, 0], -0.5), // bab_195 derived-signature coverage (generated streams)
@@ -461,6 +461,19 @@ pub const CANONICAL_BAB_SPECS: [(usize, [u8; 6], f32); BAB_VARIANT_COUNT] = [
 	(303, [3, 5, 5, 2, 3, 0], 0.6), // bab_219 derived-signature coverage (graph v2)
 	(304, [2, 1, 3, 0, 1, 1], 0.6), // bab_220 derived-signature coverage (graph v2 r32)
 	(305, [5, 5, 5, 3, 0, 0], 0.7), // bab_221 derived-signature coverage (graph v2 r32)
+	(306, [0, 0, 0, 3, 5, 3], 0.0), // bab_222 graph v7 coverage
+	(307, [0, 0, 3, 0, 1, 3], 0.0), // bab_223 graph v7 coverage
+	(308, [0, 0, 3, 1, 3, 3], 0.0), // bab_224 graph v7 coverage
+	(309, [0, 0, 3, 4, 3, 3], 0.0), // bab_225 graph v7 coverage
+	(310, [0, 3, 0, 3, 0, 5], 0.0), // bab_226 graph v7 coverage
+	(311, [0, 3, 0, 3, 5, 5], 0.0), // bab_227 graph v7 coverage
+	(312, [0, 3, 0, 5, 5, 3], 0.0), // bab_228 graph v7 coverage
+	(313, [0, 3, 1, 1, 3, 1], 0.0), // bab_229 graph v7 coverage
+	(314, [0, 3, 2, 1, 3, 1], 0.0), // bab_230 graph v7 coverage
+	(315, [0, 3, 3, 1, 1, 3], 0.0), // bab_231 graph v7 coverage
+	(316, [0, 3, 3, 1, 2, 3], 0.0), // bab_232 graph v7 coverage
+	(317, [2, 2, 4, 2, 5, 4], 0.0), // bab_233 graph v7 coverage
+	(318, [2, 2, 4, 5, 5, 5], 0.0), // bab_234 graph v7 coverage
 ];
 
 /// Rotate canonical bab edge states by `yaw` steps (state at canonical edge e lands at e+yaw).

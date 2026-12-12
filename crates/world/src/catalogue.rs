@@ -9,13 +9,13 @@
 pub const GLB_TO_WORLD_SCALE: f32 = std::f32::consts::SQRT_3 / 12.;
 
 pub const WATER_VARIANT_INDEX: usize = 0;
-pub const FULL_LAND_VARIANTS: [usize; 4] = [1, 306, 307, 308];
+pub const FULL_LAND_VARIANTS: [usize; 4] = [1, 319, 320, 321];
 pub const BAB_VARIANT_START: usize = 71;
-pub const BAB_VARIANT_COUNT: usize = 235;
-pub const DEBUG_VARIANT_INDEX: usize = 309;
-pub const SLOPE_VARIANT_START: usize = 310;
+pub const BAB_VARIANT_COUNT: usize = 248;
+pub const DEBUG_VARIANT_INDEX: usize = 322;
+pub const SLOPE_VARIANT_START: usize = 323;
 pub const SLOPE_VARIANT_COUNT: usize = 12;
-pub const FEATURE_VARIANT_START: usize = 322;
+pub const FEATURE_VARIANT_START: usize = 335;
 pub const ACACIA_FEATURE_START: usize = 322;
 pub const ACACIA_FEATURE_COUNT: usize = 7;
 pub const MANGROVE_FEATURE_START: usize = 329;
@@ -47,7 +47,7 @@ pub const FISH_SCHOOL_FEATURE_COUNT: usize = 2;
 pub const SEA_TURTLE_FEATURE_START: usize = 381;
 pub const SEA_TURTLE_FEATURE_COUNT: usize = 3;
 
-pub const TILE_VARIANT_DIRS: [&str; 384] = [
+pub const TILE_VARIANT_DIRS: [&str; 397] = [
 	"db_01_full_water",
 	"db_02_full_land",
 	"db_03_half_plane",
@@ -354,6 +354,19 @@ pub const TILE_VARIANT_DIRS: [&str; 384] = [
 	"bab_219",
 	"bab_220",
 	"bab_221",
+	"bab_222",
+	"bab_223",
+	"bab_224",
+	"bab_225",
+	"bab_226",
+	"bab_227",
+	"bab_228",
+	"bab_229",
+	"bab_230",
+	"bab_231",
+	"bab_232",
+	"bab_233",
+	"bab_234",
 	"db_02b_full_land_grove",
 	"db_02d_full_land_meadow",
 	"db_02c_full_land_tallgrass",

@@ -64,7 +64,8 @@ def parse_bab_specs(text):
 
 
 def format_bow(bow):
-    return f"{bow:g}"
+    out = f"{bow:g}"
+    return out if "." in out or "e" in out else out + ".0"
 
 
 def main():
