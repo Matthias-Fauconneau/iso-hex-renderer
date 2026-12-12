@@ -10,4 +10,5 @@ glob = "*"
 image = { version = "*", default-features = false, features = ["png"] }
 ktx2 = "*"
 serde_json = "*"
+rayon = "*"
 iso-hex-world = { path = "../crates/world" }

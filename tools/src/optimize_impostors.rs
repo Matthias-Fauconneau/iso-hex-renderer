@@ -1,4 +1,6 @@
-use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::Mutex, time::Instant};
+use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, time::Instant};
+
+use rayon::prelude::*;
 
 use clap::Args;
 use serde_json::{Value, json};
@@ -383,44 +385,18 @@ pub fn run(args: OptimizeImpostorsArgs, repo_root: &Path) -> Result<(), String> 
 	let jobs = args.jobs.unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get().min(8)).unwrap_or(1)).max(1);
 
 	let t0 = Instant::now();
-	let queue = Mutex::new(inputs.iter().enumerate());
-	let results = Mutex::new(Vec::with_capacity(inputs.len()));
-	let first_err: Mutex<Option<String>> = Mutex::new(None);
-
-	std::thread::scope(|s| {
-		for _ in 0..jobs {
-			s.spawn(|| {
-				loop {
-					let next = {
-						let mut q = queue.lock().unwrap();
-						q.next()
-					};
-					let Some((_, src)) = next else { break };
-					if first_err.lock().unwrap().is_some() {
-						break;
-					}
-					let name = src.file_name().and_then(|x| x.to_str()).unwrap_or("");
-					let dst = output_dir.join(name);
-					match optimize_one(src, &dst, &glb_opt, args.min_area, args.hex_apothem, args.border_eps, args.ratio, args.error, args.preserve_colors, args.force, args.dry_run, &omit_materials) {
-						Ok(r) => results.lock().unwrap().push(r),
-						Err(e) => {
-							let mut err = first_err.lock().unwrap();
-							if err.is_none() {
-								*err = Some(e);
-							}
-							break;
-						},
-					}
-				}
-			});
-		}
-	});
-
-	if let Some(e) = first_err.into_inner().unwrap() {
-		return Err(e);
-	}
-
-	let mut results = results.into_inner().unwrap();
+	let pool = rayon::ThreadPoolBuilder::new().num_threads(jobs).build().map_err(|e| format!("Failed to create worker pool: {e}"))?;
+	// `collect::<Result<..>>` stops scheduling new tiles after the first failure.
+	let mut results = pool.install(|| {
+		inputs
+			.par_iter()
+			.map(|src| {
+				let name = src.file_name().and_then(|x| x.to_str()).unwrap_or("");
+				let dst = output_dir.join(name);
+				optimize_one(src, &dst, &glb_opt, args.min_area, args.hex_apothem, args.border_eps, args.ratio, args.error, args.preserve_colors, args.force, args.dry_run, &omit_materials)
+			})
+			.collect::<Result<Vec<_>, String>>()
+	})?;
 	results.sort_by(|a, b| a.name.cmp(&b.name));
 	for res in &results {
 		let tag = if res.skipped { " (cached)" } else { "" };

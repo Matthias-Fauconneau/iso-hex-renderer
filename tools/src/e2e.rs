@@ -37,7 +37,27 @@ pub struct E2eArgs {
 	/// Keep rendered PNGs and previews even when checks pass
 	#[arg(long)]
 	pub keep_artifacts: bool,
+
+	/// Fast renderer smoke test: skip cargo tests/assets/hole checks and run only
+	/// a small parity subset that exercises every renderer mode
+	#[arg(long)]
+	pub quick: bool,
+
+	/// Maximum concurrent headless renders (each render is an independent process)
+	#[arg(long, default_value_t = 4)]
+	pub jobs: usize,
 }
+
+/// Representative parity subset for `--quick`: every renderer mode, near/far
+/// zoom, feature scatter vs sprite, and a close-up coast case.
+const QUICK_CASES: &[&str] = &[
+	"debug_sprite_vs_3d_origin",
+	"debug_impostor_vs_3d_pan_y",
+	"debug_scatter_vs_3d_pan_y",
+	"mangrove_impostor_vs_3d_pan_y",
+	"acacia_scatter_mesh_vs_sprite",
+	"mouth_cw_sprite_vs_3d_zoom4",
+];
 
 struct ParityCase {
 	name: &'static str,
@@ -154,6 +174,17 @@ const PARITY_CASES: &[ParityCase] = &[
 	},
 ];
 
+/// Map `f` over `items` on up to `jobs` rayon threads, preserving item order.
+/// Each GPU case is a separate process, so this overlaps Vulkan init and
+/// baked-asset loading (the dominant cost of a parity run).
+fn par_map<T: Sync, R: Send>(items: &[T], jobs: usize, f: impl Fn(&T) -> R + Sync + Send) -> Vec<R> {
+	use rayon::prelude::*;
+	match rayon::ThreadPoolBuilder::new().num_threads(jobs.max(1)).build() {
+		Ok(pool) => pool.install(|| items.par_iter().map(f).collect()),
+		Err(_) => items.iter().map(f).collect(),
+	}
+}
+
 fn check_baked_assets(repo_root: &Path) -> Result<usize, String> {
 	let baked_root = repo_root.join("assets/baked");
 	if !baked_root.is_dir() {
@@ -238,7 +269,7 @@ fn run_e2e_render(bin_path: &Path, extra_args: &[String], common_args: &[String]
 	run_render(bin_path, extra_args, &with_flag, resolution, out_path, quiet)
 }
 
-fn check_pan_direction_mode(bin_path: &Path, args: &E2eArgs, mode_name: &str, mode_flags: &str) -> Result<(), String> {
+fn check_pan_direction_mode(bin_path: &Path, args: &E2eArgs, (mode_name, mode_flags): &(&str, &str)) -> Result<String, String> {
 	let case_dir = args.out_dir.join(format!("pan_direction_{mode_name}"));
 	std::fs::create_dir_all(&case_dir).map_err(|e| format!("Failed to create {}: {e}", case_dir.display()))?;
 	let a_path = case_dir.join("a.png");
@@ -269,8 +300,7 @@ fn check_pan_direction_mode(bin_path: &Path, args: &E2eArgs, mode_name: &str, mo
 	if !args.keep_artifacts {
 		let _ = std::fs::remove_dir_all(&case_dir);
 	}
-	println!("[PASS] pan_direction_{mode_name} (dy = {dy:+.2}px, shifted upward)");
-	Ok(())
+	Ok(format!("[PASS] pan_direction_{mode_name} (dy = {dy:+.2}px, shifted upward)"))
 }
 
 fn check_upright_and_culling(bin_path: &Path, args: &E2eArgs) -> Result<(), String> {
@@ -341,7 +371,7 @@ fn check_upright_and_culling(bin_path: &Path, args: &E2eArgs) -> Result<(), Stri
 	Ok(())
 }
 
-fn check_no_holes_3d(bin_path: &Path, args: &E2eArgs, name: &str, cli_flags: &str, roi: (f64, f64, f64, f64)) -> Result<(), String> {
+fn check_no_holes_3d(bin_path: &Path, args: &E2eArgs, name: &str, cli_flags: &str, roi: (f64, f64, f64, f64)) -> Result<String, String> {
 	let case_dir = args.out_dir.join(name);
 	std::fs::create_dir_all(&case_dir).map_err(|e| format!("Failed to create {}: {e}", case_dir.display()))?;
 	let out_path = case_dir.join(format!("{name}.png"));
@@ -383,8 +413,7 @@ fn check_no_holes_3d(bin_path: &Path, args: &E2eArgs, name: &str, cli_flags: &st
 	if !args.keep_artifacts {
 		let _ = std::fs::remove_dir_all(&case_dir);
 	}
-	println!("[PASS] {name} (0 hole pixels)");
-	Ok(())
+	Ok(format!("[PASS] {name} (0 hole pixels)"))
 }
 
 fn check_mouth_water_seamless(bin_path: &Path, args: &E2eArgs) -> Result<(), String> {
@@ -449,10 +478,45 @@ fn check_mouth_water_seamless(bin_path: &Path, args: &E2eArgs) -> Result<(), Str
 	Ok(())
 }
 
+fn run_parity_case(bin_path: &Path, args: &E2eArgs, case: &ParityCase) -> Result<String, String> {
+	let case_dir = args.out_dir.join(case.name);
+	std::fs::create_dir_all(&case_dir).map_err(|e| format!("{}: mkdir failed: {e}", case.name))?;
+	let a_path = case_dir.join("a.png");
+	let b_path = case_dir.join("b.png");
+	let common = split_args(case.common_args);
+
+	let res_a = run_e2e_render(bin_path, &split_args(case.a_args), &common, &args.resolution, &a_path, true);
+	let res_b = run_e2e_render(bin_path, &split_args(case.b_args), &common, &args.resolution, &b_path, true);
+	let (img_a, img_b) = match (res_a, res_b) {
+		(Ok(()), Ok(())) => (load_rgb(&a_path)?, load_rgb(&b_path)?),
+		(Err(e), _) | (_, Err(e)) => return Err(format!("{}: {e}", case.name)),
+	};
+	let stats = compute_stats(&img_a, &img_b)?;
+	if stats.pct_differ > case.max_pct_differ || stats.mae > case.max_mae {
+		let preview = case_dir.join("preview.png");
+		let _ = save_preview(&img_a, &img_b, 480, &preview);
+		return Err(format!(
+			"{}: diff={:.2}% (limit {:.2}%), mae={:.2} (limit {:.2}); preview: {}",
+			case.name,
+			stats.pct_differ,
+			case.max_pct_differ,
+			stats.mae,
+			case.max_mae,
+			preview.display()
+		));
+	}
+	if args.keep_artifacts {
+		let _ = save_preview(&img_a, &img_b, 480, &case_dir.join("preview.png"));
+	} else {
+		let _ = std::fs::remove_dir_all(&case_dir);
+	}
+	Ok(format!("[PASS] {} (diff={:.2}%, mae={:.2})", case.name, stats.pct_differ, stats.mae))
+}
+
 pub fn run(args: E2eArgs, repo_root: &Path) -> Result<(), String> {
 	let mut failures: Vec<String> = Vec::new();
 
-	if !args.skip_cargo_test {
+	if !args.skip_cargo_test && !args.quick {
 		println!("== Tier 1: cargo test ==");
 		let status = Command::new("cargo").args(["test", "-p", "iso-hex-renderer"]).current_dir(repo_root).status().map_err(|e| format!("Failed to invoke cargo test: {e}"))?;
 		if !status.success() {
@@ -460,7 +524,7 @@ pub fn run(args: E2eArgs, repo_root: &Path) -> Result<(), String> {
 		}
 	}
 
-	if !args.skip_assets {
+	if !args.skip_assets && !args.quick {
 		println!("== Tier 2: asset & baked invariants ==");
 		for rel in ["assets/source", "assets/3d", "assets/impostors"] {
 			let dir = repo_root.join(rel);
@@ -491,84 +555,65 @@ pub fn run(args: E2eArgs, repo_root: &Path) -> Result<(), String> {
 		let bin_path = ensure_release_binary(repo_root, args.no_build)?;
 		let filter = args.filter.as_deref();
 
-		for (mode_name, mode_flags) in [("sprite", "--renderer sprite"), ("3d", "--renderer 3d --3d-shadow map"), ("impostor", "--renderer impostor"), ("scatter", "--renderer scatter")] {
-			let check_name = format!("pan_direction_{mode_name}");
-			if filter.is_none_or(|f| check_name.contains(f)) {
-				if let Err(e) = check_pan_direction_mode(&bin_path, &args, mode_name, mode_flags) {
-					eprintln!("[FAIL] {e}");
-					failures.push(e);
-				}
-			}
-		}
-
-		if filter.is_none_or(|f| "upright_and_culling".contains(f)) {
-			if let Err(e) = check_upright_and_culling(&bin_path, &args) {
-				eprintln!("[FAIL] {e}");
-				failures.push(e);
-			}
-		}
-
-		// At zoom=6, the radius=1 waterworld covers the frame and its 4 inner tile
-		// triple-junctions lie well inside the central ROI.
-		for &(name, cli, roi) in &[
-			("waterworld_closeup_3d", "--renderer 3d --3d-shadow map --water-world --zoom 6", (0.10, 0.90, 0.15, 0.85)),
-			("land_closeup_3d", "--renderer 3d --zoom 16 --pan 400,-200", (0., 1., 0., 1.)),
-		] {
-			if filter.is_none_or(|f| name.contains(f)) {
-				if let Err(e) = check_no_holes_3d(&bin_path, &args, name, cli, roi) {
-					eprintln!("[FAIL] {e}");
-					failures.push(e);
-				}
-			}
-		}
-
-		if filter.is_none_or(|f| "mouth_water_seamless_3d".contains(f)) {
-			if let Err(e) = check_mouth_water_seamless(&bin_path, &args) {
-				eprintln!("[FAIL] {e}");
-				failures.push(e);
-			}
-		}
-
-		for case in PARITY_CASES {
-			if let Some(f) = filter {
-				if !case.name.contains(f) {
-					continue;
-				}
-			}
-			let case_dir = args.out_dir.join(case.name);
-			if let Err(e) = std::fs::create_dir_all(&case_dir) {
-				failures.push(format!("{}: mkdir failed: {e}", case.name));
-				continue;
-			}
-			let a_path = case_dir.join("a.png");
-			let b_path = case_dir.join("b.png");
-			let common = split_args(case.common_args);
-
-			let res_a = run_e2e_render(&bin_path, &split_args(case.a_args), &common, &args.resolution, &a_path, true);
-			let res_b = run_e2e_render(&bin_path, &split_args(case.b_args), &common, &args.resolution, &b_path, true);
-
-			match (res_a, res_b) {
-				(Ok(()), Ok(())) => {
-					let img_a = load_rgb(&a_path)?;
-					let img_b = load_rgb(&b_path)?;
-					let stats = compute_stats(&img_a, &img_b)?;
-					if stats.pct_differ > case.max_pct_differ || stats.mae > case.max_mae {
-						let preview = case_dir.join("preview.png");
-						let _ = save_preview(&img_a, &img_b, 480, &preview);
-						let msg = format!("{}: diff={:.2}% (limit {:.2}%), mae={:.2} (limit {:.2}); preview: {}", case.name, stats.pct_differ, case.max_pct_differ, stats.mae, case.max_mae, preview.display());
+		if !args.quick {
+			let modes = [("sprite", "--renderer sprite"), ("3d", "--renderer 3d --3d-shadow map"), ("impostor", "--renderer impostor"), ("scatter", "--renderer scatter")];
+			let modes: Vec<(&str, &str)> = modes
+				.into_iter()
+				.filter(|(mode_name, _)| filter.is_none_or(|f| format!("pan_direction_{mode_name}").contains(f)))
+				.collect();
+			for result in par_map(&modes, args.jobs, |mode| check_pan_direction_mode(&bin_path, &args, mode)) {
+				match result {
+					Ok(msg) => println!("{msg}"),
+					Err(msg) => {
 						eprintln!("[FAIL] {msg}");
 						failures.push(msg);
-					} else {
-						println!("[PASS] {} (diff={:.2}%, mae={:.2})", case.name, stats.pct_differ, stats.mae);
-						if args.keep_artifacts {
-							let _ = save_preview(&img_a, &img_b, 480, &case_dir.join("preview.png"));
-						} else {
-							let _ = std::fs::remove_dir_all(&case_dir);
-						}
-					}
-				},
-				(Err(e), _) | (_, Err(e)) => {
-					let msg = format!("{}: {e}", case.name);
+					},
+				}
+			}
+
+			if filter.is_none_or(|f| "upright_and_culling".contains(f)) {
+				if let Err(e) = check_upright_and_culling(&bin_path, &args) {
+					eprintln!("[FAIL] {e}");
+					failures.push(e);
+				}
+			}
+
+			// At zoom=6, the radius=1 waterworld covers the frame and its 4 inner tile
+			// triple-junctions lie well inside the central ROI.
+			let hole_cases: Vec<(&str, &str, (f64, f64, f64, f64))> = [
+				("waterworld_closeup_3d", "--renderer 3d --3d-shadow map --water-world --zoom 6", (0.10, 0.90, 0.15, 0.85)),
+				("land_closeup_3d", "--renderer 3d --zoom 16 --pan 400,-200", (0., 1., 0., 1.)),
+			]
+			.into_iter()
+			.filter(|(name, _, _)| filter.is_none_or(|f| name.contains(f)))
+			.collect();
+			for result in par_map(&hole_cases, args.jobs, |(name, cli, roi)| check_no_holes_3d(&bin_path, &args, name, cli, *roi)) {
+				match result {
+					Ok(msg) => println!("{msg}"),
+					Err(msg) => {
+						eprintln!("[FAIL] {msg}");
+						failures.push(msg);
+					},
+				}
+			}
+
+			if filter.is_none_or(|f| "mouth_water_seamless_3d".contains(f)) {
+				if let Err(e) = check_mouth_water_seamless(&bin_path, &args) {
+					eprintln!("[FAIL] {e}");
+					failures.push(e);
+				}
+			}
+		}
+
+		let mut cases: Vec<&ParityCase> = PARITY_CASES.iter().filter(|c| filter.is_none_or(|f| c.name.contains(f))).collect();
+		if args.quick {
+			cases.retain(|c| QUICK_CASES.contains(&c.name));
+		}
+		let results = par_map(&cases, args.jobs, |case| run_parity_case(&bin_path, &args, case));
+		for result in results {
+			match result {
+				Ok(msg) => println!("{msg}"),
+				Err(msg) => {
 					eprintln!("[FAIL] {msg}");
 					failures.push(msg);
 				},
