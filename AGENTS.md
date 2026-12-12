@@ -11,6 +11,7 @@
 - **Zero-Warning Discipline**: All Rust builds must compile with zero warnings (`cargo check`, `cargo test`). Fix warnings immediately rather than silencing them.
 - **No Legacy Shims**: Do not preserve deprecated CLI aliases, fallback branches, or compatibility shims during refactors—cleanly replace them with the canonical design.
 - **Propagate Errors With `?`**: Return `Result` and propagate fallible operations with `?` instead of calling `.unwrap()` unless an invariant is statically guaranteed and documented.
+- **Never Run the Renderer in Debug**: execute only the release binary (`target/release/iso-hex-renderer`); debug builds are for compile checking only — debug runs are far slower and their timings/renders are not representative.
 
 ### Communication & Scoping
 - **Keep `AGENTS.md` High-Level**: Document implementation specifics, formulas, and numeric constants in `specs/` rather than here to prevent specification rot.
