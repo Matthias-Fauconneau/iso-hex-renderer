@@ -39,6 +39,10 @@ enum Commands {
 	/// Dump biome mask channels (savanna/shelf/mud) to PNGs for tuning
 	#[command(name = "dump-biome")]
 	DumpBiome(world::DumpBiomeArgs),
+	/// Report bab archetype coverage (missing derived signatures, unused
+	/// variants) and river-mouth-to-sea connections for a built world
+	#[command(name = "bab-coverage")]
+	BabCoverage(world::BabCoverageArgs),
 }
 
 fn find_repo_root() -> Result<PathBuf, String> {
@@ -70,6 +74,7 @@ fn main() -> ExitCode {
 		Commands::OptimizeImpostors(args) => optimize_impostors::run(args, &repo_root),
 		Commands::ValidateWorld(args) => world::validate(args, &repo_root),
 		Commands::DumpBiome(args) => world::dump_biome(args, &repo_root),
+		Commands::BabCoverage(args) => world::bab_coverage(args, &repo_root),
 	};
 
 	if let Err(e) = res {
