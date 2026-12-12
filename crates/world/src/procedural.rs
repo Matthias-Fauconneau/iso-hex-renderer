@@ -49,7 +49,7 @@ pub enum WorldLayout {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReferenceWorldDef {
-	/// Strait centreline: `zc(x) = strait_center_z + strait_slope*x + strait_curve*sin(x*0.04)`.
+	/// Strait centreline: `zc(x) = strait_center_z + strait_slope*x + strait_curve*sin(x*0.02)`.
 	pub strait_center_z: f64,
 	pub strait_slope: f64,
 	pub strait_curve: f64,
@@ -74,7 +74,12 @@ pub struct ReferenceWorldDef {
 	pub bars: Vec<ReferenceBar>,
 	/// Designed river polylines in world coords ([x, z]), authored
 	/// inland -> offshore. Shared points form junctions/distributaries.
+	/// When `stream_meander > 0`, intermediate points are replaced at
+	/// load time by generated meandering walks between the authored
+	/// endpoints (sources/mouths/apex preserved exactly).
 	pub rivers: Vec<ReferenceRiver>,
+	/// Meander amplitude for generated river paths (0 = authored points verbatim).
+	pub stream_meander: f64,
 	/// Benchmark camera (informational; CLI flags win): yaw 180 looks
 	/// south from the north (Arabia) shore.
 	pub camera_yaw_deg: f64,
@@ -123,6 +128,7 @@ impl Default for ReferenceWorldDef {
 			islet_shelf_width: 0.0,
 			bars: Vec::new(),
 			rivers: Vec::new(),
+			stream_meander: 0.0,
 			camera_yaw_deg: 180.0,
 			camera_pan: [0.0, 0.0],
 			camera_zoom: 1.0,
@@ -613,7 +619,7 @@ fn bob_ch_bed_mirror(st: u8) -> f64 {
 }
 
 fn bob_ch_ws_mirror(st: u8) -> f64 {
-	if st == 3 { 1.0 } else { 1.8 }
+	if st == 3 { 1.3 } else { 2.6 }
 }
 
 fn bob_channel_y_mirror(x: f64, z: f64, states: [u8; 6], apothem: f64, bow: f64) -> f64 {
@@ -805,6 +811,39 @@ pub struct ProceduralWorld {
 	mud_epoch: u64,
 }
 
+/// Replace river polyline interiors with seeded meandering walks between
+/// the authored endpoints (sources, apex junctions and mouths preserved
+/// exactly). Deterministic in `seed`; step ~3 world units (~1.7 hexes).
+fn generate_meandering_rivers(rivers: &mut Vec<ReferenceRiver>, seed: u64, amp: f64) {
+	for (ri, river) in rivers.iter_mut().enumerate() {
+		let pts = &river.points;
+		if pts.len() < 2 {
+			continue;
+		}
+		let start = pts[0];
+		let end = pts[pts.len() - 1];
+		let phase = (hash_2d(ri as i32, 777, seed ^ 0x57A3) % 6283) as f64 / 1000.0;
+		let mut out = vec![start];
+		let mut pos = start;
+		let mut s = 0.0f64;
+		for _ in 0..512 {
+			let dx = end[0] - pos[0];
+			let dz = end[1] - pos[1];
+			if (dx * dx + dz * dz).sqrt() <= 3.0 {
+				break;
+			}
+			s += 3.0;
+			let to_end = dz.atan2(dx);
+			let meander = (s * 0.35 + phase).sin() * 0.55 + fbm2(pos[0] * 0.11 + ri as f64 * 7.3, pos[1] * 0.11 - 3.1, seed ^ 0x51E7, 2) * 0.9;
+			let heading = to_end + meander * amp * 0.35;
+			pos = [pos[0] + heading.cos() * 3.0, pos[1] + heading.sin() * 3.0];
+			out.push(pos);
+		}
+		out.push(end);
+		river.points = out;
+	}
+}
+
 impl Default for ProceduralWorld {
 	fn default() -> Self { Self::with_params(ProceduralParams::default()) }
 }
@@ -814,6 +853,15 @@ impl ProceduralWorld {
 
 	pub fn with_params_and_align(mut params: ProceduralParams, align_y_offset: f32) -> Self {
 		params.resolve_reference_definition();
+		if params.layout == WorldLayout::Reference {
+			if let Some(def) = params.reference.as_mut() {
+				if def.stream_meander > 0.0 {
+					let seed = params.seed;
+					let amp = def.stream_meander;
+					generate_meandering_rivers(&mut def.rivers, seed, amp);
+				}
+			}
+		}
 		Self {
 			params,
 			align_y_offset,
