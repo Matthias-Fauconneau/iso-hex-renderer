@@ -13,27 +13,44 @@ A normal `ProceduralParams` file with `layout: "reference"` plus a
 
 - `strait_center_z`, `strait_slope`, `strait_curve`, `half_width` —
   analytic strait centreline/coasts in world coords (x east, z south).
-- `delta_center_x`, `delta_width`, `delta_protrusion` — gaussian bulge
-  of the north shoreline toward the strait at the delta.
-- `islet` — `{x, z, radius, height}` elevation bump in the strait.
+  `half_width` 44 puts the south (far) coast outside the benchmark
+  frame at the preset zoom, as in the target.
+- `coast_lobes` — `[{x, width, protrusion}]` gaussian bulges of the
+  north shoreline toward the strait, one per distributary mouth, so
+  the delta front is scalloped into lobes separated by embayments
+  (the single-bulge form read as one smooth lobe).
+- `islets` — `[{x, z, radius, height}]` rocky islet/rocklet bumps in
+  the strait east of the front, each with the reef apron below.
 - `shelf_width`, `shelf_depth` — wide shallow reef shelf: the
   nearshore seabed stays at `shelf_depth` (just below the water
   threshold) for `shelf_width` world units offshore, then drops to
   deep water. The water pass reads this as the broad turquoise band
   around the coast instead of a sharp deep drop-off.
-- `islet_shelf_width` — reef apron around the islet, fading from
+- `islet_shelf_width` — reef apron around each islet, fading from
   `shelf_depth` at the islet edge to deep water.
+- `bars` — elongated sand-spit elevation bumps in the embayments
+  between mouth lobes: `{x, z, radius, height, angle_deg, aspect}`
+  (elliptical falloff, major axis along `angle_deg`).
 - `rivers` — designed polylines `[{name, points: [[x,z], ...]}]`,
-  authored inland → offshore. Shared points form junctions and the
-  distributary fan; mouths/estuary tiles derive from the paths.
-  `stream_meander` (0 = authored points verbatim, current for
-  Reference) replaces interiors at load with seeded meandering walks
-  between the authored endpoints when > 0 — infrastructure retained
-  for the main Strait generation goal, deliberately not used here:
-  the hand-authored graph is authoritative for the benchmark.
-- `camera_yaw_deg` (180 = looking south from the north/Arabia shore),
-  `camera_pan` (CLI pan units), `camera_zoom` — benchmark framing
-  (informational; CLI flags win).
+  authored inland → offshore as hex-centre sequences (a stem and a
+  NE tributary feeding one inland junction, five distributaries to
+  mouths on the lobe tips, each ending one hex past the waterline).
+  Shared points form junctions and the distributary fan;
+  mouths/estuary tiles derive from the paths (land tested per hex by
+  `!is_water`). `stream_meander` (0 = authored points verbatim,
+  current for Reference) replaces interiors at load with seeded
+  meandering walks between the authored endpoints when > 0 —
+  infrastructure retained for the main Strait generation goal,
+  deliberately not used here: the hand-authored graph is
+  authoritative for the benchmark.
+- Channel carving is tile geometry, never field water: the reference
+  sampler floors its river `chan_factor` above 0 so authored courses
+  (points at hex centres) never classify as field water where they
+  converge at the junction.
+- `camera_yaw_deg`, `camera_pan` (CLI pan units), `camera_zoom` —
+  benchmark framing (informational; CLI flags win). Solve new pans
+  with `--frame-world X,Z` / `--frame-hex Q,R` (prints the resolved
+  FRAME pan) instead of hand-iterating `--pick`.
 
 Elevation: signed coast distance → `lerp(-0.55, 0.34, smoothstep(-2.5, 6.5, d))`
 plus small fbm detail, the islet bump and the authored sand bars. The
@@ -73,6 +90,14 @@ inspect worlds without Vulkan or baked assets:
 # Connectivity / fallback / class report; --export-dir also writes
 # variants.png, classification.png, biome.png, cells.csv
 ./target/release/asset-tools validate-world --world-params worlds/reference.json
+
+# Bab archetype coverage + mouth-to-sea connections + per-river
+# endpoint status; --json feeds scripts/add_archetypes.py
+./target/release/asset-tools bab-coverage --world-params worlds/reference.json --radius 48 --json /tmp/coverage.json
+
+# Author archetypes for the missing signatures (catalogue shift +
+# ulam stubs; --compile also builds/bakes via hero.fish)
+python3 scripts/add_archetypes.py --compile /tmp/coverage.json
 
 # Biome channel dump for tuning: savanna (R), shelf (G), mud (B)
 # -> biome_rgba.png, savanna.png, shelf.png, mud.png, biome_preview.png
