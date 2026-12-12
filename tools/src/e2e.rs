@@ -50,15 +50,16 @@ pub struct E2eArgs {
 	pub jobs: usize,
 }
 
-/// Representative parity subset for `--quick`: every renderer mode, near/far
-/// zoom, feature scatter vs sprite, and a close-up coast case.
+/// Representative parity subset for `--quick`: every renderer mode at the
+/// def view, fractional yaw, feature scatter, and the mouth close-up — all
+/// on the reference world, so quick stays a single batch group.
 const QUICK_CASES: &[&str] = &[
-	"debug_sprite_vs_3d_origin",
-	"debug_impostor_vs_3d_pan_y",
-	"debug_scatter_vs_3d_pan_y",
-	"mangrove_impostor_vs_3d_pan_y",
-	"acacia_scatter_mesh_vs_sprite",
-	"mouth_cw_sprite_vs_3d_zoom4",
+	"reference_sprite_vs_3d",
+	"reference_scatter_vs_3d",
+	"reference_impostor_vs_3d",
+	"reference_scatter_vs_3d_yaw15",
+	"reference_scatter_mesh_vs_sprite_zoom2",
+	"reference_mouth_sprite_vs_3d_zoom4",
 ];
 
 struct ParityCase {
@@ -70,110 +71,46 @@ struct ParityCase {
 	max_mae: f64,
 }
 
+/// Cross-renderer agreement cases, all on the reference world
+/// (`worlds/reference.json`; its definition camera unless a case overrides
+/// it). One shared world keeps every parity render in a single batch group
+/// and exercises the benchmark geography (delta distributaries, mangroves,
+/// reef shelf, islet) in every mode. Axes, one case each:
+///
+/// - def view: sprite / scatter / impostor vs 3D (mode-pair baselines).
+/// - fractional yaw 15: scatter (free yaw) vs 3D off-axis.
+/// - albedo lighting: sprite vs 3D without shadows (textures/geometry).
+/// - zoom 2 scatter (mesh shading) vs sprite: foliage points vs baked
+///   sprites on the delta front; the odd-pan diffuse variant guards the
+///   odd-pixel pan path.
+/// - zoom 0.25: far-zoom agreement across the whole strait.
+/// - zoom 4 delta front: tightest canary — coast/mouth tiles where sprite
+///   terrain rasterization and its world-Y water-depth encoding diverge
+///   most from the 3D mesh/clip-depth path at close zoom.
+///
+/// Limits sit ~1.35x (diff) / ~1.4x (mae) above the measured disagreement
+/// at calibration time. On the reference world the wide reef shelf makes
+/// `pct_differ` high: water is never baked (all modes draw the same runtime
+/// hex-fan planes), but sprite reconstructs water depth from world-Y to
+/// match its tile depth encoding while 3D uses clip-space depth, so tint
+/// differs slightly over huge flat areas — mae is the primary canary there.
+/// After an intentional visual change, re-measure with `compare`, update
+/// the limit with the reason in the commit — never widen blindly.
+///
+/// The non-parity checks below keep their purpose-built worlds (debug tile
+/// for pan sign and the upright/culling ROI, open-water for holes, the
+/// default procedural layout for the mouth-seam view): they assert
+/// structural properties the reference world cannot isolate.
 const PARITY_CASES: &[ParityCase] = &[
-	ParityCase { name: "debug_sprite_vs_3d_origin", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--debug-world --pan 0,0", max_pct_differ: 6., max_mae: 1.5 },
-	ParityCase { name: "debug_sprite_vs_3d_pan_y", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--debug-world --pan 0,120", max_pct_differ: 6., max_mae: 1.5 },
-	ParityCase {
-		name: "debug_sprite_vs_3d_yaw15_pan",
-		a_args: "--renderer sprite",
-		b_args: "--renderer 3d --3d-shadow map",
-		common_args: "--debug-world --yaw 15 --pan 40,-80",
-		max_pct_differ: 10.,
-		max_mae: 2.5,
-	},
-	ParityCase {
-		name: "debug_sprite_vs_3d_albedo",
-		a_args: "--renderer sprite",
-		b_args: "--renderer 3d --3d-shadow map",
-		common_args: "--debug-world --lighting albedo --pan 0,120",
-		max_pct_differ: 6.,
-		max_mae: 1.5,
-	},
-	ParityCase {
-		name: "debug_impostor_vs_3d_pan_y",
-		a_args: "--renderer impostor",
-		b_args: "--renderer 3d --3d-shadow map",
-		common_args: "--debug-world --pan 0,120",
-		max_pct_differ: 8.,
-		max_mae: 2.,
-	},
-	ParityCase {
-		name: "debug_impostor_vs_3d_albedo",
-		a_args: "--renderer impostor",
-		b_args: "--renderer 3d --3d-shadow map",
-		common_args: "--debug-world --lighting albedo --pan 0,0",
-		max_pct_differ: 8.5,
-		max_mae: 2.2,
-	},
-	ParityCase {
-		name: "debug_scatter_vs_3d_pan_y",
-		a_args: "--renderer scatter",
-		b_args: "--renderer 3d --3d-shadow map",
-		common_args: "--debug-world --pan 0,120",
-		max_pct_differ: 10.,
-		max_mae: 2.5,
-	},
-	ParityCase {
-		name: "debug_scatter_vs_3d_albedo",
-		a_args: "--renderer scatter",
-		b_args: "--renderer 3d --3d-shadow map",
-		common_args: "--debug-world --lighting albedo --pan 0,0",
-		max_pct_differ: 6.,
-		max_mae: 1.5,
-	},
-	ParityCase {
-		name: "debug_scatter_vs_3d_yaw15_pan",
-		a_args: "--renderer scatter",
-		b_args: "--renderer 3d --3d-shadow map",
-		common_args: "--debug-world --yaw 15 --pan 40,-80",
-		max_pct_differ: 12.,
-		max_mae: 3.,
-	},
-	ParityCase { name: "mangrove_sprite_vs_3d_origin", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--pan 0,0", max_pct_differ: 75., max_mae: 16. },
-	ParityCase { name: "mangrove_sprite_vs_3d_pan_y", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--pan 0,120", max_pct_differ: 75., max_mae: 16. },
-	ParityCase { name: "mangrove_scatter_vs_3d_pan_y", a_args: "--renderer scatter", b_args: "--renderer 3d --3d-shadow map", common_args: "--pan 0,120", max_pct_differ: 75., max_mae: 16. },
-	ParityCase { name: "mangrove_impostor_vs_3d_pan_y", a_args: "--renderer impostor", b_args: "--renderer 3d --3d-shadow map", common_args: "--pan 0,120", max_pct_differ: 75., max_mae: 16. },
-	ParityCase {
-		name: "shrub_scatter_mesh_vs_sprite",
-		a_args: "--renderer scatter --impostor-shading mesh",
-		b_args: "--renderer sprite",
-		common_args: "--shrub-world --zoom 2.0",
-		max_pct_differ: 15.,
-		max_mae: 3.,
-	},
-	ParityCase {
-		name: "acacia_scatter_mesh_vs_sprite",
-		a_args: "--renderer scatter --impostor-shading mesh",
-		b_args: "--renderer sprite",
-		common_args: "--pan 0,-700 --zoom 2.0",
-		max_pct_differ: 33.,
-		max_mae: 5.5,
-	},
-	ParityCase {
-		name: "acacia_scatter_mesh_vs_sprite_odd_pan_diffuse",
-		a_args: "--renderer scatter --impostor-shading mesh",
-		b_args: "--renderer sprite",
-		common_args: "--pan 0,-701 --zoom 2.0 --lighting diffuse",
-		max_pct_differ: 30.,
-		max_mae: 5.,
-	},
-	ParityCase { name: "shrub_sprite_vs_3d_zoom_out", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--shrub-world --zoom 0.25", max_pct_differ: 3., max_mae: 1. },
-	ParityCase {
-		name: "acacia_scatter_mesh_vs_sprite_zoom_out",
-		a_args: "--renderer scatter --impostor-shading mesh",
-		b_args: "--renderer sprite",
-		common_args: "--pan 0,-700 --zoom 0.25",
-		max_pct_differ: 22.,
-		max_mae: 4.5,
-	},
-	ParityCase {
-		name: "mouth_cw_sprite_vs_3d_zoom4",
-		a_args: "--renderer sprite",
-		b_args: "--renderer 3d --3d-shadow map",
-		common_args: "--zoom 4 --pan 7600,0",
-		max_pct_differ: 30.,
-		max_mae: 8.,
-	},
+	ParityCase { name: "reference_sprite_vs_3d", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json", max_pct_differ: 50.0, max_mae: 10.0 },
+	ParityCase { name: "reference_scatter_vs_3d", a_args: "--renderer scatter", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json", max_pct_differ: 50.0, max_mae: 11.0 },
+	ParityCase { name: "reference_impostor_vs_3d", a_args: "--renderer impostor", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json", max_pct_differ: 45.0, max_mae: 15.0 },
+	ParityCase { name: "reference_scatter_vs_3d_yaw15", a_args: "--renderer scatter", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --yaw 15 --pan 40,-80", max_pct_differ: 27.0, max_mae: 6.0 },
+	ParityCase { name: "reference_sprite_vs_3d_albedo", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --lighting albedo", max_pct_differ: 33.0, max_mae: 6.0 },
+	ParityCase { name: "reference_scatter_mesh_vs_sprite_zoom2", a_args: "--renderer scatter --impostor-shading mesh", b_args: "--renderer sprite", common_args: "--world-params worlds/reference.json --zoom 2.0", max_pct_differ: 28.0, max_mae: 7.0 },
+	ParityCase { name: "reference_scatter_mesh_vs_sprite_odd_pan_diffuse", a_args: "--renderer scatter --impostor-shading mesh", b_args: "--renderer sprite", common_args: "--world-params worlds/reference.json --zoom 2.0 --pan -590,-835 --lighting diffuse", max_pct_differ: 24.0, max_mae: 6.0 },
+	ParityCase { name: "reference_sprite_vs_3d_zoom_out", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --zoom 0.25", max_pct_differ: 65.0, max_mae: 15.0 },
+	ParityCase { name: "reference_mouth_sprite_vs_3d_zoom4", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --zoom 4.0 --pan -590,-500", max_pct_differ: 39.0, max_mae: 8.0 },
 ];
 
 /// Map `f` over `items` on up to `jobs` rayon threads, preserving item order.
