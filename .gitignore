@@ -18,3 +18,4 @@ docs
 *.jpg
 *.jpeg
 .zed
+vulkano-spirv
