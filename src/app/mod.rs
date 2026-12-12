@@ -156,21 +156,24 @@ impl App {
 		if let Some(layout) = cfg.world_layout {
 			params.layout = layout;
 		}
+		// Resolve the reference definition first so its camera block is
+		// available to effective_camera even when only --world-layout
+		// reference was passed.
+		params.resolve_reference_definition();
 		let (initial_yaw_deg, zoom, pan, yaw_from_def) = cfg.effective_camera(&params);
-		// Unaligned initial yaw (definition-supplied or explicit --yaw,
-		// not a 60-degree step): don't snap — run scatter, which
-		// supports free yaw (per-frame closeup logic may still
-		// upgrade to mesh3d).
+		// Unaligned initial yaw (not a 60-degree step): sprite mode
+		// autorotates from the nearest step. Warn when the user did
+		// not explicitly pick a renderer (a free-yaw mode may suit
+		// better); an explicit --renderer is always respected.
 		let yaw_aligned = (initial_yaw_deg - (initial_yaw_deg / 60.).round() * 60.).abs() < 1e-3;
-		let base_renderer_mode = if !yaw_aligned && cfg.renderer_mode == RendererMode::Sprite {
+		let renderer_explicit = std::env::args().any(|a| a == "--renderer" || a.starts_with("--renderer="));
+		if !yaw_aligned && !renderer_explicit && cfg.renderer_mode == RendererMode::Sprite {
 			eprintln!(
-				"initial yaw {initial_yaw_deg}° ({source}) is not a 60° step; using scatter (free yaw) instead of snapping",
+				"warning: initial yaw {initial_yaw_deg}° ({source}) is not a 60° step; staying in sprite mode and autorotating to the nearest step — pass --renderer scatter for free yaw (in the interactive app press r to cycle renderer; scatter/mesh3d support free yaw, and mesh3d closeup applies automatically at close zoom)",
 				source = if yaw_from_def { "from definition" } else { "--yaw" }
 			);
-			RendererMode::Scatter
-		} else {
-			cfg.renderer_mode
-		};
+		}
+		let base_renderer_mode = cfg.renderer_mode;
 		let t_renderer = std::time::Instant::now();
 		let renderer = HexRenderer::new(context, commands, Path::new("assets/baked"), cfg.skip_clear)?;
 		let mesh3d_renderer = if base_renderer_mode == RendererMode::Mesh3d && !cfg.source_3d { Some(Mesh3dRenderer::new(context, commands, Path::new("assets"), cfg.skip_clear)?) } else { None };

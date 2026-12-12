@@ -189,6 +189,27 @@ impl ProceduralParams {
 		}
 	}
 
+	/// Fill `reference` for the Reference layout when it is missing.
+	/// Loads `worlds/reference.json` when present (warning how to pick
+	/// another file), else installs the built-in default geography.
+	/// Idempotent: safe to call before the camera is resolved and again
+	/// when the world is constructed.
+	pub fn resolve_reference_definition(&mut self) {
+		if self.layout != WorldLayout::Reference || self.reference.is_some() {
+			return;
+		}
+		match std::fs::read_to_string("worlds/reference.json").ok().and_then(|text| serde_json::from_str::<ProceduralParams>(&text).ok()).and_then(|p| p.reference) {
+			Some(def) => {
+				eprintln!("reference layout: no definition in params; loaded worlds/reference.json (pass --world-params <PATH> to choose another)");
+				self.reference = Some(def);
+			},
+			None => {
+				eprintln!("reference layout: no definition in params and worlds/reference.json not found; using built-in default geography (pass --world-params worlds/reference.json for the authored delta)");
+				self.reference = Some(ReferenceWorldDef::default());
+			},
+		}
+	}
+
 	fn acacia_cell_size(&self) -> f64 { self.acacia_min_dist.max(0.05) * std::f64::consts::FRAC_1_SQRT_2 }
 
 	fn mangrove_cell_size(&self) -> f64 { self.mangrove_min_dist.max(0.05) * std::f64::consts::FRAC_1_SQRT_2 }
@@ -762,21 +783,7 @@ impl ProceduralWorld {
 	pub fn with_params(params: ProceduralParams) -> Self { Self::with_params_and_align(params, ALIGN_Y_OFFSET) }
 
 	pub fn with_params_and_align(mut params: ProceduralParams, align_y_offset: f32) -> Self {
-		// Reference layout without a definition (e.g. --world-layout
-		// reference on a plain world.json): point at the flag, then
-		// fall back to worlds/reference.json if present, else defaults.
-		if params.layout == WorldLayout::Reference && params.reference.is_none() {
-			match std::fs::read_to_string("worlds/reference.json").ok().and_then(|text| serde_json::from_str::<ProceduralParams>(&text).ok()).and_then(|p| p.reference) {
-				Some(def) => {
-					eprintln!("reference layout: no definition in params; loaded worlds/reference.json (pass --world-params <PATH> to choose another)");
-					params.reference = Some(def);
-				}
-				None => {
-					eprintln!("reference layout: no definition in params and worlds/reference.json not found; using built-in default geography (pass --world-params worlds/reference.json for the authored delta)");
-					params.reference = Some(ReferenceWorldDef::default());
-				}
-			}
-		}
+		params.resolve_reference_definition();
 		Self {
 			params,
 			align_y_offset,
