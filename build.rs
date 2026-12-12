@@ -82,9 +82,15 @@ fn main() {
 		let spv_words = naga::back::spv::write_vec(&module, &info, &spv_options, None).unwrap();
 		let spv_bytes: Vec<u8> = spv_words.iter().flat_map(|w| w.to_le_bytes()).collect();
 
-		// Write .spv to target dir (so vulkano_spirv::shader! can reflect on it)
+		// Write .spv to target dir (so vulkano_spirv::shader! can reflect on it).
+		// Write-if-changed + skip-if-unchanged below: a WGSL edit reruns this
+		// script, but unchanged shaders keep their .spv/.o mtimes so only the
+		// edited shader actually recompiles/re-embeds.
 		let spv_path = format!("{out_dir}/{stem}.spv");
-		fs::write(&spv_path, &spv_bytes).unwrap();
+		let spv_unchanged = fs::read(&spv_path).map(|old| old == spv_bytes).unwrap_or(false);
+		if !spv_unchanged {
+			fs::write(&spv_path, &spv_bytes).unwrap();
+		}
 
 		// Interface fingerprint for macro recompilation tracking (see
 		// `iface_fingerprint`); write-if-changed keeps mtimes stable
@@ -93,10 +99,13 @@ fn main() {
 		write_if_changed(&format!("{out_dir}/{stem}.iface"), fingerprint.as_bytes());
 
 		// 3. Wrap .spv in an object file exposing _binary_<stem>_spv_start / _end
+		// (skipped when the .spv is unchanged and the .o already exists).
 		let spv_file = format!("{stem}.spv");
 		let obj_file = format!("{stem}_spv.o");
-		let status = Command::new("ld").current_dir(&out_dir).args(["-r", "-b", "binary", "-o", &obj_file, &spv_file]).status().expect("Failed to run ld to embed SPIR-V");
-		assert!(status.success());
+		if !spv_unchanged || !Path::new(&format!("{out_dir}/{obj_file}")).exists() {
+			let status = Command::new("ld").current_dir(&out_dir).args(["-r", "-b", "binary", "-o", &obj_file, &spv_file]).status().expect("Failed to run ld to embed SPIR-V");
+			assert!(status.success());
+		}
 
 		println!("cargo:rustc-link-arg={out_dir}/{obj_file}");
 	}
