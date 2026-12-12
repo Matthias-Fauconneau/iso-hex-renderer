@@ -343,6 +343,81 @@ pub fn mirrored_output_pairs(inputs: &[PathBuf], input_root: &Path, output_dir: 
 		.collect()
 }
 
+/// Per-file stats produced by [`optimize_stage`].
+#[derive(Debug, Clone, Copy)]
+pub struct OptimizeStats {
+	pub src_tris: usize,
+	pub dst_tris: usize,
+	pub src_bytes: u64,
+	pub dst_bytes: u64,
+	pub skipped: bool,
+}
+
+/// Shared per-file pipeline skeleton for the optimizers: mtime skip →
+/// prepare (optional intermediate) → glb-opt → prune → postprocess →
+/// atomic rename, with dry-run reporting and temp cleanup. Stage-specific
+/// transforms plug in via `prepare` (write an intermediate GLB at the
+/// given temp path and return it, or `None` to feed `src` itself) and
+/// `postprocess` (mutate the glb-opt output before rename).
+#[allow(clippy::too_many_arguments)]
+pub fn optimize_stage<F, G>(
+	src: &Path,
+	dst: &Path,
+	glb_opt: &str,
+	ratio: f64,
+	error: f64,
+	preserve_colors: bool,
+	force: bool,
+	dry_run: bool,
+	dry_run_message: &str,
+	prepare: F,
+	postprocess: G,
+) -> Result<OptimizeStats, String>
+where
+	F: FnOnce(&Path) -> Result<Option<PathBuf>, String>,
+	G: FnOnce(&Path) -> Result<(), String>,
+{
+	let src_bytes = std::fs::metadata(src).map_err(|e| format!("Failed to stat {}: {e}", src.display()))?.len();
+
+	if !force && dst.exists() {
+		let sm = std::fs::metadata(src).and_then(|m| m.modified()).ok();
+		let dm = std::fs::metadata(dst).and_then(|m| m.modified()).ok();
+		if let (Some(sm), Some(dm)) = (sm, dm) {
+			if dm >= sm {
+				return Ok(OptimizeStats { src_tris: count_glb_triangles(src)?, dst_tris: count_glb_triangles(dst)?, src_bytes, dst_bytes: std::fs::metadata(dst).map(|m| m.len()).unwrap_or(0), skipped: true });
+			}
+		}
+	}
+
+	let src_tris = count_glb_triangles(src)?;
+	if dry_run {
+		println!("DRY-RUN: {dry_run_message}");
+		return Ok(OptimizeStats { src_tris, dst_tris: src_tris, src_bytes, dst_bytes: 0, skipped: false });
+	}
+
+	if let Some(parent) = dst.parent() {
+		std::fs::create_dir_all(parent).map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
+	}
+	let tmp_pre = dst.with_extension("pre.glb.tmp");
+	let tmp_opt = dst.with_extension("opt.glb.tmp");
+
+	let work = (|| -> Result<(), String> {
+		let input = prepare(&tmp_pre)?.unwrap_or_else(|| src.to_path_buf());
+		run_glb_opt(glb_opt, &input, &tmp_opt, ratio, error, preserve_colors)?;
+		prune_empty_primitives(&tmp_opt)?;
+		postprocess(&tmp_opt)?;
+		std::fs::rename(&tmp_opt, dst).map_err(|e| format!("Failed to move {} -> {}: {e}", tmp_opt.display(), dst.display()))
+	})();
+
+	let _ = std::fs::remove_file(&tmp_pre);
+	if work.is_err() {
+		let _ = std::fs::remove_file(&tmp_opt);
+	}
+	work?;
+
+	Ok(OptimizeStats { src_tris, dst_tris: count_glb_triangles(dst)?, src_bytes, dst_bytes: std::fs::metadata(dst).map(|m| m.len()).unwrap_or(0), skipped: false })
+}
+
 pub fn accessor_elem_size(acc: &Value) -> Result<usize, String> {
 	let ct = acc["componentType"].as_u64().ok_or("accessor missing componentType")?;
 	let ty = acc["type"].as_str().ok_or("accessor missing type")?;

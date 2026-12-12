@@ -5,7 +5,7 @@ use rayon::prelude::*;
 use clap::Args;
 use serde_json::{Value, json};
 
-use crate::{assert_seamless::assert_directory_seamless, glb::{GlbDoc, accessor_elem_size, collect_glb_files_recursive, count_glb_triangles, format_bytes, mirrored_output_pairs, prune_empty_primitives, remap_accessors_and_repack_bin, resolve_glb_opt, run_glb_opt}};
+use crate::{assert_seamless::assert_directory_seamless, glb::{GlbDoc, accessor_elem_size, collect_glb_files_recursive, format_bytes, mirrored_output_pairs, optimize_stage, remap_accessors_and_repack_bin, resolve_glb_opt}};
 
 #[derive(Args, Debug, Clone)]
 pub struct OptimizeImpostorsArgs {
@@ -311,45 +311,24 @@ fn optimize_one(
 	omit_materials: &[String],
 ) -> Result<OptimizeResult, String> {
 	let name = src.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
-	let src_bytes = std::fs::metadata(src).map_err(|e| format!("Failed to stat {}: {e}", src.display()))?.len();
-
-	if !force && dst.exists() {
-		let sm = std::fs::metadata(src).and_then(|m| m.modified()).ok();
-		let dm = std::fs::metadata(dst).and_then(|m| m.modified()).ok();
-		if let (Some(sm), Some(dm)) = (sm, dm) {
-			if dm >= sm {
-				return Ok(OptimizeResult { name, src_tris: count_glb_triangles(src)?, dst_tris: count_glb_triangles(dst)?, src_bytes, dst_bytes: std::fs::metadata(dst).map(|m| m.len()).unwrap_or(0), skipped: true });
-			}
-		}
-	}
-
-	let src_tris = count_glb_triangles(src)?;
-	if dry_run {
-		println!("DRY-RUN: trim(min_area={min_area}) + {glb_opt} --ratio {ratio:.4} --error {error} {} {}", src.display(), dst.display());
-		return Ok(OptimizeResult { name, src_tris, dst_tris: src_tris, src_bytes, dst_bytes: 0, skipped: false });
-	}
-
-	if let Some(parent) = dst.parent() {
-		std::fs::create_dir_all(parent).map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
-	}
-	let tmp_trimmed = dst.with_extension("trimmed.glb.tmp");
-	let tmp_opt = dst.with_extension("opt.glb.tmp");
-
-	let work = (|| -> Result<usize, String> {
-		let st = trim_small_triangles(src, &tmp_trimmed, min_area, hex_apothem, border_eps, omit_materials)?;
-		run_glb_opt(glb_opt, &tmp_trimmed, &tmp_opt, ratio, error, preserve_colors)?;
-		prune_empty_primitives(&tmp_opt)?;
-		std::fs::rename(&tmp_opt, dst).map_err(|e| format!("Failed to move {} -> {}: {e}", tmp_opt.display(), dst.display()))?;
-		Ok(st)
-	})();
-
-	let _ = std::fs::remove_file(&tmp_trimmed);
-	if work.is_err() {
-		let _ = std::fs::remove_file(&tmp_opt);
-	}
-	let src_tris = work?;
-
-	Ok(OptimizeResult { name, src_tris, dst_tris: count_glb_triangles(dst)?, src_bytes, dst_bytes: std::fs::metadata(dst).map(|m| m.len()).unwrap_or(0), skipped: false })
+	let dry_run_message = format!("trim(min_area={min_area}) + {glb_opt} --ratio {ratio:.4} --error {error} {} {}", src.display(), dst.display());
+	let stats = optimize_stage(
+		src,
+		dst,
+		glb_opt,
+		ratio,
+		error,
+		preserve_colors,
+		force,
+		dry_run,
+		&dry_run_message,
+		|tmp_pre| {
+			trim_small_triangles(src, tmp_pre, min_area, hex_apothem, border_eps, omit_materials)?;
+			Ok(Some(tmp_pre.to_path_buf()))
+		},
+		|_| Ok(()),
+	)?;
+	Ok(OptimizeResult { name, src_tris: stats.src_tris, dst_tris: stats.dst_tris, src_bytes: stats.src_bytes, dst_bytes: stats.dst_bytes, skipped: stats.skipped })
 }
 
 pub fn run(args: OptimizeImpostorsArgs, repo_root: &Path) -> Result<(), String> {

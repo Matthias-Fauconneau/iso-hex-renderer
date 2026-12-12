@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::{
 	assert_seamless::assert_directory_seamless,
-	glb::{GlbDoc, collect_glb_files_recursive, count_glb_triangles, format_bytes, mirrored_output_pairs, prune_empty_primitives, remap_accessors_and_repack_bin, resolve_glb_opt, run_glb_opt},
+	glb::{GlbDoc, collect_glb_files_recursive, format_bytes, mirrored_output_pairs, optimize_stage, prune_empty_primitives, remap_accessors_and_repack_bin, resolve_glb_opt},
 };
 
 fn parse_glob_pattern(value: &str) -> Result<glob::Pattern, String> { glob::Pattern::new(value).map_err(|e| format!("Invalid glob pattern '{value}': {e}")) }
@@ -421,57 +421,34 @@ fn optimize_one(
 	force: bool,
 	dry_run: bool,
 ) -> Result<(usize, usize, u64, u64, Option<WaterPlane>, bool), String> {
-	let src_bytes = std::fs::metadata(src).map_err(|e| format!("Failed to stat {}: {e}", src.display()))?.len();
-
+	// Strip (+ water-plane fit) runs before the shared stage's mtime skip
+	// so skipped files still report their water plane, as before.
 	let mut doc = GlbDoc::read(src)?;
 	let (stripped_any, water_plane, _has_ground, align_y_offset) = strip_ignored_materials(&mut doc, ignore_materials, max_plane_error, src)?;
-
-	if !force && dst.exists() {
-		let src_mtime = std::fs::metadata(src).and_then(|m| m.modified()).ok();
-		let dst_mtime = std::fs::metadata(dst).and_then(|m| m.modified()).ok();
-		if let (Some(sm), Some(dm)) = (src_mtime, dst_mtime) {
-			if dm >= sm {
-				return Ok((count_glb_triangles(src)?, count_glb_triangles(dst)?, src_bytes, std::fs::metadata(dst).map(|m| m.len()).unwrap_or(0), water_plane, true));
+	let dry_run_message = format!("{glb_opt} --ratio {ratio:.4} --error {error}{} {} {}", if preserve_colors { " --preserve-colors" } else { "" }, src.display(), dst.display());
+	let stats = optimize_stage(
+		src,
+		dst,
+		glb_opt,
+		ratio,
+		error,
+		preserve_colors,
+		force,
+		dry_run,
+		&dry_run_message,
+		|tmp_pre| {
+			if stripped_any {
+				remap_accessors_and_repack_bin(&mut doc.json, &mut doc.bin)?;
+				doc.write(tmp_pre)?;
+				prune_empty_primitives(tmp_pre)?;
+				Ok(Some(tmp_pre.to_path_buf()))
+			} else {
+				Ok(None)
 			}
-		}
-	}
-
-	let src_tris = count_glb_triangles(src)?;
-	if dry_run {
-		println!("DRY-RUN: {glb_opt} --ratio {ratio:.4} --error {error}{} {} {}", if preserve_colors { " --preserve-colors" } else { "" }, src.display(), dst.display());
-		return Ok((src_tris, src_tris, src_bytes, 0, water_plane, false));
-	}
-
-	if let Some(parent) = dst.parent() {
-		std::fs::create_dir_all(parent).map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
-	}
-	let tmp_stripped = dst.with_extension("stripped.glb.tmp");
-	let tmp_opt = dst.with_extension("opt.glb.tmp");
-
-	let work = (|| -> Result<(), String> {
-		let opt_input = if stripped_any {
-			remap_accessors_and_repack_bin(&mut doc.json, &mut doc.bin)?;
-			doc.write(&tmp_stripped)?;
-			prune_empty_primitives(&tmp_stripped)?;
-			tmp_stripped.as_path()
-		} else {
-			src
-		};
-		run_glb_opt(glb_opt, opt_input, &tmp_opt, ratio, error, preserve_colors)?;
-		prune_empty_primitives(&tmp_opt)?;
-		write_water_plane_metadata(&tmp_opt, water_plane, align_y_offset)?;
-		std::fs::rename(&tmp_opt, dst).map_err(|e| format!("Failed to move {} -> {}: {e}", tmp_opt.display(), dst.display()))
-	})();
-
-	let _ = std::fs::remove_file(&tmp_stripped);
-	if work.is_err() {
-		let _ = std::fs::remove_file(&tmp_opt);
-	}
-	work?;
-
-	let dst_tris = count_glb_triangles(dst)?;
-	let dst_bytes = std::fs::metadata(dst).map(|m| m.len()).unwrap_or(0);
-	Ok((src_tris, dst_tris, src_bytes, dst_bytes, water_plane, false))
+		},
+		|tmp_opt| write_water_plane_metadata(tmp_opt, water_plane, align_y_offset),
+	)?;
+	Ok((stats.src_tris, stats.dst_tris, stats.src_bytes, stats.dst_bytes, water_plane, stats.skipped))
 }
 
 pub fn run(args: Optimize3dArgs, repo_root: &Path) -> Result<(), String> {
