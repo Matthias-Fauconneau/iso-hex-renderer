@@ -493,34 +493,17 @@ struct MeshVertex {
 	biome_weight: f32,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, BufferContents)]
-struct PassUniforms {
-	view_proj: [[f32; 4]; 4],
-	light_view_proj: [[f32; 4]; 4],
-	light_dir: [f32; 4],
-	view_right: [f32; 4],
-	view_up: [f32; 4],
-	view_fwd: [f32; 4],
-	world_y_scale: f32,
-	_pad0: f32,
-	_pad1: f32,
-	_pad2: f32,
+/// Shader-reflected types generated from the SPIR-V built by `build.rs`
+/// (layout guaranteed by the generator's explicit padding — see
+/// `vulkano-spirv`).
+#[allow(dead_code)]
+mod generated {
+	pub mod baker {
+		vulkano_spirv::shader!(baker);
+	}
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, BufferContents)]
-struct DrawPush {
-	model: [[f32; 4]; 4],
-	normal_mat_0: [f32; 4],
-	normal_mat_1: [f32; 4],
-	normal_mat_2: [f32; 4],
-	base_color: [f32; 4],
-	alpha_cutoff: f32,
-	is_masked: u32,
-	is_receiver: u32,
-	has_biome_mask_tex: u32,
-}
+use generated::baker::{DrawPush, PassUniforms};
 
 struct GpuPrimitive {
 	vb: Subbuffer<[MeshVertex]>,

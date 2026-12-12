@@ -150,103 +150,13 @@ pub struct HexTileInstance {
 	pub tint_origin: [f32; 2],
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, BufferContents)]
-pub struct ShadowUniforms {
-	pub world_to_shadow_uv: [f32; 4],
-	pub sun_dir: [f32; 3],
-	pub penumbra_scale: f32,
-	/// Global normalization for the shadow buffer's encoded caster height.
-	pub height_scale: f32,
-	pub _pad: [f32; 3],
-}
+pub use shadow_pass::Uniforms as ShadowUniforms;
 
-#[repr(C)]
-#[derive(Clone, Copy, BufferContents)]
-pub struct HexTileUniforms {
-	pub view_proj_scale: [f32; 2],
-	pub camera_offset: [f32; 2],
-	pub world_to_shadow_uv: [f32; 4],
-	pub sun_dir: [f32; 3],
-	pub ambient_strength: f32,
-	pub sun_color: [f32; 3],
-	pub y_scale: f32,
-	pub sky_ambient: [f32; 3],
-	pub lighting_mode: u32,
-	pub ground_ambient: [f32; 3],
-	pub _pad0: u32,
-	pub px_per_world: f32,
-	pub sin_pitch: f32,
-	/// Global normalization for the shadow buffer's encoded caster height.
-	pub height_scale: f32,
-	pub cos_pitch: f32,
-	pub view_sin_cos: [f32; 2],
-	pub biome_map_tex_id: u32,
-	pub _pad1: u32,
-	pub world_to_biome_uv: [f32; 4],
-}
+pub use hex_tile::Uniforms as HexTileUniforms;
 
-#[repr(C)]
-#[derive(Clone, Copy, BufferContents)]
-pub struct ScatterUniforms {
-	pub viewport_size: [u32; 2],
-	pub camera_offset: [f32; 2],
-	pub world_to_shadow_uv: [f32; 4],
-	pub sun_dir: [f32; 3],
-	pub ambient_strength: f32,
-	pub sun_color: [f32; 3],
-	pub y_scale: f32,
-	pub sky_ambient: [f32; 3],
-	pub lighting_mode: u32,
-	pub ground_ambient: [f32; 3],
-	pub sin_pitch: f32,
-	pub rot_sin_cos: [f32; 2],
-	pub tile_count: u32,
-	pub view_tie: u32,
-	pub px_per_world: f32,
-	pub cos_pitch: f32,
-	pub has_impostor_depth: u32,
-	pub shadow_flags: u32,
-	pub caster_rot_sin_cos: [f32; 2],
-	/// Global normalization for the shadow buffer's encoded caster height.
-	pub height_scale: f32,
-	pub tex_lod: f32,
-	pub view_sin_cos: [f32; 2],
-	pub biome_map_tex_id: u32,
-	pub _pad_view: u32,
-	pub world_to_biome_uv: [f32; 4],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, BufferContents)]
-pub struct ScatterTile {
-	pub screen_pos: [f32; 2],
-	pub sprite_size: [f32; 2],
-	pub world_pos: [f32; 3],
-	pub yaw_radians: f32,
-	pub center_offset: [f32; 2],
-	pub tex_size: [u32; 2],
-	pub tex_ids: [u32; 4],
-	pub point_offset: u32,
-	pub point_count: u32,
-	pub prefix_end: u32,
-	pub variant_yaw: u32,
-	pub biome_mask_id: u32,
-	pub height_scale: f32,
-	/// Unrotated cell origin (world XZ) — tint hash input (see HexTileInstance).
-	pub tint_origin: [f32; 2],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, BufferContents)]
-struct ResolveUniforms {
-	scatter_size: [u32; 2],
-	inv_scale: [f32; 2],
-	mode: u32,
-	_pad0: u32,
-	_pad1: u32,
-	_pad2: u32,
-}
+pub use generated::scatter::ScatterUniforms;
+pub use generated::scatter::ScatterTile;
+use generated::scatter_resolve::ResolveUniforms;
 
 #[derive(Default)]
 struct LazyYawTextures {
@@ -401,19 +311,24 @@ struct CachedCasterShadow {
 	scene_key: u64,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, BufferContents)]
-pub struct WaterPlaneUniforms {
-	pub view_proj: [[f32; 4]; 4],
-	pub glb_to_world: f32,
-	pub use_world_y_depth: u32,
-	pub sin_pitch: f32,
-	// Explicit pad: WGSL aligns the following vec4 to 16 bytes
-	// (offset 80); [f32; 4] alone would pack at offset 76 and the
-	// shader would read shifted garbage.
-	pub _pad1: u32,
-	pub world_to_biome_uv: [f32; 4],
+/// Shader-reflected types generated from the SPIR-V built by `build.rs`
+/// (layout guaranteed by the generator's explicit padding — see
+/// `vulkano-spirv`; hand-written mirrors of these structs previously
+/// drifted from WGSL layout and silently corrupted uniforms).
+#[allow(dead_code)]
+pub mod generated {
+	pub mod water_plane {
+		vulkano_spirv::shader!(water_plane);
+	}
+	pub mod scatter {
+		vulkano_spirv::shader!(scatter);
+	}
+	pub mod scatter_resolve {
+		vulkano_spirv::shader!(scatter_resolve);
+	}
 }
+
+pub use generated::water_plane::WaterPlaneUniforms;
 
 #[repr(C)]
 #[derive(Clone, Copy, BufferContents, Vertex)]

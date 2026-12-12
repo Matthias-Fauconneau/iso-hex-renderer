@@ -74,41 +74,7 @@ pub struct Mesh3dInstance {
 	pub decal_slice: u32,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, BufferContents)]
-pub struct Mesh3dUniforms {
-	pub view_proj: [[f32; 4]; 4],
-	pub shadow_view_proj: [[f32; 4]; 4],
-	pub sun_dir: [f32; 3],
-	pub ambient_strength: f32,
-	pub sun_color: [f32; 3],
-	pub lighting_mode: u32,
-	pub sky_ambient: [f32; 3],
-	pub glb_to_world: f32,
-	pub ground_ambient: [f32; 3],
-	pub height_scale: f32,
-	pub world_to_shadow_uv: [f32; 4],
-	pub sun_view: [f32; 3],
-	pub use_caster_shadow: u32,
-	pub caster_rot_sin_cos: [f32; 2],
-	pub _pad2: [f32; 2],
-	pub proj_sin_cos_a: [f32; 2],
-	pub proj_sin_cos_b: [f32; 2],
-	pub proj_pitch_sc: [f32; 2],
-	pub proj_blend: f32,
-	pub use_proj_sprites: u32,
-	pub world_to_biome_uv: [f32; 4],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, BufferContents)]
-struct Mesh3dMaterial {
-	base_color: [f32; 4],
-	alpha_cutoff: f32,
-	is_masked: u32,
-	tex_id: u32,
-	biome_mask_tex_id: u32,
-}
+pub use self::mesh3d::{Mesh3dMaterial, Mesh3dUniforms};
 
 struct MeshPrimitive {
 	first_index: u32,

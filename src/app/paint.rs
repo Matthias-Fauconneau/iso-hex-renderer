@@ -101,7 +101,7 @@ impl App {
 		// World bounds -> [0, 1] shadow buffer UV, centered on the camera
 		let (world_to_shadow_uv, caster_shadow_size) = build_caster_shadow_uv(width, height, px_per_world, sin, cos, cam_off_px);
 
-		let shadow_uniforms = ShadowUniforms { world_to_shadow_uv, sun_dir: sun_view, penumbra_scale: 0.08, height_scale: self.renderer.height_scale, _pad: [0.; 3] };
+		let shadow_uniforms = ShadowUniforms { world_to_shadow_uv, sun_dir: sun_view, penumbra_scale: 0.08, height_scale: self.renderer.height_scale, _pad0: 0., _pad1: 0., _pad2: 0. };
 
 		let frame = FrameParams {
 			size,
@@ -231,7 +231,7 @@ impl App {
 		mesh3d.render(context, commands, target.clone(), &uniforms, shadow_size, &mesh_cells, scene_key, caster_shadow_buf.as_ref(), proj_tex_descs, Some(&biome_view), decal_buf, decal_idx_buf)?;
 		if !use_source_3d {
 			if let Some(depth_view) = mesh3d.depth_view() {
-				let water_uniforms = WaterPlaneUniforms { view_proj, glb_to_world: GLB_TO_WORLD_SCALE, use_world_y_depth: 0, sin_pitch: frame.sin, _pad1: 0, world_to_biome_uv: self.renderer.world_to_biome_uv() };
+				let water_uniforms = WaterPlaneUniforms { view_proj, glb_to_world: GLB_TO_WORLD_SCALE, use_world_y_depth: 0, sin_pitch: frame.sin, world_to_biome_uv: self.renderer.world_to_biome_uv(), ..Default::default() };
 				let water_instances = build_water_instances(&self.renderer, &self.cells);
 				self.renderer.render_water_planes(context, commands, target, depth_view, &water_uniforms, &water_instances)?;
 			}
@@ -309,7 +309,7 @@ impl App {
 		impostor.render(context, commands, target.clone(), &imp_uniforms, shadow_size, &mesh_cells, scene_key, caster_shadow_buf.as_ref(), proj_tex_descs, Some(&biome_view), decal_buf, decal_idx_buf)?;
 		let impostor_depth = impostor.depth_view();
 		if let Some(ref depth_view) = impostor_depth {
-			let water_uniforms = WaterPlaneUniforms { view_proj, glb_to_world: GLB_TO_WORLD_SCALE, use_world_y_depth: 0, sin_pitch: frame.sin, _pad1: 0, world_to_biome_uv: self.renderer.world_to_biome_uv() };
+			let water_uniforms = WaterPlaneUniforms { view_proj, glb_to_world: GLB_TO_WORLD_SCALE, use_world_y_depth: 0, sin_pitch: frame.sin, world_to_biome_uv: self.renderer.world_to_biome_uv(), ..Default::default() };
 			let water_instances = build_water_instances(&self.renderer, &self.cells);
 			self.renderer.render_water_planes(context, commands, target.clone(), depth_view.clone(), &water_uniforms, &water_instances)?;
 		}
@@ -543,7 +543,7 @@ impl App {
 		self.renderer.render(context, commands, target.clone(), &frame.shadow_uniforms, &shadow_casters, frame.caster_shadow_size, &tile_uniforms, &tiles)?;
 		if let Some(depth_view) = self.renderer.depth_view() {
 			let view_proj = build_iso_ortho_view_proj(frame.width, frame.height, frame.tile_px, frame.pitch, frame.view_angle, frame.cam_off_px);
-			let water_uniforms = WaterPlaneUniforms { view_proj, glb_to_world: GLB_TO_WORLD_SCALE, use_world_y_depth: 1, sin_pitch: frame.sin, _pad1: 0, world_to_biome_uv: self.renderer.world_to_biome_uv() };
+			let water_uniforms = WaterPlaneUniforms { view_proj, glb_to_world: GLB_TO_WORLD_SCALE, use_world_y_depth: 1, sin_pitch: frame.sin, world_to_biome_uv: self.renderer.world_to_biome_uv(), ..Default::default() };
 			let water_instances = build_water_instances(&self.renderer, &self.cells);
 			self.renderer.render_water_planes(context, commands, target, depth_view, &water_uniforms, &water_instances)?;
 		}

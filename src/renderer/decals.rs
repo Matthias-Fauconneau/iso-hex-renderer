@@ -1,8 +1,6 @@
 //! GPU ground-decal instances (swales, intertidal turf, drowned mangrove mud and
 //! seagrass) placed from world-space factors and culled per hex cell.
 
-use vulkano::buffer::BufferContents;
-
 use iso_hex_world::{HexCell, ProceduralWorld, catalogue::registry, hash_2d};
 
 /// Conservative world-space outer radius of a unit hex tile (circumradius = 1.0).
@@ -11,15 +9,8 @@ const HEX_CULL_RADIUS: f32 = 1.05;
 const MAX_DECALS_PER_CELL: usize = 16;
 
 /// GPU-side oriented ground decal evaluated in unrotated world-space XZ.
-#[repr(C)]
-#[derive(Clone, Copy, BufferContents)]
-pub struct GroundDecal {
-	pub center_xz: [f32; 2],
-	pub inv_half_extents: [f32; 2],
-	pub rot_sin_cos: [f32; 2],
-	pub tex_id: u32,
-	pub opacity: f32,
-}
+/// Layout generated from `shaders/hex_tile.wgsl` (see `renderer::gen`).
+pub use crate::renderer::hex_tile::GroundDecal;
 
 #[inline]
 pub fn pack_decal_slice(offset: u32, count: u32) -> u32 { (offset & 0x00FF_FFFF) | ((count.min(255)) << 24) }
