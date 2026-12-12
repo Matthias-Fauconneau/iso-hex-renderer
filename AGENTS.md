@@ -9,6 +9,7 @@
 - **Independent Premise Verification**: When checking a mathematical derivation or coordinate transform, trace steps independently before deciding a verdict. Never flip signs speculatively to mask visual seam errors.
 - **Isolate One Layer at a Time**: When diagnosing composite rendering issues, isolate individual passes (lighting, shadows, or individual render modes) before debugging composite frames.
 - **Zero-Warning Discipline**: All Rust builds must compile with zero warnings (`cargo check`, `cargo test`). Fix warnings immediately rather than silencing them.
+- **No Artifacts in History**: Never commit build artifacts (`target/`, `Cargo.lock` where gitignored, generated outputs). Check `git diff --cached --stat` before every commit; artifacts that slip in must be purged by rewriting the offending commit immediately — a follow-up deletion leaves the blobs in history forever.
 - **No Legacy Shims**: Do not preserve deprecated CLI aliases, fallback branches, or compatibility shims during refactors—cleanly replace them with the canonical design.
 - **Propagate Errors With `?`**: Return `Result` and propagate fallible operations with `?` instead of calling `.unwrap()` unless an invariant is statically guaranteed and documented.
 - **Never Run the Renderer in Debug**: execute only the release binary (`target/release/iso-hex-renderer`); debug builds are for compile checking only — debug runs are far slower and their timings/renders are not representative.
