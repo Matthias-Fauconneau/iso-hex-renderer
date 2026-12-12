@@ -52,6 +52,7 @@ struct VertexInput {
     @location(9) biome_mask_tex_id: u32,   // Bindless index for _biome_mask.ktx2 (BC4)
     @location(10) decal_slice: u32,        // Packed (offset | (count << 24)) into decal_indices
     @location(11) height_scale: f32,       // Per-tile height_scale for _height.ktx2
+    @location(12) tint_origin: vec2<f32>,   // Unrotated cell origin (world XZ) for tint hash
 };
 
 struct VertexOutput {
@@ -67,6 +68,7 @@ struct VertexOutput {
     @location(8) @interpolate(flat) biome_mask_tex_id: u32,
     @location(9) @interpolate(flat) decal_slice: u32,
     @location(10) @interpolate(flat) height_scale: f32,
+    @location(11) @interpolate(flat) tint_origin: vec2<f32>,
 };
 
 @vertex
@@ -86,6 +88,7 @@ fn vertex(in: VertexInput) -> VertexOutput {
     out.clip_pos = vec4<f32>(ndc, 0.5, 1.0);
     out.uv = in.corner + 0.5;
     out.world_base = in.world_pos;
+    out.tint_origin = in.tint_origin;
     out.yaw_radians = in.yaw_radians;
     out.albedo_tex_id = in.albedo_tex_id;
     out.normal_tex_id = in.normal_tex_id;
@@ -242,7 +245,7 @@ fn shade_subpixel(
         shaded_rgb = apply_benthic_shading(shaded_rgb, world_xz, world_y, biome_weight);
         shaded_rgb = apply_ground_decals(shaded_rgb, world_xz, biome_weight, world_y, in.decal_slice, ddx, ddy);
     } else {
-        shaded_rgb *= instance_tint(in.world_base.xz);
+        shaded_rgb *= instance_tint(in.tint_origin);
     }
     let albedo = vec4<f32>(shaded_rgb, raw_albedo.a);
     if (u.lighting_mode == 0u) {

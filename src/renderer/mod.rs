@@ -144,6 +144,10 @@ pub struct HexTileInstance {
 	pub decal_slice: u32,
 	#[format(R32_SFLOAT)]
 	pub height_scale: f32,
+	/// Unrotated cell origin (world XZ) — tint hash input. Must not be
+	/// derived from view-rotated coords or the tint re-randomizes per yaw.
+	#[format(R32G32_SFLOAT)]
+	pub tint_origin: [f32; 2],
 }
 
 #[repr(C)]
@@ -229,7 +233,8 @@ pub struct ScatterTile {
 	pub variant_yaw: u32,
 	pub biome_mask_id: u32,
 	pub height_scale: f32,
-	pub _pad_biome: [u32; 2],
+	/// Unrotated cell origin (world XZ) — tint hash input (see HexTileInstance).
+	pub tint_origin: [f32; 2],
 }
 
 #[repr(C)]

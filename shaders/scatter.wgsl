@@ -42,8 +42,7 @@ struct ScatterTile {
     variant_yaw: u32,
     biome_mask_id: u32,
     height_scale: f32,
-    _pad_biome0: u32,
-    _pad_biome1: u32,
+    tint_origin: vec2<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: ScatterUniforms;
@@ -215,7 +214,7 @@ fn shade_projected_texel(p: ProjectedTexel) -> vec3<f32> {
     if ((tile.variant_yaw >> 8u) < 285u) {
         base_rgb = apply_biome_shading(base_rgb, unrot_xz, biome_weight);
     } else {
-        base_rgb *= instance_tint(tile.world_pos.xz);
+        base_rgb *= instance_tint(tile.tint_origin);
     }
     var lit_rgb = base_rgb;
     if (u.lighting_mode != 0u) {

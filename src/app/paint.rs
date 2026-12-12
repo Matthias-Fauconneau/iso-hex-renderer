@@ -390,7 +390,7 @@ impl App {
 						variant_yaw: ((cell.variant_index as u32) << 8) | (yaw_a as u32),
 						biome_mask_id: tex_a.biome_mask_id,
 						height_scale: self.renderer.height_scale_for(cell.variant_index),
-						_pad_biome: [0, 0],
+						tint_origin: [wx0, wz0],
 					});
 				}
 			}
@@ -416,7 +416,7 @@ impl App {
 						variant_yaw: ((cell.variant_index as u32) << 8) | (yaw_b as u32),
 						biome_mask_id: tex_b.biome_mask_id,
 						height_scale: self.renderer.height_scale_for(cell.variant_index),
-						_pad_biome: [0, 0],
+						tint_origin: [wx0, wz0],
 					});
 				}
 			}
@@ -534,6 +534,7 @@ impl App {
 				biome_mask_tex_id: tex.biome_mask_id,
 				decal_slice: cell.decal_slice | if cell.variant_index >= FEATURE_VARIANT_START { 0x8000_0000 } else { 0 },
 				height_scale: self.renderer.height_scale_for(cell.variant_index),
+				tint_origin: [cell.world_pos[0], cell.world_pos[2]],
 			});
 		}
 
