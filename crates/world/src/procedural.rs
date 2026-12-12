@@ -54,12 +54,12 @@ pub struct ReferenceWorldDef {
 	pub strait_slope: f64,
 	pub strait_curve: f64,
 	pub half_width: f64,
-	/// Delta lobe on the north coast: gaussian bulge of the north
-	/// shoreline toward the strait (+z) at `delta_center_x`.
-	pub delta_center_x: f64,
-	pub delta_width: f64,
-	pub delta_protrusion: f64,
-	pub islet: Option<ReferenceIslet>,
+	/// Delta-front lobes on the north coast: gaussian bulges of the north
+	/// shoreline toward the strait (+z), one per distributary mouth, so
+	/// the front reads as scalloped lobes separated by embayments.
+	pub coast_lobes: Vec<ReferenceCoastLobe>,
+	/// Rocky islets/rocklets in the strait (elevation bumps with reef aprons).
+	pub islets: Vec<ReferenceIslet>,
 	/// Shallow offshore shelf: width (world units) the near-threshold
 	/// seabed plateau extends seaward before dropping to deep water
 	/// (0 = old sharp drop-off).
@@ -89,6 +89,14 @@ pub struct ReferenceWorldDef {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ReferenceCoastLobe {
+	pub x: f64,
+	pub width: f64,
+	pub protrusion: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ReferenceIslet {
 	pub x: f64,
 	pub z: f64,
@@ -96,13 +104,26 @@ pub struct ReferenceIslet {
 	pub height: f64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+fn default_bar_aspect() -> f64 { 1.0 }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReferenceBar {
 	pub x: f64,
 	pub z: f64,
 	pub radius: f64,
 	pub height: f64,
+	/// Direction of the bar's major axis in world (x, z), degrees from +x.
+	pub angle_deg: f64,
+	/// Major/minor axis ratio (>= 1; 1 = round bump).
+	#[serde(default = "default_bar_aspect")]
+	pub aspect: f64,
+}
+
+impl Default for ReferenceBar {
+	fn default() -> Self {
+		Self { x: 0., z: 0., radius: 0., height: 0., angle_deg: 0., aspect: 1. }
+	}
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -119,10 +140,8 @@ impl Default for ReferenceWorldDef {
 			strait_slope: 0.06,
 			strait_curve: 1.2,
 			half_width: 9.0,
-			delta_center_x: 0.0,
-			delta_width: 7.0,
-			delta_protrusion: 5.0,
-			islet: None,
+			coast_lobes: vec![ReferenceCoastLobe { x: 0.0, width: 7.0, protrusion: 5.0 }],
+			islets: Vec::new(),
 			shelf_width: 0.0,
 			shelf_depth: -0.225,
 			islet_shelf_width: 0.0,
@@ -800,6 +819,8 @@ pub struct ProceduralWorld {
 	mouth_tiles: HashSet<(i32, i32)>,
 	/// Mouth hex -> inland direction (edge index toward the upstream river hex).
 	mouth_dirs: HashMap<(i32, i32), usize>,
+	/// Reference layout: hand-authored river graph installed at most once.
+	reference_rivers_installed: bool,
 	/// Derived bab edge states per attempted bab hex, recorded at resolution
 	/// time so coverage tooling can report missing archetype signatures
 	/// without re-deriving them (the placed archetype may differ when a
@@ -880,6 +901,7 @@ impl ProceduralWorld {
 			estuary_tiles: HashSet::new(),
 			mouth_tiles: HashSet::new(),
 			mouth_dirs: HashMap::new(),
+			reference_rivers_installed: false,
 			bab_derived: HashMap::new(),
 			raw_relief_levels: HashMap::new(),
 			relief_levels: HashMap::new(),
@@ -995,7 +1017,7 @@ impl ProceduralWorld {
 					}
 				};
 				let zc = def.strait_center_z + def.strait_slope * x + def.strait_curve * (x * 0.02).sin();
-				let delta_bulge = def.delta_protrusion * (-(((x - def.delta_center_x) / def.delta_width).powi(2))).exp();
+				let delta_bulge: f64 = def.coast_lobes.iter().map(|lobe| lobe.protrusion * (-(((x - lobe.x) / lobe.width).powi(2))).exp()).sum();
 				let coast_n = zc - def.half_width + delta_bulge;
 				let coast_s = zc + def.half_width;
 				let d = if z < coast_n {
@@ -1017,7 +1039,7 @@ impl ProceduralWorld {
 					elev = elev.max(shelf);
 				}
 				if include_islet {
-				if let Some(islet) = &def.islet {
+				for islet in &def.islets {
 					// Irregular silhouette: warp the sample point (seeded fbm)
 					// so the bump and its reef shelf follow an amoeba contour
 					// instead of radial discs (plus-sign hexes, perfect
@@ -1034,8 +1056,15 @@ impl ProceduralWorld {
 				}
 				if include_bars {
 					for bar in &def.bars {
-						let dist = ((x - bar.x).powi(2) + (z - bar.z).powi(2)).sqrt();
-						elev += bar.height * (1. - smoothstep_f64(bar.radius * 0.55, bar.radius * 1.05, dist));
+						// Elliptical spit bar: major axis along `angle_deg`.
+						let (sin_a, cos_a) = bar.angle_deg.to_radians().sin_cos();
+						let dx = x - bar.x;
+						let dz = z - bar.z;
+						let u = dx * cos_a + dz * sin_a;
+						let v = -dx * sin_a + dz * cos_a;
+						let aspect = bar.aspect.max(1.0);
+						let q = ((u / (bar.radius * aspect)).powi(2) + (v / bar.radius).powi(2)).sqrt();
+						elev += bar.height * (1. - smoothstep_f64(0.55, 1.05, q));
 					}
 				}
 				let mut d2min = f64::INFINITY;
@@ -1055,8 +1084,12 @@ impl ProceduralWorld {
 				// Fade chan influence into deep water so shelf tint
 				// along drowned channel extensions dissolves offshore
 				// instead of ending in rectangles at polyline ends.
+				// The factor is floored above 0: reference channels are
+				// carved by bab tile geometry, never field-classified
+				// water (`chan_factor <= 0` in `is_water_at` would punch
+				// water holes where authored courses converge).
 				let deep_fade = 1. - smoothstep_f64(p.water_elev_threshold - 0.45, p.water_elev_threshold - 0.15, elev);
-				let chan_factor = ((d2min.sqrt() / 1.15).clamp(0., 1.)).max(deep_fade);
+				let chan_factor = ((d2min.sqrt() / 1.15).clamp(0., 1.)).max(deep_fade).max(1e-6);
 				(elev, chan_factor)
 			},
 			WorldLayout::Archipelago => {
@@ -1549,8 +1582,89 @@ impl ProceduralWorld {
 		true
 	}
 
+	/// Install the hand-authored reference river graph (see
+	/// `ensure_landmass_rivers`): polylines are authored inland ->
+	/// offshore; shared points form junctions and distributary fans;
+	/// mouths/estuary tiles derive from the paths. Land is tested per
+	/// hex with `!is_water`, independent of any BFS disc.
+	fn install_reference_rivers(&mut self) {
+		let Some(def) = self.params.reference.clone() else { return };
+		let mut committed: HashMap<(i32, i32), u8> = HashMap::new();
+		let mut mouths: Vec<((i32, i32), usize)> = Vec::new();
+		for river in &def.rivers {
+			let mut path: Vec<(i32, i32)> = Vec::new();
+			for w in river.points.windows(2) {
+				let (ax, az) = (w[0][0], w[0][1]);
+				let (bx, bz) = (w[1][0], w[1][1]);
+				let len = ((bx - ax).powi(2) + (bz - az).powi(2)).sqrt();
+				let steps = ((len / 0.3).ceil() as i32).max(1);
+				for i in 0..=steps {
+					let h = world_to_nearest_hex(ax + (bx - ax) * i as f64 / steps as f64, az + (bz - az) * i as f64 / steps as f64);
+					if path.last() != Some(&h) {
+						path.push(h);
+					}
+				}
+			}
+			for w in path.windows(2) {
+				let (a, b) = (w[0], w[1]);
+				if self.is_water(a.0, a.1) || self.is_water(b.0, b.1) {
+					continue;
+				}
+				if let Some(d) = HEX_DIRS.iter().position(|&(dq, dr)| (a.0 + dq, a.1 + dr) == b) {
+					*committed.entry(a).or_insert(0) |= 1u8 << d;
+					*committed.entry(b).or_insert(0) |= 1u8 << ((d + 3) % 6);
+				}
+			}
+			if let Some(mi) = path.iter().position(|h| self.is_water(h.0, h.1)) {
+				if mi >= 2 {
+					let mouth = path[mi - 1];
+					let prev = path[mi - 2];
+					if let Some(d) = HEX_DIRS.iter().position(|&(dq, dr)| (mouth.0 + dq, mouth.1 + dr) == prev)
+						&& !mouths.iter().any(|&(m, _)| m == mouth)
+					{
+						mouths.push((mouth, d));
+					}
+				}
+			}
+		}
+		for &(m, idir) in &mouths {
+			self.mouth_tiles.insert(m);
+			self.mouth_dirs.insert(m, idir);
+			let mut cur = (m.0 + HEX_DIRS[idir].0, m.1 + HEX_DIRS[idir].1);
+			let mut from = (idir + 3) % 6;
+			for _ in 0..4 {
+				let Some(&mask) = committed.get(&cur) else { break };
+				if river_bit_count(mask) != 2 {
+					break;
+				}
+				self.estuary_tiles.insert(cur);
+				let Some(nd) = (0..6).find(|&d| d != from && (mask >> d) & 1 != 0) else { break };
+				cur = (cur.0 + HEX_DIRS[nd].0, cur.1 + HEX_DIRS[nd].1);
+				from = (nd + 3) % 6;
+			}
+		}
+		for (&coord, &mask) in &committed {
+			self.river_masks.insert(coord, mask);
+		}
+		self.rebuild_mud_segments();
+	}
+
 	fn ensure_landmass_rivers(&mut self, start_q: i32, start_r: i32) {
 		if self.river_masks.contains_key(&(start_q, start_r)) || self.is_water(start_q, start_r) {
+			return;
+		}
+
+		// Reference layout: install the hand-authored river graph once,
+		// testing land by `!is_water` per hex. (Routing through the BFS
+		// landmass below would cap coverage at a 4096-hex disc, making
+		// long authored stem/tributary lines register false mouths where
+		// they exit the disc.)
+		if self.params.layout == WorldLayout::Reference {
+			if self.reference_rivers_installed {
+				return;
+			}
+			self.reference_rivers_installed = true;
+			self.install_reference_rivers();
 			return;
 		}
 
@@ -1576,74 +1690,6 @@ impl ProceduralWorld {
 					landmass.insert(n);
 					queue.push_back(n);
 				}
-			}
-		}
-
-		// Reference layout: install the hand-authored river graph from
-		// the runtime definition instead of growing rivers. Polylines
-		// are authored inland -> offshore; shared points form junctions
-		// and distributary fans. Mouths/estuary derive from the paths.
-		if self.params.layout == WorldLayout::Reference {
-			if let Some(def) = self.params.reference.clone() {
-				let mut committed: HashMap<(i32, i32), u8> = HashMap::new();
-				let mut mouths: Vec<((i32, i32), usize)> = Vec::new();
-				for river in &def.rivers {
-					let mut path: Vec<(i32, i32)> = Vec::new();
-					for w in river.points.windows(2) {
-						let (ax, az) = (w[0][0], w[0][1]);
-						let (bx, bz) = (w[1][0], w[1][1]);
-						let len = ((bx - ax).powi(2) + (bz - az).powi(2)).sqrt();
-						let steps = ((len / 0.3).ceil() as i32).max(1);
-						for i in 0..=steps {
-							let h = world_to_nearest_hex(ax + (bx - ax) * i as f64 / steps as f64, az + (bz - az) * i as f64 / steps as f64);
-							if path.last() != Some(&h) {
-								path.push(h);
-							}
-						}
-					}
-					for w in path.windows(2) {
-						let (a, b) = (w[0], w[1]);
-						if !landmass.contains(&a) || !landmass.contains(&b) {
-							continue;
-						}
-						if let Some(d) = HEX_DIRS.iter().position(|&(dq, dr)| (a.0 + dq, a.1 + dr) == b) {
-							*committed.entry(a).or_insert(0) |= 1u8 << d;
-							*committed.entry(b).or_insert(0) |= 1u8 << ((d + 3) % 6);
-						}
-					}
-					if let Some(mi) = path.iter().position(|h| !landmass.contains(h)) {
-						if mi >= 2 {
-							let mouth = path[mi - 1];
-							let prev = path[mi - 2];
-							if let Some(d) = HEX_DIRS.iter().position(|&(dq, dr)| (mouth.0 + dq, mouth.1 + dr) == prev)
-								&& !mouths.iter().any(|&(m, _)| m == mouth)
-							{
-								mouths.push((mouth, d));
-							}
-						}
-					}
-				}
-				for &(m, idir) in &mouths {
-					self.mouth_tiles.insert(m);
-					self.mouth_dirs.insert(m, idir);
-					let mut cur = (m.0 + HEX_DIRS[idir].0, m.1 + HEX_DIRS[idir].1);
-					let mut from = (idir + 3) % 6;
-					for _ in 0..4 {
-						let Some(&mask) = committed.get(&cur) else { break };
-						if river_bit_count(mask) != 2 {
-							break;
-						}
-						self.estuary_tiles.insert(cur);
-						let Some(nd) = (0..6).find(|&d| d != from && (mask >> d) & 1 != 0) else { break };
-						cur = (cur.0 + HEX_DIRS[nd].0, cur.1 + HEX_DIRS[nd].1);
-						from = (nd + 3) % 6;
-					}
-				}
-				for coord in &landmass {
-					self.river_masks.insert(*coord, committed.get(coord).copied().unwrap_or(0));
-				}
-				self.rebuild_mud_segments();
-				return;
 			}
 		}
 
