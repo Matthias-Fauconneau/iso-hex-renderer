@@ -14,11 +14,11 @@
   "acacia_clump_scale": 0.34,
   "mangrove_min_dist": 0.17,
   "mangrove_density_min": 0.5,
-  "mangrove_density_max": 0.9,
+  "mangrove_density_max": 0.88,
   "mangrove_macro_scale": 0.24,
   "mangrove_micro_scale": 0.55,
   "mangrove_min_height": -0.18,
-  "mangrove_max_height": 0.24,
+  "mangrove_max_height": 0.22,
   "layout": "reference",
   "relief_amplitude": 0.0,
   "reference": {
@@ -35,6 +35,9 @@
       "radius": 2.2,
       "height": 0.9
     },
+    "shelf_width": 4.0,
+    "shelf_depth": -0.22,
+    "islet_shelf_width": 1.6,
     "rivers": [
       {
         "name": "trunk",
@@ -206,6 +209,24 @@
         "z": -5.0,
         "radius": 1.4,
         "height": 0.42
+      },
+      {
+        "x": -8.2,
+        "z": -2.6,
+        "radius": 1.1,
+        "height": 0.32
+      },
+      {
+        "x": 3.6,
+        "z": -2.4,
+        "radius": 1.2,
+        "height": 0.32
+      },
+      {
+        "x": 8.2,
+        "z": -2.6,
+        "radius": 1.1,
+        "height": 0.32
       }
     ],
     "camera_pan": [

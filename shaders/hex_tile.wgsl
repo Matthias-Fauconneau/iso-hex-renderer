@@ -165,8 +165,8 @@ fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight:
     var shaded_rgb = mix(albedo_rgb, biome_rgb, clamp(biome_weight, 0.0, 1.0));
     // World-space mud channel (B): tint follows river-network distance,
     // independent of tile edges; gated by biome_weight like the savanna mix.
-    let mud_w = mud_t * clamp(biome_weight * 2.5, 0.0, 1.0);
-    return mix(shaded_rgb, vec3<f32>(0.085, 0.072, 0.058), mud_w);
+    let mud_w = mud_t * clamp(biome_weight * 2.0, 0.0, 1.0);
+    return mix(shaded_rgb, vec3<f32>(0.165, 0.145, 0.108), mud_w);
 }
 
 fn apply_ground_decals(

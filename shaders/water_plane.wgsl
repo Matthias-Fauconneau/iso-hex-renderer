@@ -125,7 +125,9 @@ fn fs_main(in: VertexOutput) -> FragmentOutput {
     let shallow_rgb = mix(vec3<f32>(0.07, 0.36, 0.42), vec3<f32>(0.07, 0.30, 0.28), river_t);
     let deep_rgb = mix(vec3<f32>(0.015, 0.11, 0.17), vec3<f32>(0.03, 0.10, 0.085), river_t);
     let rgb = mix(shallow_rgb, deep_rgb, color_t);
-    let alpha = mix(0.14, 0.80, alpha_t);
+    // Shallow water needs enough opacity to read as water: at 0.14 the
+    // dark open-water bed dominated and the reef shelf looked grey-teal.
+    let alpha = mix(0.40, 0.80, alpha_t);
     out.color = vec4<f32>(rgb, alpha);
     return out;
 }

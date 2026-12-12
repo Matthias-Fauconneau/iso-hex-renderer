@@ -1032,12 +1032,16 @@ fn coastal_palm(seed: int, tree_idx: int) -> Surface {
         w = (v - 0.5) * 0.44 * profile;
         arch = sin(u * pi * 0.85) * 0.22 - u * u * 0.42;
         droop = abs(v - 0.5) * 0.14 * profile;
+        // Muted olive fronds: the old tip palette (0.25/0.40/0.11)
+        // reads as fluorescent green at sprite scale against mud/sand.
+        // Edges (leaflet margins) sit slightly darker than the vane.
+        edge_shade = 1.0 - 0.18 * abs(v - 0.5) * 2.0;
         (
             position: (x: w, y: arch - droop, z: u * 1.15),
             color: (
-                r: lerp(0.13, 0.25, u),
-                g: lerp(0.26, 0.40, u),
-                b: lerp(0.06, 0.11, u),
+                r: lerp(0.09, 0.17, u) * edge_shade,
+                g: lerp(0.19, 0.29, u) * edge_shade,
+                b: lerp(0.065, 0.105, u) * edge_shade,
             ),
         )
     });

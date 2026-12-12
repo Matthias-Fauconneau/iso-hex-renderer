@@ -54,6 +54,16 @@ pub struct ReferenceWorldDef {
 	pub delta_width: f64,
 	pub delta_protrusion: f64,
 	pub islet: Option<ReferenceIslet>,
+	/// Shallow offshore shelf: width (world units) the near-threshold
+	/// seabed plateau extends seaward before dropping to deep water
+	/// (0 = old sharp drop-off).
+	pub shelf_width: f64,
+	/// Shelf plateau elevation (must stay below
+	/// `water_elev_threshold` so it still classifies as water).
+	pub shelf_depth: f64,
+	/// Reef shelf width around the islet: fades from `shelf_depth` at
+	/// the islet edge to deep water (0 = none).
+	pub islet_shelf_width: f64,
 	/// Subaerial sand bars at distributary mouths (elevation bumps).
 	pub bars: Vec<ReferenceBar>,
 	/// Designed river polylines in world coords ([x, z]), authored
@@ -102,6 +112,9 @@ impl Default for ReferenceWorldDef {
 			delta_width: 7.0,
 			delta_protrusion: 5.0,
 			islet: None,
+			shelf_width: 0.0,
+			shelf_depth: -0.225,
+			islet_shelf_width: 0.0,
 			bars: Vec::new(),
 			rivers: Vec::new(),
 			camera_yaw_deg: 180.0,
@@ -901,9 +914,21 @@ impl ProceduralWorld {
 				let detail = fbm2(wx * 0.05 + 3.1, wz * 0.05 - 2.4, p.seed ^ 0xC3, 3) * 0.10 * smoothstep_f64(-1.0, 2.5, d)
 					+ fbm2(wx * 0.11 + 9.1, wz * 0.11 - 4.2, p.seed ^ 0xBEEF, 2) * 0.15 * smoothstep_f64(-0.5, 2.5, d);
 				let mut elev = lerp(-0.55, 0.34, smoothstep_f64(-2.5, 6.5, d)) + detail;
+				// Shallow shelf plateau: keep the nearshore seabed just
+				// below the water threshold across `shelf_width`, then
+				// drop to deep water. The water pass reads this as a wide
+				// turquoise reef band instead of a sharp deep drop-off.
+				if def.shelf_width > 0.0 {
+					let shelf = lerp(-0.55, def.shelf_depth, smoothstep_f64(-(2.5 + def.shelf_width), -1.0, d));
+					elev = elev.max(shelf);
+				}
 				if let Some(islet) = &def.islet {
 					let dist = ((x - islet.x).powi(2) + (z - islet.z).powi(2)).sqrt();
 					elev += islet.height * (1. - smoothstep_f64(islet.radius * 0.55, islet.radius * 1.05, dist));
+					if def.islet_shelf_width > 0.0 {
+						let reef = lerp(def.shelf_depth, -0.55, smoothstep_f64(islet.radius, islet.radius + def.islet_shelf_width, dist));
+						elev = elev.max(reef);
+					}
 				}
 				for bar in &def.bars {
 					let dist = ((x - bar.x).powi(2) + (z - bar.z).powi(2)).sqrt();

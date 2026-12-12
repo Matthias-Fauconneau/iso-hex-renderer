@@ -16,6 +16,13 @@ A normal `ProceduralParams` file with `layout: "reference"` plus a
 - `delta_center_x`, `delta_width`, `delta_protrusion` — gaussian bulge
   of the north shoreline toward the strait at the delta.
 - `islet` — `{x, z, radius, height}` elevation bump in the strait.
+- `shelf_width`, `shelf_depth` — wide shallow reef shelf: the
+  nearshore seabed stays at `shelf_depth` (just below the water
+  threshold) for `shelf_width` world units offshore, then drops to
+  deep water. The water pass reads this as the broad turquoise band
+  around the coast instead of a sharp deep drop-off.
+- `islet_shelf_width` — reef apron around the islet, fading from
+  `shelf_depth` at the islet edge to deep water.
 - `rivers` — designed polylines `[{name, points: [[x,z], ...]}]`,
   authored inland → offshore. Shared points form junctions and the
   distributary fan; mouths/estuary tiles derive from the paths.
@@ -24,9 +31,12 @@ A normal `ProceduralParams` file with `layout: "reference"` plus a
   (informational; CLI flags win).
 
 Elevation: signed coast distance → `lerp(-0.55, 0.34, smoothstep(-2.5, 6.5, d))`
-plus small fbm detail and the islet bump. `chan_factor` from distance
-to river polylines, faded into deep water so shelf tint dissolves
-offshore instead of ending in rectangles.
+plus small fbm detail, the islet bump and the authored sand bars. The
+optional shallow shelf keeps the near-threshold seabed at `shelf_depth`
+across `shelf_width` before dropping to deep water, with a matching reef
+apron around the islet; the water pass reads that as the broad turquoise
+band. `chan_factor` from distance to river polylines fades into deep
+water so shelf tint dissolves offshore instead of ending in rectangles.
 
 ## Benchmark render
 
