@@ -68,10 +68,12 @@ water so shelf tint dissolves offshore instead of ending in rectangles.
 # --yaw/--zoom/--pan flags override it)
 ```
 
-(Preset camera: yaw 180, zoom 0.65, pan centred at world (-2,-4) —
-delta centre-left, islet (west, x=-11) right-of-centre at yaw 180,
-~51% land in frame. Pan ≈ world × (295, 209) px, zoom-invariant;
-verify with `--pick 960,540`.)
+(Preset camera: yaw 180 (due south from the north/Yemen shore),
+zoom 0.17, pan `[-1774, -5017]` centred at world (-6,-24) — delta
+front centre-left, islet group (west, x=-40) right-of-centre in the
+sea band, far (south) coast outside the frame. Pan is stored in
+base (yaw-0) pixel space and is yaw-invariant; solve new pans with
+`--frame-world`/`--frame-hex` and verify with `--pick 960,540`.)
 
 ## Acceptance (enforced by `reference_world_builds_connected_delta` test)
 
