@@ -18,6 +18,5 @@ docs
 *.jpg
 *.jpeg
 .zed
-vulkano-spirv
 
 vulkano-pr

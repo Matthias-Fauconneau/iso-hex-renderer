@@ -6,7 +6,7 @@ High-level map of the render modes and where each contract lives in detail: impo
 
 ## Shader bindings
 
-Uniform/storage structs are generated from SPIR-V reflection by the local `vulkano-spirv` fork (standalone gitignored checkout, path-patched like `ui/`; emits explicit padding from `Offset` decorations plus per-struct `size_of` asserts). We don't use upstream `vulkano-shaders` (yet): it is a shaderc/slangc-compiling monolith whose generated loaders and `Padded` construction API would churn every uniform site plus the `ui` integration, while our pipeline is reflection-only by design (naga WGSL in `build.rs`, ld-embedded `_binary_*_spv` symbols, `ui` loaders). Upstream's layout handling is more general (per-element strides via `Padded`); revisit if it gains a matching reflection-only mode or our offset-assert PR lands. See the fork's README for the full comparison.
+Uniform/storage structs are generated from SPIR-V reflection by `vulkano-spirv` (github.com/Matthias-Fauconneau/vulkano-spirv; emits explicit padding from `Offset` decorations plus per-struct `size_of` asserts). We don't use upstream `vulkano-shaders` (yet): it is a shaderc/slangc-compiling monolith whose generated loaders and `Padded` construction API would churn every uniform site plus the `ui` integration, while our pipeline is reflection-only by design (naga WGSL in `build.rs`, ld-embedded `_binary_*_spv` symbols, `ui` loaders). Upstream's layout handling is more general (per-element strides via `Padded`); revisit if it gains a matching reflection-only mode or our offset-assert PR lands. See the fork's README for the full comparison.
 
 ## Modes
 

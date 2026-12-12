@@ -37,6 +37,3 @@ naga= { version= '*', features= ['wgsl-in', 'spv-out'] }
 
 [patch.'https://github.com/Matthias-Fauconneau/ui']
 ui= { path= 'ui' }
-
-[patch.'https://github.com/Matthias-Fauconneau/vulkano-spirv']
-vulkano-spirv= { path= 'vulkano-spirv' }
