@@ -417,6 +417,10 @@ pub const CANONICAL_BAB_SPECS: [(usize, [u8; 6], f32); BAB_VARIANT_COUNT] = [
 	(262, [1, 4, 2, 4, 3, 3], 0.0), // bab_178 derived-signature coverage
 	(263, [2, 2, 4, 2, 4, 5], 0.0), // bab_179 derived-signature coverage
 	(264, [2, 2, 2, 5, 5, 4], 0.0), // bab_180 derived-signature coverage
+	(265, [2, 2, 4, 4, 5, 5], 0.0), // bab_181 derived-signature coverage
+	(266, [2, 2, 5, 5, 5, 4], 0.0), // bab_182 derived-signature coverage
+	(267, [0, 3, 2, 4, 3, 3], 0.0), // bab_183 derived-signature coverage
+	(268, [0, 1, 1, 4, 2, 3], 0.0), // bab_184 derived-signature coverage
 ];
 
 /// Rotate canonical bab edge states by `yaw` steps (state at canonical edge e lands at e+yaw).
@@ -595,18 +599,18 @@ pub fn bab_mouth_candidate(water_mask: u8, river_dir: usize) -> bool {
 
 /// Canonical `(low_edge_mask, low_vert_mask)` pairs at yaw = 0 for `slope_01..slope_12`.
 pub const CANONICAL_SLOPE_SPECS: [(u8, u8); SLOPE_VARIANT_COUNT] = [
-	(7, 39),  // 269: slope_01_half_plane
-	(3, 35),  // 270: slope_02_concave_bay
-	(15, 47), // 271: slope_03_convex_ridge
-	(1, 33),  // 272: slope_04_low_pocket
-	(5, 39),  // 273: slope_05_bend120
-	(36, 54), // 274: slope_06_double_bends
-	(52, 62), // 275: slope_07_bifurcation_left
-	(44, 62), // 276: slope_08_dogleg_right
-	(42, 63), // 277: slope_09_birdsfoot
-	(54, 63), // 278: slope_10_straight_channel
-	(58, 63), // 279: slope_11_dogleg_left
-	(55, 63), // 279: slope_12_high_tongue
+	(7, 39),  // 273: slope_01_half_plane
+	(3, 35),  // 274: slope_02_concave_bay
+	(15, 47), // 275: slope_03_convex_ridge
+	(1, 33),  // 276: slope_04_low_pocket
+	(5, 39),  // 277: slope_05_bend120
+	(36, 54), // 278: slope_06_double_bends
+	(52, 62), // 279: slope_07_bifurcation_left
+	(44, 62), // 280: slope_08_dogleg_right
+	(42, 63), // 281: slope_09_birdsfoot
+	(54, 63), // 282: slope_10_straight_channel
+	(58, 63), // 283: slope_11_dogleg_left
+	(55, 63), // 283: slope_12_high_tongue
 ];
 
 /// Resolve a slope `(low_edge_mask, low_vert_mask)` pair to `(variant_index, yaw_index)`.
