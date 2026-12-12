@@ -151,19 +151,33 @@ impl App {
 	pub fn new(context: &Context, commands: &mut Commands, cfg: &AppConfig) -> Result<Self> {
 		let props = context.device.physical_device().properties();
 		println!("Using GPU: {} ({:?})", props.device_name, props.device_type);
-		let t_renderer = std::time::Instant::now();
-		let renderer = HexRenderer::new(context, commands, Path::new("assets/baked"), cfg.skip_clear)?;
-		let mesh3d_renderer = if cfg.renderer_mode == RendererMode::Mesh3d && !cfg.source_3d { Some(Mesh3dRenderer::new(context, commands, Path::new("assets"), cfg.skip_clear)?) } else { None };
-		let source_3d_renderer = if cfg.renderer_mode == RendererMode::Mesh3d && cfg.source_3d { Some(Mesh3dRenderer::new_source(context, commands, Path::new("assets"), cfg.skip_clear)?) } else { None };
-		let impostor_renderer = if matches!(cfg.renderer_mode, RendererMode::Impostor3d | RendererMode::Scatter) { Some(Mesh3dRenderer::new_impostors(context, commands, Path::new("assets"), cfg.skip_clear)?) } else { None };
-		let load_renderer_ms = t_renderer.elapsed().as_secs_f64() * 1000.;
-		let t_world = std::time::Instant::now();
 		let world_params_path = cfg.world_params.clone().unwrap_or_else(|| PathBuf::from(DEFAULT_WORLD_PARAMS_PATH));
 		let mut params = ProceduralParams::load_or_default(&world_params_path);
 		if let Some(layout) = cfg.world_layout {
 			params.layout = layout;
 		}
-		let (initial_yaw_deg, zoom, pan) = cfg.effective_camera(&params);
+		let (initial_yaw_deg, zoom, pan, yaw_from_def) = cfg.effective_camera(&params);
+		// Unaligned initial yaw (definition-supplied or explicit --yaw,
+		// not a 60-degree step): don't snap — run scatter, which
+		// supports free yaw (per-frame closeup logic may still
+		// upgrade to mesh3d).
+		let yaw_aligned = (initial_yaw_deg - (initial_yaw_deg / 60.).round() * 60.).abs() < 1e-3;
+		let base_renderer_mode = if !yaw_aligned && cfg.renderer_mode == RendererMode::Sprite {
+			eprintln!(
+				"initial yaw {initial_yaw_deg}° ({source}) is not a 60° step; using scatter (free yaw) instead of snapping",
+				source = if yaw_from_def { "from definition" } else { "--yaw" }
+			);
+			RendererMode::Scatter
+		} else {
+			cfg.renderer_mode
+		};
+		let t_renderer = std::time::Instant::now();
+		let renderer = HexRenderer::new(context, commands, Path::new("assets/baked"), cfg.skip_clear)?;
+		let mesh3d_renderer = if base_renderer_mode == RendererMode::Mesh3d && !cfg.source_3d { Some(Mesh3dRenderer::new(context, commands, Path::new("assets"), cfg.skip_clear)?) } else { None };
+		let source_3d_renderer = if base_renderer_mode == RendererMode::Mesh3d && cfg.source_3d { Some(Mesh3dRenderer::new_source(context, commands, Path::new("assets"), cfg.skip_clear)?) } else { None };
+		let impostor_renderer = if matches!(base_renderer_mode, RendererMode::Impostor3d | RendererMode::Scatter) { Some(Mesh3dRenderer::new_impostors(context, commands, Path::new("assets"), cfg.skip_clear)?) } else { None };
+		let load_renderer_ms = t_renderer.elapsed().as_secs_f64() * 1000.;
+		let t_world = std::time::Instant::now();
 		let mut mangrove_world = ProceduralWorld::with_params_and_align(params, renderer.align_y_offset());
 		let cells = if cfg.debug_world {
 			build_debug_grid(1)
@@ -198,7 +212,7 @@ impl App {
 			mesh3d_renderer,
 			source_3d_renderer,
 			impostor_renderer,
-			renderer_mode: cfg.renderer_mode,
+			renderer_mode: base_renderer_mode,
 			source_3d: cfg.source_3d,
 			source_3d_held: false,
 			shadow_3d_mode: cfg.shadow_3d_mode,
@@ -223,7 +237,7 @@ impl App {
 			yaw_transition: None,
 			dragging: false,
 			drag_start: None,
-			rotating: !is_exact_step && !cfg.renderer_mode.has_free_yaw(),
+			rotating: !is_exact_step && !base_renderer_mode.has_free_yaw(),
 			drag_angle,
 			last_pointer: None,
 			sun_dir,

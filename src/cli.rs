@@ -93,14 +93,16 @@ impl AppConfig {
 	/// Effective initial camera (yaw_deg, zoom, pan_p ultimately used).
 	/// For the Reference layout, the definition's camera block supplies
 	/// defaults for any of --yaw/--zoom/--pan not passed explicitly.
-	pub fn effective_camera(&self, params: &ProceduralParams) -> (f32, f32, [f32; 2]) {
+	pub fn effective_camera(&self, params: &ProceduralParams) -> (f32, f32, [f32; 2], bool) {
 		let (mut yaw, mut zoom, mut pan) = (self.initial_yaw_deg, self.zoom, self.pan);
+		let mut yaw_from_def = false;
 		if params.layout == WorldLayout::Reference {
 			if let Some(def) = &params.reference {
 				let args: Vec<String> = std::env::args().collect();
 				let has = |flag: &str| args.iter().any(|a| a == flag || a.starts_with(&format!("{flag}=")));
 				if !has("--yaw") {
 					yaw = def.camera_yaw_deg as f32;
+					yaw_from_def = true;
 				}
 				if !has("--zoom") {
 					zoom = def.camera_zoom as f32;
@@ -110,7 +112,7 @@ impl AppConfig {
 				}
 			}
 		}
-		(yaw, zoom, pan)
+		(yaw, zoom, pan, yaw_from_def)
 	}
 }
 

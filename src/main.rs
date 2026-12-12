@@ -52,7 +52,7 @@ fn main() -> Result {
 		if let Some(layout) = cfg.app.world_layout {
 			params.layout = layout;
 		}
-		let (eff_yaw, eff_zoom, eff_pan) = cfg.app.effective_camera(&params);
+		let (eff_yaw, eff_zoom, eff_pan, _) = cfg.app.effective_camera(&params);
 		cfg.app.initial_yaw_deg = eff_yaw;
 		cfg.app.zoom = eff_zoom;
 		cfg.app.pan = eff_pan;
