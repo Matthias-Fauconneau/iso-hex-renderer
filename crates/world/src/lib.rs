@@ -433,6 +433,12 @@ pub const CANONICAL_BAB_SPECS: [(usize, [u8; 6], f32); BAB_VARIANT_COUNT] = [
 	(275, [3, 3, 3, 0, 0, 0], -0.65), // bab_191 derived-signature coverage (x2 geography)
 	(276, [4, 4, 5, 2, 2, 2], -0.6), // bab_192 derived-signature coverage (x2 geography)
 	(277, [4, 5, 5, 2, 2, 2], 0.85), // bab_193 derived-signature coverage (x2 geography)
+	(278, [0, 0, 3, 3, 0, 3], 0.55), // bab_194 derived-signature coverage (generated streams)
+	(279, [0, 3, 0, 3, 3, 0], -0.5), // bab_195 derived-signature coverage (generated streams)
+	(280, [0, 3, 3, 3, 3, 0], 0.45), // bab_196 derived-signature coverage (generated streams)
+	(281, [0, 4, 1, 1, 3, 0], -0.75), // bab_197 derived-signature coverage (generated streams)
+	(282, [2, 5, 4, 2, 4, 2], 0.65), // bab_198 derived-signature coverage (generated streams)
+	(283, [4, 1, 2, 0, 3, 1], -0.8), // bab_199 derived-signature coverage (generated streams)
 ];
 
 /// Rotate canonical bab edge states by `yaw` steps (state at canonical edge e lands at e+yaw).
@@ -611,18 +617,18 @@ pub fn bab_mouth_candidate(water_mask: u8, river_dir: usize) -> bool {
 
 /// Canonical `(low_edge_mask, low_vert_mask)` pairs at yaw = 0 for `slope_01..slope_12`.
 pub const CANONICAL_SLOPE_SPECS: [(u8, u8); SLOPE_VARIANT_COUNT] = [
-	(7, 39),  // 282: slope_01_half_plane
-	(3, 35),  // 283: slope_02_concave_bay
-	(15, 47), // 284: slope_03_convex_ridge
-	(1, 33),  // 285: slope_04_low_pocket
-	(5, 39),  // 286: slope_05_bend120
-	(36, 54), // 287: slope_06_double_bends
-	(52, 62), // 288: slope_07_bifurcation_left
-	(44, 62), // 289: slope_08_dogleg_right
-	(42, 63), // 290: slope_09_birdsfoot
-	(54, 63), // 291: slope_10_straight_channel
-	(58, 63), // 292: slope_11_dogleg_left
-	(55, 63), // 293: slope_12_high_tongue
+	(7, 39),  // 288: slope_01_half_plane
+	(3, 35),  // 289: slope_02_concave_bay
+	(15, 47), // 290: slope_03_convex_ridge
+	(1, 33),  // 291: slope_04_low_pocket
+	(5, 39),  // 292: slope_05_bend120
+	(36, 54), // 293: slope_06_double_bends
+	(52, 62), // 294: slope_07_bifurcation_left
+	(44, 62), // 295: slope_08_dogleg_right
+	(42, 63), // 296: slope_09_birdsfoot
+	(54, 63), // 297: slope_10_straight_channel
+	(58, 63), // 298: slope_11_dogleg_left
+	(55, 63), // 299: slope_12_high_tongue
 ];
 
 /// Resolve a slope `(low_edge_mask, low_vert_mask)` pair to `(variant_index, yaw_index)`.
