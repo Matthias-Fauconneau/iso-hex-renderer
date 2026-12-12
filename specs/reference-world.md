@@ -31,8 +31,7 @@ offshore instead of ending in rectangles.
 ## Benchmark render
 
 ```fish
-cp worlds/reference.json world.json   # backup/restore your world.json!
-./target/release/iso-hex-renderer -r 1920x1080 --yaw 180 --zoom 0.65 --pan=-590,-836 -o /tmp/ref.png
+./target/release/iso-hex-renderer --world-params worlds/reference.json -r 1920x1080 --yaw 180 --zoom 0.65 --pan=-590,-836 -o /tmp/ref.png
 ```
 
 (Preset camera: yaw 180, zoom 0.7, pan centred at world (-2,-4) —

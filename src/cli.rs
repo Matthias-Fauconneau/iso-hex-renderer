@@ -56,6 +56,10 @@ pub struct AppConfig {
 	#[arg(long = "world-layout", value_enum)]
 	pub world_layout: Option<WorldLayout>,
 
+	/// Procedural world params file (default: world.json; e.g. worlds/reference.json)
+	#[arg(long = "world-params", value_name = "PATH")]
+	pub world_params: Option<PathBuf>,
+
 	/// Initial camera zoom factor
 	#[arg(long, default_value_t = AppConfig::default().zoom, value_parser = parse_zoom)]
 	pub zoom: f32,
@@ -97,6 +101,7 @@ impl Default for AppConfig {
 			water_world: false,
 			shrub_world: false,
 			world_layout: None,
+			world_params: None,
 			zoom: 1.,
 			pan: [0., 0.],
 			rotate_half_res: false,

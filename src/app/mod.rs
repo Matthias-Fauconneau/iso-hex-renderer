@@ -158,7 +158,7 @@ impl App {
 		let impostor_renderer = if matches!(cfg.renderer_mode, RendererMode::Impostor3d | RendererMode::Scatter) { Some(Mesh3dRenderer::new_impostors(context, commands, Path::new("assets"), cfg.skip_clear)?) } else { None };
 		let load_renderer_ms = t_renderer.elapsed().as_secs_f64() * 1000.;
 		let t_world = std::time::Instant::now();
-		let world_params_path = PathBuf::from(DEFAULT_WORLD_PARAMS_PATH);
+		let world_params_path = cfg.world_params.clone().unwrap_or_else(|| PathBuf::from(DEFAULT_WORLD_PARAMS_PATH));
 		let mut params = ProceduralParams::load_or_default(&world_params_path);
 		if let Some(layout) = cfg.world_layout {
 			params.layout = layout;

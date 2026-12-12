@@ -48,7 +48,7 @@ fn main() -> Result {
 
 	if let Some(ref out_dir) = cfg.export_world_map {
 		std::fs::create_dir_all(out_dir)?;
-		let mut params = ProceduralParams::load_or_default(Path::new(DEFAULT_WORLD_PARAMS_PATH));
+		let mut params = ProceduralParams::load_or_default(cfg.app.world_params.as_deref().unwrap_or(Path::new(DEFAULT_WORLD_PARAMS_PATH)));
 		if let Some(layout) = cfg.app.world_layout {
 			params.layout = layout;
 		}
@@ -97,7 +97,7 @@ fn main() -> Result {
 	if cfg.interactive {
 		let wakeup = new_trigger()?;
 		let watch_wakeup = wakeup.try_clone()?;
-		let watch_path = PathBuf::from(DEFAULT_WORLD_PARAMS_PATH);
+		let watch_path = cfg.app.world_params.clone().unwrap_or_else(|| PathBuf::from(DEFAULT_WORLD_PARAMS_PATH));
 		let watch_name = watch_path.file_name().map(|n| n.to_os_string());
 		let watch_dir = watch_path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new(".")).to_path_buf();
 		let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {

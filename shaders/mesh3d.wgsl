@@ -176,6 +176,16 @@ fn apply_benthic_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, world_y: f3
     return rgb;
 }
 
+// Per-instance albedo variation for feature instances (canopy stands):
+// deterministic hash of instance origin -> brightness/hue jitter so
+// neighbouring trees do not read as one flat colour.
+fn instance_tint(origin_xz: vec2<f32>) -> vec3<f32> {
+    let h1 = fract(sin(dot(origin_xz, vec2<f32>(127.1, 311.7))) * 43758.5453);
+    let h2 = fract(sin(dot(origin_xz, vec2<f32>(269.5, 183.3))) * 28001.8384);
+    let b = 0.80 + 0.40 * h1;
+    return vec3<f32>(b * (0.92 + 0.16 * h2), b * (0.97 + 0.10 * h1), b * (0.88 + 0.14 * (1.0 - h2)));
+}
+
 fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight: f32) -> vec3<f32> {
     let biome_uv = clamp(world_xz * u.world_to_biome_uv.xy + u.world_to_biome_uv.zw, vec2<f32>(0.0), vec2<f32>(1.0));
     // Sample mud before the early-out so the mud gate below can use it.
@@ -185,7 +195,7 @@ fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight:
     }
     let savanna_t = textureSampleLevel(biome_map_tex, proj_linear_sampler, biome_uv, 0.0).r;
     let mud_rgb = albedo_rgb * vec3<f32>(0.72, 0.70, 0.68);
-    let savanna_rgb = albedo_rgb * vec3<f32>(1.02, 1.18, 0.68);
+    let savanna_rgb = albedo_rgb * vec3<f32>(0.95, 1.30, 0.62);
     let biome_rgb = mix(mud_rgb, savanna_rgb, smoothstep(0.15, 0.85, savanna_t));
     var shaded_rgb = mix(albedo_rgb, biome_rgb, clamp(biome_weight, 0.0, 1.0));
     // World-space mud channel (B): tint follows river-network distance,
@@ -437,6 +447,8 @@ fn shade_main(in: VertexOutput, is_front: bool) -> vec4<f32> {
         shaded_rgb = apply_biome_shading(shaded_rgb, in.world_pos.xz, bw);
         shaded_rgb = apply_benthic_shading(shaded_rgb, in.world_pos.xz, in.world_pos.y, bw);
         shaded_rgb = apply_ground_decals(shaded_rgb, in.world_pos.xz, bw, in.world_pos.y, in.decal_slice, ddx_w, ddy_w);
+    } else {
+        shaded_rgb *= instance_tint(in.world_pos.xz - in.local_world_pos.xz);
     }
     albedo = vec4<f32>(shaded_rgb, albedo.a);
 

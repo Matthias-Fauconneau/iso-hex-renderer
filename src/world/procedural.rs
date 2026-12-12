@@ -54,6 +54,8 @@ pub struct ReferenceWorldDef {
 	pub delta_width: f64,
 	pub delta_protrusion: f64,
 	pub islet: Option<ReferenceIslet>,
+	/// Subaerial sand bars at distributary mouths (elevation bumps).
+	pub bars: Vec<ReferenceBar>,
 	/// Designed river polylines in world coords ([x, z]), authored
 	/// inland -> offshore. Shared points form junctions/distributaries.
 	pub rivers: Vec<ReferenceRiver>,
@@ -67,6 +69,15 @@ pub struct ReferenceWorldDef {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReferenceIslet {
+	pub x: f64,
+	pub z: f64,
+	pub radius: f64,
+	pub height: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReferenceBar {
 	pub x: f64,
 	pub z: f64,
 	pub radius: f64,
@@ -91,6 +102,7 @@ impl Default for ReferenceWorldDef {
 			delta_width: 7.0,
 			delta_protrusion: 5.0,
 			islet: None,
+			bars: Vec::new(),
 			rivers: Vec::new(),
 			camera_yaw_deg: 180.0,
 			camera_pan_world: [0.0, -6.0],
@@ -861,6 +873,10 @@ impl ProceduralWorld {
 				if let Some(islet) = &def.islet {
 					let dist = ((x - islet.x).powi(2) + (z - islet.z).powi(2)).sqrt();
 					elev += islet.height * (1. - smoothstep_f64(islet.radius * 0.55, islet.radius * 1.05, dist));
+				}
+				for bar in &def.bars {
+					let dist = ((x - bar.x).powi(2) + (z - bar.z).powi(2)).sqrt();
+					elev += bar.height * (1. - smoothstep_f64(bar.radius * 0.55, bar.radius * 1.05, dist));
 				}
 				let mut d2min = f64::INFINITY;
 				for river in &def.rivers {
