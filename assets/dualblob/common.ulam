@@ -454,7 +454,7 @@ fn mangrove_tree(seed: int, tree_idx: int, leaf: Surface) -> Surface {
             curve: spline([
                 (x: lean_x * 0.18, y: attach_y, z: lean_z * 0.18),
                 (x: mx, y: attach_y * 0.68 + 0.06, z: mz),
-                (x: cos(ang) * reach, y: -0.22, z: sin(ang) * reach),
+                (x: cos(ang) * reach, y: -0.55, z: sin(ang) * reach),
             ]),
             r0: 0.06, r1: 0.024, res_u: 6, res_v: 5,
         )
@@ -611,7 +611,7 @@ fn mangrove_islet(seed: int, islet_idx: int, leaf: Surface) -> Surface {
         pz = sin(ang) * r;
         bark_tube(
             curve: spline([
-                (x: px, y: -0.06, z: pz),
+                (x: px, y: -0.4, z: pz),
                 (x: px * 0.85, y: h * 0.55, z: pz * 0.85),
                 (x: px * 0.75, y: h, z: pz * 0.75),
             ]),
