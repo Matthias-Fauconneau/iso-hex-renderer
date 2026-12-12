@@ -16,4 +16,5 @@ glb-opt
 examples
 docs
 *.jpg
+*.jpeg
 .zed
