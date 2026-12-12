@@ -448,9 +448,9 @@ impl App {
 		let vp = crate::renderer::mesh3d::build_iso_ortho_view_proj(w, h, tile_px, pitch, view_angle, cam_off_px);
 		let world_xz = crate::renderer::mesh3d::screen_px_to_world_xz(vp, w, h, screen_px, plane_y)?;
 		let (q, r) = crate::world::world_to_nearest_hex(world_xz[0] as f64, world_xz[1] as f64);
-		let cell = self.cells.iter().find(|c| c.q == q && c.r == r && c.variant_index < crate::renderer::FEATURE_VARIANT_START);
+		let cell = self.cells.iter().find(|c| c.q == q && c.r == r && !crate::world::catalogue::registry().is_feature(c.variant_index));
 		let variant_index = cell.map(|c| c.variant_index);
-		let variant_name = variant_index.and_then(|idx| crate::renderer::TILE_VARIANT_DIRS.get(idx).copied());
+		let variant_name = variant_index.and_then(|idx| crate::world::catalogue::registry().names().get(idx).copied());
 		let yaw_index = cell.map_or(0, |c| c.yaw_index);
 		Some(PickedHexTile { q, r, world_xz, variant_index, variant_name, yaw_index })
 	}

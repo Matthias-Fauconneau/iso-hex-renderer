@@ -9,12 +9,8 @@ fn lock_unpoisoned<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().u
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
-use super::{CANONICAL_BAB_SPECS, CANONICAL_DUAL_BLOB_SPECS, HEX_DIRS, HexCell, bab_delta_mouth_candidate, bab_mouth_candidate, bab_rotate_states, has_exact_dual_blob_variant, resolve_bab_fallback, resolve_bab_tier0, resolve_bab_variant, resolve_dual_blob_variant};
-use crate::catalogue::{
-	ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, ALGAE_FEATURE_COUNT, ALGAE_FEATURE_START, BAOBAB_FEATURE_COUNT, BAOBAB_FEATURE_START, DEADWOOD_FEATURE_COUNT, DEADWOOD_FEATURE_START, FEVER_TREE_FEATURE_COUNT, FEVER_TREE_FEATURE_START, FISH_SCHOOL_FEATURE_COUNT, FISH_SCHOOL_FEATURE_START, FULL_LAND_VARIANTS, MANGROVE_BUSH_FEATURE_COUNT, MANGROVE_BUSH_FEATURE_START,
-	MANGROVE_FEATURE_COUNT, MANGROVE_FEATURE_START, MANGROVE_ISLET_FEATURE_COUNT, MANGROVE_ISLET_FEATURE_START, PALM_FEATURE_COUNT, PALM_FEATURE_START, SALICORNIA_MAT_FEATURE_COUNT, SALICORNIA_MAT_FEATURE_START, SCRUB_TREE_FEATURE_COUNT, SCRUB_TREE_FEATURE_START, SEA_TURTLE_FEATURE_COUNT, SEA_TURTLE_FEATURE_START, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START,
-	TUSSOCK_FEATURE_COUNT, TUSSOCK_FEATURE_START, UNDERWATER_ROCK_FEATURE_COUNT, UNDERWATER_ROCK_FEATURE_START, WATER_VARIANT_INDEX, BAB_VARIANT_COUNT, BAB_VARIANT_START, GLB_TO_WORLD_SCALE, FEATURE_VARIANT_START,
-};
+use super::{HEX_DIRS, HexCell, bab_delta_mouth_candidate, bab_mouth_candidate, bab_rotate_states, has_exact_dual_blob_variant, resolve_bab_fallback, resolve_bab_tier0, resolve_bab_variant, resolve_dual_blob_variant};
+use crate::catalogue::{GLB_TO_WORLD_SCALE, registry};
 
 pub const DEFAULT_WORLD_PARAMS_PATH: &str = "world.json";
 const DEFAULT_SEED: u64 = 0x4D41_4E47_524F_5645; // "MANGROVE"
@@ -962,7 +958,7 @@ impl ProceduralWorld {
 		// occurrence per hex is the effective tile: keep last, sorted.
 		
 		let mut by_hex: std::collections::HashMap<(i32, i32), (i32, i32, usize, usize, f32, f32, f32)> = std::collections::HashMap::new();
-		for c in self.cells.iter().filter(|c| c.variant_index < FEATURE_VARIANT_START) {
+		for c in self.cells.iter().filter(|c| !registry().is_feature(c.variant_index)) {
 			by_hex.insert((c.q, c.r), (c.q, c.r, c.variant_index, c.yaw_index, c.world_pos[0], c.world_pos[1], c.world_pos[2]));
 		}
 		let mut cells: Vec<(i32, i32, usize, usize, f32, f32, f32)> = by_hex.into_values().collect();
@@ -2131,7 +2127,7 @@ impl ProceduralWorld {
 			resolve_bab_tier0(states, must_match)
 		};
 		if let Some((variant_index, yaw_index)) = resolved {
-			let canon = CANONICAL_BAB_SPECS[variant_index - BAB_VARIANT_START].1;
+			let canon = registry().bab_spec_by_id(variant_index).1;
 			let placed = bab_rotate_states(canon, yaw_index);
 			let flips: Vec<usize> = (0..6).filter(|&e| placed[e] != states[e]).collect();
 			eprintln!("BAB-FALLBACK ({q},{r}) derived={states:?} -> var {variant_index} yaw {yaw_index} flips={flips:?}");
@@ -2176,7 +2172,7 @@ impl ProceduralWorld {
 						}
 					}
 				}
-				// Distance-to-coast zonation across FULL_LAND_VARIANTS:
+				// Distance-to-coast zonation across full-land variants:
 				// [0]=db_02_full_land, [1]=grove, [2]=meadow, [3]=tallgrass
 				let roll = ((h >> 32) % 100) as u8;
 				let ring = self.coastal_ring(q, r);
@@ -2215,7 +2211,7 @@ impl ProceduralWorld {
 						}
 					},
 				};
-				let yaw = (pick % 6) * FULL_LAND_VARIANTS.len();
+				let yaw = (pick % 6) * registry().full_land_ids().len();
 				resolve_dual_blob_variant(0, 0, yaw + land_idx)
 			} else {
 				resolve_dual_blob_variant(edge_mask, vert_mask, pick)
@@ -2231,9 +2227,9 @@ impl ProceduralWorld {
 		let z = -1.5 * r as f32;
 		let (variant_index, yaw_index) = self.resolve_tile(q, r);
 		let lvl = self.relief_level(q, r);
-		let y = if (SLOPE_VARIANT_START..SLOPE_VARIANT_START + SLOPE_VARIANT_COUNT).contains(&variant_index) {
+		let y = if registry().is_slope(variant_index) {
 			(lvl.saturating_sub(1) as f32) * super::SLOPE_STEP_H_WORLD
-		} else if FULL_LAND_VARIANTS.contains(&variant_index) {
+		} else if registry().is_full_land(variant_index) {
 			(lvl as f32) * super::SLOPE_STEP_H_WORLD
 		} else {
 			0.
@@ -2297,7 +2293,7 @@ impl ProceduralWorld {
 		let (wx, wz) = grid_to_world(gx as f64 + jx, gz as f64 + jz, 1.65, GROUND_COVER_GRID_ANGLE);
 		let (nq, nr) = world_to_nearest_hex(wx, wz);
 		let (variant_index, _) = self.resolve_tile(nq, nr);
-		if !FULL_LAND_VARIANTS.contains(&variant_index) {
+		if !registry().is_full_land(variant_index) {
 			return None;
 		}
 		Some((wx, wz, splitmix64(h ^ 0xD6E8_FEB8_6659_FD93), ()))
@@ -2307,21 +2303,21 @@ impl ProceduralWorld {
 		let (wx, wz, prio) = self.tree_candidate(gx, gz)?;
 		let (nq, nr) = world_to_nearest_hex(wx, wz);
 		let (variant_index, _) = self.resolve_tile(nq, nr);
-		if !FULL_LAND_VARIANTS.contains(&variant_index) {
+		if !registry().is_full_land(variant_index) {
 			return None;
 		}
 		Some((wx, wz, prio, ()))
 	}
 
 	fn coastal_surface_glb_y(&self, q: i32, r: i32, variant_index: usize, yaw_index: usize, wx: f64, wz: f64) -> f64 {
-		let (edge_mask, vert_mask) = CANONICAL_DUAL_BLOB_SPECS[variant_index];
+		let (edge_mask, vert_mask) = registry().dualblob_spec(registry().dualblob_pos(variant_index).unwrap());
 		let tile_seed = 1 + edge_mask as u64 * 137 + vert_mask as u64 * 251;
 		let (lx, lz) = tile_local_glb(q, r, yaw_index, wx, wz);
 		dual_blob_height(tile_seed, lx, lz, edge_mask, vert_mask, GLB_APOTHEM)
 	}
 
 	fn bab_surface_glb_y(&self, q: i32, r: i32, variant_index: usize, yaw_index: usize, wx: f64, wz: f64) -> f64 {
-		let (_, canon, bow) = CANONICAL_BAB_SPECS[variant_index - BAB_VARIANT_START];
+		let (_, canon, bow) = registry().bab_spec_by_id(variant_index);
 		// 47 is ulam's default `seed`; bab tile_seed = seed + s0*31 + s1*37 + s2*41 + s3*43 + s4*47 + s5*53 + 1103.
 		let tile_seed = 47
 			+ canon[0] as u64 * 31
@@ -2347,7 +2343,7 @@ impl ProceduralWorld {
 		let waterfront = self.estuary_tiles.contains(&(nq, nr))
 			|| self.mouth_tiles.contains(&(nq, nr))
 			|| HEX_DIRS.iter().any(|&(dq, dr)| self.estuary_tiles.contains(&(nq + dq, nr + dr)) || self.mouth_tiles.contains(&(nq + dq, nr + dr)));
-		let (py_glb, min_h, max_h, boost) = if (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) {
+		let (py_glb, min_h, max_h, boost) = if (registry().dualblob_range().start + 2..registry().dualblob_range().end).contains(&variant_index) {
 			if !waterfront {
 				return None;
 			}
@@ -2357,7 +2353,7 @@ impl ProceduralWorld {
 				self.params.mangrove_max_height,
 				1.0,
 			)
-		} else if (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&variant_index) {
+		} else if registry().is_bab(variant_index) {
 			let py_glb = self.bab_surface_glb_y(nq, nr, variant_index, yaw_index, wx, wz);
 			if waterfront {
 				(py_glb, 0.04, 0.20, 2.6)
@@ -2398,7 +2394,7 @@ impl ProceduralWorld {
 		// in macro-clump patches instead of lining every bank; coastal
 		// stands get a milder gate. Avoids boost saturation washing out
 		// the clump field.
-		let clustered = if (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) {
+		let clustered = if (registry().dualblob_range().start + 2..registry().dualblob_range().end).contains(&variant_index) {
 			0.45 + 0.55 * smoothstep_f64(0.40, 0.70, clump_t)
 		} else {
 			0.45 + 0.55 * smoothstep_f64(0.45, 0.75, clump_t)
@@ -2420,9 +2416,9 @@ impl ProceduralWorld {
 		}
 		let (nq, nr) = world_to_nearest_hex(wx, wz);
 		let (variant_index, yaw_index) = self.resolve_tile(nq, nr);
-		let base_py = if variant_index == WATER_VARIANT_INDEX {
+		let base_py = if variant_index == registry().water_id() {
 			GLB_BED_Y
-		} else if (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index) {
+		} else if (registry().dualblob_range().start + 2..registry().dualblob_range().end).contains(&variant_index) {
 			let y = self.coastal_surface_glb_y(nq, nr, variant_index, yaw_index, wx, wz);
 			if y > -0.26 {
 				return None;
@@ -2576,7 +2572,7 @@ impl ProceduralWorld {
 		self.cells.push(cell);
 
 		let (cx, cz) = hex_to_world(q, r);
-		if FULL_LAND_VARIANTS.contains(&variant_index) {
+		if registry().is_full_land(variant_index) {
 			let cell_size = self.params.acacia_cell_size();
 			let min_dist = self.params.acacia_min_dist.max(0.05);
 			let (uc, vc) = world_to_grid(cx, cz, cell_size, TREE_GRID_ANGLE);
@@ -2595,31 +2591,31 @@ impl ProceduralWorld {
 				let kind_roll = ((hv >> 16) % 100) as u8;
 				let idx = (hv >> 32) as usize;
 				// Coastal transition variants favor scrub trees + coastal palms; inland favors acacias, fever trees, and baobabs
-				let is_coastal_transition = variant_index == FULL_LAND_VARIANTS[1];
+				let is_coastal_transition = variant_index == registry().full_land_ids()[1];
 				let variant = if is_coastal_transition {
 					if kind_roll < 32 {
-						SCRUB_TREE_FEATURE_START + (idx % SCRUB_TREE_FEATURE_COUNT)
+						registry().feature_variant("scrub_tree", idx)
 					} else if kind_roll < 62 {
-						PALM_FEATURE_START + (idx % PALM_FEATURE_COUNT)
+						registry().feature_variant("palm", idx)
 					} else if kind_roll < 82 {
-						ACACIA_FEATURE_START + (idx % ACACIA_FEATURE_COUNT)
+						registry().feature_variant("acacia", idx)
 					} else if kind_roll < 90 {
-						FEVER_TREE_FEATURE_START + (idx % FEVER_TREE_FEATURE_COUNT)
+						registry().feature_variant("fever_tree", idx)
 					} else {
-						DEADWOOD_FEATURE_START + (idx % DEADWOOD_FEATURE_COUNT)
+						registry().feature_variant("deadwood", idx)
 					}
 				} else if kind_roll < 38 {
-					ACACIA_FEATURE_START + (idx % ACACIA_FEATURE_COUNT)
+					registry().feature_variant("acacia", idx)
 				} else if kind_roll < 58 {
-					FEVER_TREE_FEATURE_START + (idx % FEVER_TREE_FEATURE_COUNT)
+					registry().feature_variant("fever_tree", idx)
 				} else if kind_roll < 74 {
-					BAOBAB_FEATURE_START + (idx % BAOBAB_FEATURE_COUNT)
+					registry().feature_variant("baobab", idx)
 				} else if kind_roll < 84 {
-					PALM_FEATURE_START + (idx % PALM_FEATURE_COUNT)
+					registry().feature_variant("palm", idx)
 				} else if kind_roll < 92 {
-					SCRUB_TREE_FEATURE_START + (idx % SCRUB_TREE_FEATURE_COUNT)
+					registry().feature_variant("scrub_tree", idx)
 				} else {
-					DEADWOOD_FEATURE_START + (idx % DEADWOOD_FEATURE_COUNT)
+					registry().feature_variant("deadwood", idx)
 				};
 				let yaw = ((hv >> 40) as usize) % 6;
 				let wy = self.full_land_surface_world_y(q, r, tile_yaw, wx, wz) + cell_base_y;
@@ -2645,9 +2641,9 @@ impl ProceduralWorld {
 					let roll = ((hv >> 16) % 100) as u8;
 					let idx = (hv >> 32) as usize;
 					let variant = if swale > 0.50 && roll < 68 {
-						Some(SALICORNIA_MAT_FEATURE_START + (idx % SALICORNIA_MAT_FEATURE_COUNT))
+						Some(registry().feature_variant("salicornia_mat", idx))
 					} else if swale < 0.35 && savanna > 0.52 && roll < 50 {
-						Some(TUSSOCK_FEATURE_START + (idx % TUSSOCK_FEATURE_COUNT))
+						Some(registry().feature_variant("tussock", idx))
 					} else {
 						None
 					};
@@ -2658,7 +2654,7 @@ impl ProceduralWorld {
 					}
 				}
 			}
-		} else if (2..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&variant_index) {
+		} else if (registry().dualblob_range().start + 2..registry().bab_range().end).contains(&variant_index) {
 			let cell_size = self.params.mangrove_cell_size();
 			let min_dist = self.params.mangrove_min_dist.max(0.05);
 			let (uc, vc) = world_to_grid(cx, cz, cell_size, MANGROVE_GRID_ANGLE);
@@ -2678,11 +2674,11 @@ impl ProceduralWorld {
 				let kind_roll = ((hv >> 16) % 100) as u8;
 				let idx = (hv >> 32) as usize;
 				let variant = if py_glb < -0.04 && kind_roll < 42 {
-					MANGROVE_ISLET_FEATURE_START + (idx % MANGROVE_ISLET_FEATURE_COUNT)
+					registry().feature_variant("mangrove_islet", idx)
 				} else if kind_roll < 60 {
-					MANGROVE_FEATURE_START + (idx % MANGROVE_FEATURE_COUNT)
+					registry().feature_variant("mangrove", idx)
 				} else {
-					MANGROVE_BUSH_FEATURE_START + (idx % MANGROVE_BUSH_FEATURE_COUNT)
+					registry().feature_variant("mangrove_bush", idx)
 				};
 				let yaw = ((hv >> 40) as usize) % 6;
 				self.cells.push(HexCell { q, r, world_pos: [wx as f32, wy, wz as f32], variant_index: variant, yaw_index: yaw, caster_height: 1., decal_slice: 0 });
@@ -2691,7 +2687,7 @@ impl ProceduralWorld {
 
 		// Coastal shelf & underwater features (rocks, algae, fish schools, turtles)
 		if (self.params.acacia_density > 0. || self.params.mangrove_density_max > 0.)
-			&& (variant_index == WATER_VARIANT_INDEX || (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&variant_index))
+			&& (variant_index == registry().water_id() || (registry().dualblob_range().start + 2..registry().dualblob_range().end).contains(&variant_index))
 		{
 			let uw_cell_size = 1.05;
 			let uw_min_dist = 0.72;
@@ -2710,24 +2706,24 @@ impl ProceduralWorld {
 					continue;
 				}
 				let shelf = self.sample_coastal_shelf_factor(wx, wz);
-				let is_near_coast = variant_index != WATER_VARIANT_INDEX || self.water_shelf_ring(q, r) == 1;
+				let is_near_coast = variant_index != registry().water_id() || self.water_shelf_ring(q, r) == 1;
 				let hv = splitmix64(prio ^ 0x3C6E_F372_FE94_F82A);
 				let roll = ((hv >> 16) % 100) as u8;
 				let idx = (hv >> 32) as usize;
 				let variant = if is_near_coast && shelf > 0.52 && roll >= 16 && roll < 22 {
-					Some(UNDERWATER_ROCK_FEATURE_START + (idx % UNDERWATER_ROCK_FEATURE_COUNT))
+					Some(registry().feature_variant("underwater_rock", idx))
 				} else if is_near_coast && shelf > 0.44 && roll >= 32 && roll < 46 {
 					// Sargassum & Turbinaria olive-brown macroalgae clumps in sheltered shallow shelves
-					Some(ALGAE_FEATURE_START + (idx % 4))
+					Some(registry().feature_group("algae").0 + (idx % 4))
 				} else if is_near_coast && shelf > 0.30 && shelf < 0.88 && roll >= 46 && roll < 58 {
 					// Dwarf seagrass (Halodule / Halophila) tufts in 1-4m muddy-sand pockets
-					let seagrass_count = (ALGAE_FEATURE_COUNT - 4).max(1);
-					Some(ALGAE_FEATURE_START + 4 + (idx % seagrass_count))
+					let seagrass_count = (registry().feature_group("algae").1 - 4).max(1);
+					Some(registry().feature_group("algae").0 + 4 + (idx % seagrass_count))
 				} else if roll >= 58 && roll < 68 {
-					Some(FISH_SCHOOL_FEATURE_START + (idx % FISH_SCHOOL_FEATURE_COUNT))
+					Some(registry().feature_variant("fish_school", idx))
 				} else if shelf > 0.30 && shelf < 0.88 && roll >= 68 && roll < 78 {
 					// Green sea turtles preferentially grazing over seagrass meadow shelves
-					Some(SEA_TURTLE_FEATURE_START + (idx % SEA_TURTLE_FEATURE_COUNT))
+					Some(registry().feature_variant("sea_turtle", idx))
 				} else {
 					None
 				};
@@ -2834,15 +2830,15 @@ mod tests {
 		let mut world = ProceduralWorld::default();
 		world.extend_radius(15);
 
-		let terrain: HashMap<(i32, i32), usize> = world.cells().iter().filter(|c| c.variant_index < FEATURE_VARIANT_START).map(|c| ((c.q, c.r), c.variant_index)).collect();
+		let terrain: HashMap<(i32, i32), usize> = world.cells().iter().filter(|c| !registry().is_feature(c.variant_index)).map(|c| ((c.q, c.r), c.variant_index)).collect();
 
-		let acacias: Vec<&HexCell> = world.cells().iter().filter(|c| (ACACIA_FEATURE_START..ACACIA_FEATURE_START + ACACIA_FEATURE_COUNT).contains(&c.variant_index)).collect();
+		let acacias: Vec<&HexCell> = world.cells().iter().filter(|c| registry().in_feature_group(c.variant_index, "acacia")).collect();
 		assert!(!acacias.is_empty(), "expected acacia trees in procedural world");
 
 		let min_acacia_d2 = (world.params().acacia_min_dist as f32 - 1e-4).powi(2);
 		for (i, a) in acacias.iter().enumerate() {
 			let v = terrain[&(a.q, a.r)];
-			assert!(FULL_LAND_VARIANTS.contains(&v), "acacia on non-full-land hex ({}, {}) variant {}", a.q, a.r, v);
+			assert!(registry().is_full_land(v), "acacia on non-full-land hex ({}, {}) variant {}", a.q, a.r, v);
 			assert_eq!(world_to_nearest_hex(a.world_pos[0] as f64, a.world_pos[2] as f64), (a.q, a.r), "acacia world_pos does not map to owning hex ({}, {})", a.q, a.r);
 			for b in &acacias[i + 1..] {
 				let dx = a.world_pos[0] - b.world_pos[0];
@@ -2851,9 +2847,9 @@ mod tests {
 			}
 		}
 
-		let mangroves: Vec<&HexCell> = world.cells().iter().filter(|c| (MANGROVE_FEATURE_START..MANGROVE_FEATURE_START + MANGROVE_FEATURE_COUNT).contains(&c.variant_index)).collect();
+		let mangroves: Vec<&HexCell> = world.cells().iter().filter(|c| registry().in_feature_group(c.variant_index, "mangrove")).collect();
 		assert!(!mangroves.is_empty(), "expected mangrove trees in procedural world");
-		let bab_has = |v: usize, st: u8| (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&v) && CANONICAL_BAB_SPECS[v - 71].1.iter().any(|&x| x == st);
+		let bab_has = |v: usize, st: u8| registry().is_bab(v) && registry().bab_spec_by_id(v).1.iter().any(|&x| x == st);
 		let mouth_mangroves = mangroves.iter().filter(|c| bab_has(terrain[&(c.q, c.r)], 4) && bab_has(terrain[&(c.q, c.r)], 5)).count();
 		assert!(mouth_mangroves > 0, "expected mangrove features on river-mouth mud banks (mouth={mouth_mangroves}, total={})", mangroves.len());
 		let river_mangroves = mangroves.iter().filter(|c| bab_has(terrain[&(c.q, c.r)], 4) && !bab_has(terrain[&(c.q, c.r)], 5)).count();
@@ -2864,7 +2860,7 @@ mod tests {
 		let min_mangrove_d2 = (world.params().mangrove_min_dist as f32 - 1e-4).powi(2);
 		for (i, a) in mangroves.iter().enumerate() {
 			let v = terrain[&(a.q, a.r)];
-			assert!((2..=70).contains(&v) || (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&v), "mangrove on non-shoreline hex ({}, {}) variant {}", a.q, a.r, v);
+			assert!((registry().dualblob_range().start + 2..registry().dualblob_range().end).contains(&v) || registry().is_bab(v), "mangrove on non-shoreline hex ({}, {}) variant {}", a.q, a.r, v);
 			assert_eq!(world_to_nearest_hex(a.world_pos[0] as f64, a.world_pos[2] as f64), (a.q, a.r), "mangrove world_pos does not map to owning hex ({}, {})", a.q, a.r);
 			for b in &mangroves[i + 1..] {
 				let dx = a.world_pos[0] - b.world_pos[0];
@@ -2899,11 +2895,11 @@ mod tests {
 		b.extend_for_view(800., 600., 64., sin_p, 0.35, [0., 0.]);
 		b.extend_radius(12);
 
-		let trees_a: Vec<([i32; 2], usize, usize, [u32; 3])> = a.cells().iter().filter(|c| c.variant_index >= FEATURE_VARIANT_START).map(|c| ([c.q, c.r], c.variant_index, c.yaw_index, c.world_pos.map(f32::to_bits))).collect();
+		let trees_a: Vec<([i32; 2], usize, usize, [u32; 3])> = a.cells().iter().filter(|c| registry().is_feature(c.variant_index)).map(|c| ([c.q, c.r], c.variant_index, c.yaw_index, c.world_pos.map(f32::to_bits))).collect();
 		let trees_b: Vec<([i32; 2], usize, usize, [u32; 3])> = b
 			.cells()
 			.iter()
-			.filter(|c| c.variant_index >= FEATURE_VARIANT_START && c.q.abs().max(c.r.abs()).max((c.q + c.r).abs()) <= 12)
+			.filter(|c| registry().is_feature(c.variant_index) && c.q.abs().max(c.r.abs()).max((c.q + c.r).abs()) <= 12)
 			.map(|c| ([c.q, c.r], c.variant_index, c.yaw_index, c.world_pos.map(f32::to_bits)))
 			.collect();
 		assert_eq!(trees_a.len(), trees_b.len());
@@ -2918,7 +2914,7 @@ mod tests {
 		assert_eq!(params.seed, DEFAULT_SEED);
 		let mut world = ProceduralWorld::with_params(params);
 		world.extend_radius(8);
-		assert!(world.cells().iter().all(|c| c.variant_index < FEATURE_VARIANT_START), "expected zero trees when densities are 0.0");
+		assert!(world.cells().iter().all(|c| !registry().is_feature(c.variant_index)), "expected zero trees when densities are 0.0");
 	}
 
 	#[test]
@@ -2948,7 +2944,7 @@ mod tests {
 		let mangrove_positions: Vec<(f32, f32)> = world
 			.cells()
 			.iter()
-			.filter(|c| (MANGROVE_FEATURE_START..MANGROVE_FEATURE_START + MANGROVE_FEATURE_COUNT).contains(&c.variant_index))
+			.filter(|c| registry().in_feature_group(c.variant_index, "mangrove"))
 			.map(|c| (c.world_pos[0], c.world_pos[2]))
 			.collect();
 		assert!(!mangrove_positions.is_empty(), "expected mangrove trees in procedural world");
@@ -2971,7 +2967,7 @@ mod tests {
 		let mut ground_cover_ys = Vec::new();
 		for i in 0..world.cells().len() {
 			let cell = world.cells()[i].clone();
-			if (TUSSOCK_FEATURE_START..ALGAE_FEATURE_START).contains(&cell.variant_index) {
+			if (registry().feature_group("tussock").0..registry().feature_group("algae").0).contains(&cell.variant_index) {
 				let local_wy = cell.world_pos[1] - (world.relief_level(cell.q, cell.r) as f32) * crate::SLOPE_STEP_H_WORLD;
 				assert!(local_wy >= min_expected && local_wy <= max_expected, "ground-cover feature local Y {local_wy} outside full-land undulation bounds [{min_expected}, {max_expected}]");
 				ground_cover_ys.push(local_wy);
@@ -2993,7 +2989,7 @@ mod tests {
 
 		// Extend any river edges that cross the radius-30 boundary so full networks are present.
 		loop {
-			let cells_snapshot: Vec<HexCell> = world.cells().iter().filter(|c| c.variant_index < FEATURE_VARIANT_START).cloned().collect();
+			let cells_snapshot: Vec<HexCell> = world.cells().iter().filter(|c| !registry().is_feature(c.variant_index)).cloned().collect();
 			let by_coord: HashMap<(i32, i32), HexCell> = cells_snapshot.iter().map(|c| ((c.q, c.r), c.clone())).collect();
 			let mut missing = Vec::new();
 			for cell in &cells_snapshot {
@@ -3019,10 +3015,10 @@ mod tests {
 
 		assert_eq!(validate_connectivity(world.cells()), Ok(()));
 
-		let is_inland_river = |v: usize| (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && !tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
-		let is_mouth = |v: usize| (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
+		let is_inland_river = |v: usize| registry().is_bab(v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && !tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
+		let is_mouth = |v: usize| registry().is_bab(v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
 
-		let terrain: HashMap<(i32, i32), HexCell> = world.cells().iter().filter(|c| c.variant_index < FEATURE_VARIANT_START).map(|c| ((c.q, c.r), c.clone())).collect();
+		let terrain: HashMap<(i32, i32), HexCell> = world.cells().iter().filter(|c| !registry().is_feature(c.variant_index)).map(|c| ((c.q, c.r), c.clone())).collect();
 
 		let river_coords: Vec<(i32, i32)> = terrain.iter().filter(|(_, c)| is_inland_river(c.variant_index) || is_mouth(c.variant_index)).map(|(&coord, _)| coord).collect();
 
@@ -3080,7 +3076,7 @@ mod tests {
 		let mut world = ProceduralWorld::with_params(params);
 		world.extend_radius(15);
 
-		let has_any_river = world.cells().iter().any(|c| c.variant_index < FEATURE_VARIANT_START && (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&c.variant_index));
+		let has_any_river = world.cells().iter().any(|c| !registry().is_feature(c.variant_index) && registry().is_bab(c.variant_index));
 		assert!(!has_any_river, "expected no rivers when there is no ocean");
 	}
 
@@ -3094,9 +3090,9 @@ mod tests {
 			let mut world = ProceduralWorld::with_params(params);
 			world.extend_radius(30);
 
-			let is_inland_river = |v: usize| (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && !tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
-			let is_mouth = |v: usize| (BAB_VARIANT_START..BAB_VARIANT_START + BAB_VARIANT_COUNT).contains(&v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
-			let terrain: HashMap<(i32, i32), HexCell> = world.cells().iter().filter(|c| c.variant_index < FEATURE_VARIANT_START).map(|c| ((c.q, c.r), c.clone())).collect();
+			let is_inland_river = |v: usize| registry().is_bab(v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && !tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
+			let is_mouth = |v: usize| registry().is_bab(v) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::River) && tile_connectivity(v, 0).edges.iter().any(|e| *e == EdgeKind::Water);
+			let terrain: HashMap<(i32, i32), HexCell> = world.cells().iter().filter(|c| !registry().is_feature(c.variant_index)).map(|c| ((c.q, c.r), c.clone())).collect();
 
 			for (&coord, cell) in &terrain {
 				if !is_mouth(cell.variant_index) {
@@ -3153,10 +3149,10 @@ mod tests {
 		let mut world = ProceduralWorld::default();
 		world.extend_radius(20);
 
-		let has_tallgrass = world.cells().iter().any(|c| c.variant_index == FULL_LAND_VARIANTS[3]);
-		let has_palm = world.cells().iter().any(|c| (PALM_FEATURE_START..PALM_FEATURE_START + PALM_FEATURE_COUNT).contains(&c.variant_index));
-		let has_fever = world.cells().iter().any(|c| (FEVER_TREE_FEATURE_START..FEVER_TREE_FEATURE_START + FEVER_TREE_FEATURE_COUNT).contains(&c.variant_index));
-		let has_baobab = world.cells().iter().any(|c| (BAOBAB_FEATURE_START..BAOBAB_FEATURE_START + BAOBAB_FEATURE_COUNT).contains(&c.variant_index));
+		let has_tallgrass = world.cells().iter().any(|c| c.variant_index == registry().full_land_ids()[3]);
+		let has_palm = world.cells().iter().any(|c| registry().in_feature_group(c.variant_index, "palm"));
+		let has_fever = world.cells().iter().any(|c| registry().in_feature_group(c.variant_index, "fever_tree"));
+		let has_baobab = world.cells().iter().any(|c| registry().in_feature_group(c.variant_index, "baobab"));
 
 		assert!(has_tallgrass, "expected db_02c_full_land_tallgrass to be distributed");
 		assert!(has_palm, "expected coastal_palm features to be distributed");

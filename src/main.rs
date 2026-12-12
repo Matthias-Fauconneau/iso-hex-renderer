@@ -8,7 +8,6 @@ use iso_hex_renderer::{
 	app::{self, App},
 	cli::CliConfig,
 	headless::run_headless,
-	renderer,
 	world::{
 		DEFAULT_WORLD_PARAMS_PATH, DEFAULT_WORLD_RADIUS, ProceduralParams, ProceduralWorld, build_river_grid, export_world_map, generate_mangrove_mud_decal_rgba, generate_seagrass_decal_rgba, generate_swale_decal_rgba, generate_turf_algae_decal_rgba, print_used_tiles,
 	},
@@ -16,7 +15,7 @@ use iso_hex_renderer::{
 
 /// First GLB's stored align offset (GLB units), mirroring HexRenderer.
 fn read_align_y_offset() -> f32 {
-	let first = renderer::TILE_VARIANT_DIRS.first().copied().unwrap_or("water_00_open");
+	let first = iso_hex_renderer::world::catalogue::registry().names().first().copied().unwrap_or("water_00_open");
 	let path = Path::new("assets/3d").join(format!("{first}.glb"));
 	let Ok(bytes) = std::fs::read(&path) else { return 0.52 };
 	if bytes.len() < 20 || &bytes[0..4] != b"glTF" {

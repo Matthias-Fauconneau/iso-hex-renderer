@@ -379,7 +379,7 @@ pub struct ResolvedTileTextures {
 	pub meta: TileMeta,
 }
 
-pub use iso_hex_world::catalogue::*;
+pub use iso_hex_world::catalogue::{GLB_TO_WORLD_SCALE, registry};
 
 
 struct ScatterBuffers {
@@ -843,13 +843,13 @@ impl HexRenderer {
 		let dummy_decal = GroundDecal { center_xz: [0., 0.], inv_half_extents: [1., 1.], rot_sin_cos: [0., 1.], tex_id: 0, opacity: 0. };
 		let decal_buf = from_iter(context, BufferUsage::STORAGE_BUFFER, [dummy_decal])?;
 		let decal_index_buf = from_iter(context, BufferUsage::STORAGE_BUFFER, [0u32])?;
-		let mut variants = Vec::with_capacity(TILE_VARIANT_DIRS.len());
+		let mut variants = Vec::with_capacity(registry().len());
 		let mut pitch = None;
 		let mut sun_elev: Option<f32> = None;
 		let mut debug_sun_elev: Option<f32> = None;
-		let mut height_scales = Vec::with_capacity(TILE_VARIANT_DIRS.len());
+		let mut height_scales = Vec::with_capacity(registry().len());
 
-		for dir_name in TILE_VARIANT_DIRS {
+		for dir_name in registry().names() {
 			let asset_dir = asset_root.join(dir_name);
 			variants.push(LazyTileVariant::default());
 
@@ -864,7 +864,7 @@ impl HexRenderer {
 			match read_meta_f32(&elev_path)? {
 				Some(elev_deg) => {
 					let elev_rad = elev_deg.to_radians();
-					if dir_name == "debug_tile" {
+					if *dir_name == "debug_tile" {
 						debug_sun_elev = Some(elev_rad);
 					} else if let Some(expected) = sun_elev {
 						assert!((elev_rad - expected).abs() < 1e-4, "Mismatched sun_elev in {}: {} vs {}", elev_path.display(), elev_rad.to_degrees(), expected.to_degrees());
@@ -916,7 +916,8 @@ impl HexRenderer {
 
 		let glb_3d_dir = asset_root.parent().unwrap_or(asset_root).join("3d");
 		let mut align_y_offset = None;
-		let water_planes = TILE_VARIANT_DIRS
+		let water_planes = registry()
+			.names()
 			.iter()
 			.map(|name| {
 				let json = read_glb_json(&glb_3d_dir.join(format!("{name}.glb")))?;
@@ -1000,7 +1001,7 @@ impl HexRenderer {
 			self.slot_tracker.touch(caster_tex_id);
 			return Ok((caster_tex_id, meta));
 		}
-		let asset_dir = self.asset_root.join(TILE_VARIANT_DIRS[variant_idx]);
+		let asset_dir = self.asset_root.join(registry().name(variant_idx));
 		let sun_meta = match self.variants[variant_idx].sun_metas[sun_rel] {
 			Some(meta) => meta,
 			None => {
@@ -1037,7 +1038,7 @@ impl HexRenderer {
 			return meta;
 		}
 		let yaw = yaw_idx * 60;
-		let meta = load_tile_meta_or_default(&self.asset_root.join(TILE_VARIANT_DIRS[variant_idx]).join(format!("{yaw}_meta.json")));
+		let meta = load_tile_meta_or_default(&self.asset_root.join(registry().name(variant_idx)).join(format!("{yaw}_meta.json")));
 		yaw_state.meta = Some(meta);
 		meta
 	}
@@ -1050,7 +1051,7 @@ impl HexRenderer {
 		}
 		let meta = self.ensure_yaw_meta(variant_idx, yaw_idx);
 		let yaw = yaw_idx * 60;
-		let asset_dir = self.asset_root.join(TILE_VARIANT_DIRS[variant_idx]);
+		let asset_dir = self.asset_root.join(registry().name(variant_idx));
 		let albedo_id = if let Some(id) = self.variants[variant_idx].yaws[yaw_idx].albedo_id {
 			self.slot_tracker.touch(id);
 			id
@@ -1089,7 +1090,7 @@ impl HexRenderer {
 		}
 		let proj = self.ensure_proj_textures(context, commands, variant_idx, yaw_idx)?;
 		let yaw = yaw_idx * 60;
-		let asset_dir = self.asset_root.join(TILE_VARIANT_DIRS[variant_idx]);
+		let asset_dir = self.asset_root.join(registry().name(variant_idx));
 		let normal_id = if let Some(id) = self.variants[variant_idx].yaws[yaw_idx].normal_id {
 			self.slot_tracker.touch(id);
 			id

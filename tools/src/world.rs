@@ -58,7 +58,7 @@ pub fn validate(args: ValidateWorldArgs, repo_root: &Path) -> Result<(), String>
 	let mut world = load_world(&args.world, repo_root)?;
 	let layout = world.params().layout;
 	let seed = world.params().seed;
-	let feature_cells = world.cells().iter().filter(|c| c.variant_index >= iso_hex_world::catalogue::FEATURE_VARIANT_START).count();
+	let feature_cells = world.cells().iter().filter(|c| iso_hex_world::catalogue::registry().is_feature(c.variant_index)).count();
 	let cells = world.world_map_data();
 
 	let mut fallbacks = Vec::new();
@@ -83,7 +83,7 @@ pub fn validate(args: ValidateWorldArgs, repo_root: &Path) -> Result<(), String>
 		"Classification: land {} | water {} | estuary {} | mouth {} | river {} | mudzone {} | sabkha {}",
 		class_counts[0], class_counts[1], class_counts[2], class_counts[3], class_counts[4], class_counts[5], class_counts[6]
 	);
-	println!("Variants used: {} of {}", variants.len(), iso_hex_world::catalogue::TILE_VARIANT_DIRS.len());
+	println!("Variants used: {} of {}", variants.len(), iso_hex_world::catalogue::registry().len());
 
 	let connectivity = validate_connectivity(world.cells());
 	match &connectivity {
@@ -140,8 +140,9 @@ pub fn bab_coverage(args: BabCoverageArgs, repo_root: &Path) -> Result<(), Strin
 	let mut world = load_world(&args.world, repo_root)?;
 	let cells = world.world_map_data();
 	let by_hex: std::collections::HashMap<(i32, i32), &iso_hex_world::WorldMapCell> = cells.iter().map(|c| ((c.q, c.r), c)).collect();
-	let bab_start = iso_hex_world::catalogue::BAB_VARIANT_START;
-	let bab_end = bab_start + iso_hex_world::catalogue::BAB_VARIANT_COUNT;
+	let reg = iso_hex_world::catalogue::registry();
+	let bab_start = reg.bab_range().start;
+	let bab_end = reg.bab_range().end;
 
 	let mut used_variants = std::collections::HashSet::new();
 	for cell in &cells {
@@ -191,7 +192,7 @@ pub fn bab_coverage(args: BabCoverageArgs, repo_root: &Path) -> Result<(), Strin
 		// the seaward edge (differs from derived on fallback hexes).
 		let placed_seaward_state = by_hex.get(&hex).and_then(|c| {
 			if (bab_start..bab_end).contains(&c.variant_index) {
-				let canon = iso_hex_world::CANONICAL_BAB_SPECS[c.variant_index - bab_start].1;
+				let canon = reg.bab_spec_by_id(c.variant_index).1;
 				Some(iso_hex_world::bab_rotate_states(canon, c.yaw_index)[sd])
 			} else {
 				None
@@ -204,7 +205,7 @@ pub fn bab_coverage(args: BabCoverageArgs, repo_root: &Path) -> Result<(), Strin
 			(Some(1), Some(s)) => (false, format!("placed seaward edge state {s} is not channel(4)/sea(5)")),
 			(Some(1), None) => (false, "mouth hex did not resolve to a bab archetype".to_string()),
 			(Some(class), _) => {
-				let variant = by_hex.get(&beyond).map_or("?".to_string(), |c| format!("{} yaw {}", iso_hex_world::catalogue::TILE_VARIANT_DIRS[c.variant_index], c.yaw_index));
+				let variant = by_hex.get(&beyond).map_or("?".to_string(), |c| format!("{} yaw {}", reg.name(c.variant_index), c.yaw_index));
 				(false, format!("hex beyond mouth is classification {class} ({variant}), not open water"))
 			},
 		};
@@ -275,7 +276,7 @@ pub fn bab_coverage(args: BabCoverageArgs, repo_root: &Path) -> Result<(), Strin
 	println!("World params: {} (layout {:?}, radius {})", resolve_params_path(&args.world, repo_root).display(), world.params().layout, args.world.radius);
 	println!("Bab archetypes used: {} of {} ({} unused)", used_variants.len(), bab_end - bab_start, unused_variants.len());
 	if !unused_variants.is_empty() {
-		let names: Vec<&str> = unused_variants.iter().map(|&v| iso_hex_world::catalogue::TILE_VARIANT_DIRS[v]).collect();
+		let names: Vec<&str> = unused_variants.iter().map(|&v| reg.name(v)).collect();
 		println!("  unused: {}", names.join(", "));
 	}
 	println!("Bab hexes attempted: {} ({} fallback placements)", world.bab_derived_states().len(), fallback_hexes.len());

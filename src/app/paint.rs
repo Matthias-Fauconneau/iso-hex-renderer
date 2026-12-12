@@ -6,7 +6,7 @@ use super::{App, REF_HEIGHT, REF_TILE_PX, rotate_iso};
 use crate::{
 	modes::{ImpostorShadingMode, RendererMode, Shadow3dMode},
 	renderer::{
-		FEATURE_VARIANT_START, HexRenderer, HexTileInstance, HexTileUniforms, ScatterTile, ScatterUniforms, ShadowUniforms, WaterPlaneInstance, WaterPlaneUniforms, build_caster_shadow_uv,
+		HexRenderer, HexTileInstance, HexTileUniforms, ScatterTile, ScatterUniforms, ShadowUniforms, WaterPlaneInstance, WaterPlaneUniforms, build_caster_shadow_uv,
 		decals::build_terrain_decals,
 		mesh3d::{GLB_TO_WORLD_SCALE, Mesh3dRenderer, Mesh3dUniforms, build_iso_ortho_view_proj, build_sun_shadow_view_proj},
 	},
@@ -534,7 +534,7 @@ impl App {
 				height_tex_id: tex.height_id,
 				shadow_tex_id: tex.shadow_id,
 				biome_mask_tex_id: tex.biome_mask_id,
-				decal_slice: cell.decal_slice | if cell.variant_index >= FEATURE_VARIANT_START { 0x8000_0000 } else { 0 },
+				decal_slice: cell.decal_slice | if crate::world::catalogue::registry().is_feature(cell.variant_index) { 0x8000_0000 } else { 0 },
 				height_scale: self.renderer.height_scale_for(cell.variant_index),
 				tint_origin: [cell.world_pos[0], cell.world_pos[2]],
 			});
@@ -577,8 +577,8 @@ fn sorted_view_cells(cells: &[HexCell], sin_v: f32, cos_v: f32) -> Vec<(f32, f32
 		.collect();
 	// Painter's order in view space: terrain tiles first, then feature overlays, top-to-bottom (-wz is North/up).
 	view_cells.sort_by(|a, b| {
-		let a_feat = a.2.variant_index >= FEATURE_VARIANT_START;
-		let b_feat = b.2.variant_index >= FEATURE_VARIANT_START;
+		let a_feat = crate::world::catalogue::registry().is_feature(a.2.variant_index);
+		let b_feat = crate::world::catalogue::registry().is_feature(b.2.variant_index);
 		a_feat.cmp(&b_feat).then_with(|| a.1.total_cmp(&b.1)).then_with(|| a.0.total_cmp(&b.0))
 	});
 	view_cells

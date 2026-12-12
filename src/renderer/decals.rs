@@ -3,7 +3,7 @@
 
 use vulkano::buffer::BufferContents;
 
-use iso_hex_world::{CANONICAL_DUAL_BLOB_SPECS, HexCell, ProceduralWorld, catalogue::{FULL_LAND_VARIANTS, MANGROVE_ISLET_FEATURE_COUNT, MANGROVE_ISLET_FEATURE_START, UNDERWATER_ROCK_FEATURE_COUNT, UNDERWATER_ROCK_FEATURE_START, WATER_VARIANT_INDEX}, hash_2d};
+use iso_hex_world::{HexCell, ProceduralWorld, catalogue::registry, hash_2d};
 
 /// Conservative world-space outer radius of a unit hex tile (circumradius = 1.0).
 const HEX_CULL_RADIUS: f32 = 1.05;
@@ -47,15 +47,14 @@ pub fn build_terrain_decals(
 
 	let mut decals = Vec::new();
 	let mut radii = Vec::new();
-	let rock_end = UNDERWATER_ROCK_FEATURE_START + UNDERWATER_ROCK_FEATURE_COUNT;
-	let islet_end = MANGROVE_ISLET_FEATURE_START + MANGROVE_ISLET_FEATURE_COUNT;
+	let reg = registry();
 
 	for cell in cells {
-		let is_coast = (2..CANONICAL_DUAL_BLOB_SPECS.len()).contains(&cell.variant_index) && !FULL_LAND_VARIANTS.contains(&cell.variant_index);
-		let is_rock = (UNDERWATER_ROCK_FEATURE_START..rock_end).contains(&cell.variant_index);
-		let is_islet = (MANGROVE_ISLET_FEATURE_START..islet_end).contains(&cell.variant_index);
+		let is_coast = (reg.dualblob_range().start + 2..reg.dualblob_range().end).contains(&cell.variant_index) && !reg.is_full_land(cell.variant_index);
+		let is_rock = reg.in_feature_group(cell.variant_index, "underwater_rock");
+		let is_islet = reg.in_feature_group(cell.variant_index, "mangrove_islet");
 
-		if !swale_tex_ids.is_empty() && FULL_LAND_VARIANTS.contains(&cell.variant_index) {
+		if !swale_tex_ids.is_empty() && reg.is_full_land(cell.variant_index) {
 			let swale = world.sample_swale_factor(cell.world_pos[0] as f64, cell.world_pos[2] as f64);
 			if swale > 0.45 {
 				let h = hash_2d(cell.q, cell.r, seed ^ 0x5A1E_0001);
@@ -110,7 +109,7 @@ pub fn build_terrain_decals(
 			}
 		}
 
-		if (!mud_tex_ids.is_empty() || !seagrass_tex_ids.is_empty()) && (cell.variant_index == WATER_VARIANT_INDEX || is_coast) {
+		if (!mud_tex_ids.is_empty() || !seagrass_tex_ids.is_empty()) && (reg.is_water(cell.variant_index) || is_coast) {
 			let shelf = world.sample_coastal_shelf_factor(cell.world_pos[0] as f64, cell.world_pos[2] as f64);
 			if shelf > 0.28 {
 				let h = hash_2d(cell.q, cell.r, seed ^ 0xBEEF_0001);

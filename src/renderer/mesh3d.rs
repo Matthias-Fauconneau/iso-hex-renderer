@@ -24,7 +24,7 @@ use vulkano::{
 };
 
 use super::decals::GroundDecal;
-use super::{BACKGROUND_CLEAR, MAX_SHADOW_MAP_SIZE, MIN_SHADOW_MAP_SIZE, TILE_VARIANT_DIRS, snap_shadow_bounds};
+use super::{BACKGROUND_CLEAR, MAX_SHADOW_MAP_SIZE, MIN_SHADOW_MAP_SIZE, registry, snap_shadow_bounds};
 
 shader!(mesh3d);
 /// `.glb` tiles have center-to-side = 6.0 (width = 12.0), while world hex width is sqrt(3).
@@ -662,7 +662,7 @@ impl Mesh3dRenderer {
 		})?;
 
 		let glb_root = asset_root.join(subdir);
-		let variants = (0..TILE_VARIANT_DIRS.len()).map(|_| None).collect();
+		let variants = (0..registry().len()).map(|_| None).collect();
 
 		Ok(Self {
 			shadow_cull_none,
@@ -739,7 +739,7 @@ impl Mesh3dRenderer {
 			return Ok(());
 		}
 		for variant_idx in needed {
-			let name = TILE_VARIANT_DIRS[variant_idx];
+			let name = registry().name(variant_idx);
 			let glb_path = self.glb_root.join(format!("{name}.glb"));
 			let variant = load_glb_variant(context, commands, &glb_path, &self.white_view, &mut self.merged_vertices, &mut self.merged_indices, &mut self.materials, &mut self.base_textures)?;
 			self.variants[variant_idx] = Some(variant);
@@ -773,7 +773,7 @@ impl Mesh3dRenderer {
 				proj_height_ids: cell.proj_height_ids,
 				proj_shadow_ids: cell.proj_shadow_ids,
 				inst_height_scale: cell.height_scale,
-				decal_slice: cell.decal_slice | if cell.variant_index >= super::FEATURE_VARIANT_START { 0x8000_0000 } else { 0 },
+				decal_slice: cell.decal_slice | if super::registry().is_feature(cell.variant_index) { 0x8000_0000 } else { 0 },
 			}));
 			total += 1;
 		}
