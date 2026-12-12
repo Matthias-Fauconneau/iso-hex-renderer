@@ -199,7 +199,11 @@ fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight:
     // World-space mud channel (B): tint follows river-network distance,
     // independent of tile edges; gated by biome_weight like the savanna mix.
     let mud_w = mud_t * clamp(biome_weight * 2.5, 0.0, 1.0);
-    return mix(shaded_rgb, vec3<f32>(0.085, 0.072, 0.058), mud_w);
+    var rgb = mix(shaded_rgb, vec3<f32>(0.085, 0.072, 0.058), mud_w);
+    let sand_t = textureSampleLevel(textures[u.biome_map_tex_id], linear_sampler, biome_uv, 0.0).a;
+    let sand_w = sand_t * clamp(biome_weight * 2.5, 0.0, 1.0) * 0.85;
+    rgb = mix(rgb, vec3<f32>(0.52, 0.48, 0.38), sand_w);
+    return rgb;
 }
 
 fn shade_projected_texel(p: ProjectedTexel) -> vec3<f32> {

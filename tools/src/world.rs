@@ -142,11 +142,13 @@ pub fn dump_biome(args: DumpBiomeArgs, repo_root: &Path) -> Result<(), String> {
 	let mut savanna = image::GrayImage::new(args.size, args.size);
 	let mut shelf = image::GrayImage::new(args.size, args.size);
 	let mut mud = image::GrayImage::new(args.size, args.size);
+	let mut sand = image::GrayImage::new(args.size, args.size);
 	let mut preview = image::RgbImage::new(args.size, args.size);
-	let mut sums = [0u64; 3];
+	let mut sums = [0u64; 4];
 	let mut shelf_cov = 0usize;
 	let mut underwater = 0usize;
 	let mut mud_cov = 0usize;
+	let mut sand_cov = 0usize;
 	let span_x = 1.0 / f64::from(uv[0]);
 	let span_z = 1.0 / f64::from(uv[1]);
 	let min_x = -f64::from(uv[2]) / f64::from(uv[0]);
@@ -154,11 +156,12 @@ pub fn dump_biome(args: DumpBiomeArgs, repo_root: &Path) -> Result<(), String> {
 	for py in 0..size {
 		for px in 0..size {
 			let i = (py * size + px) * 4;
-			let (r, g, b) = (data[i], data[i + 1], data[i + 2]);
-			rgba.put_pixel(px as u32, py as u32, image::Rgba([r, g, b, 255]));
+			let (r, g, b, a) = (data[i], data[i + 1], data[i + 2], data[i + 3]);
+			rgba.put_pixel(px as u32, py as u32, image::Rgba([r, g, b, a]));
 			savanna.put_pixel(px as u32, py as u32, image::Luma([r]));
 			shelf.put_pixel(px as u32, py as u32, image::Luma([g]));
 			mud.put_pixel(px as u32, py as u32, image::Luma([b]));
+			sand.put_pixel(px as u32, py as u32, image::Luma([a]));
 			// Legible false-colour: savanna olive, shelf cyan, mud amber.
 			let shade = |a: u8, b: u8| ((u16::from(a) * u16::from(b)) / 255) as u8;
 			let (sav, shf, md) = (shade(r, 150), shade(g, 90), shade(b, 110));
@@ -170,6 +173,7 @@ pub fn dump_biome(args: DumpBiomeArgs, repo_root: &Path) -> Result<(), String> {
 			sums[0] += u64::from(r);
 			sums[1] += u64::from(g);
 			sums[2] += u64::from(b);
+			sums[3] += u64::from(a);
 			let x = min_x + (px as f64 + 0.5) / size as f64 * span_x;
 			let z = min_z + (py as f64 + 0.5) / size as f64 * span_z;
 			if world.sample_water_field(x, z).0 < threshold {
@@ -180,6 +184,9 @@ pub fn dump_biome(args: DumpBiomeArgs, repo_root: &Path) -> Result<(), String> {
 			}
 			if b > 96 {
 				mud_cov += 1;
+			}
+			if a > 96 {
+				sand_cov += 1;
 			}
 		}
 	}
@@ -192,6 +199,7 @@ pub fn dump_biome(args: DumpBiomeArgs, repo_root: &Path) -> Result<(), String> {
 	savanna.save(args.out_dir.join("savanna.png")).map_err(|e| e.to_string())?;
 	shelf.save(args.out_dir.join("shelf.png")).map_err(|e| e.to_string())?;
 	mud.save(args.out_dir.join("mud.png")).map_err(|e| e.to_string())?;
+	sand.save(args.out_dir.join("sand.png")).map_err(|e| e.to_string())?;
 	preview.save(args.out_dir.join("biome_preview.png")).map_err(|e| e.to_string())?;
 
 	let total = (size * size) as f64;
@@ -200,13 +208,15 @@ pub fn dump_biome(args: DumpBiomeArgs, repo_root: &Path) -> Result<(), String> {
 	println!("  world bounds x [{min_x:.2}, {:.2}] z [{min_z:.2}, {:.2}]", min_x + span_x, min_z + span_z);
 	println!("  world_to_biome_uv {uv:?}");
 	println!(
-		"  channels: savanna mean {:.3}; shelf {:.1}% of underwater pixels > 0.375 (mean {:.3}); mud mean {:.3} ({:.1}% > 0.375)",
+		"  channels: savanna mean {:.3}; shelf {:.1}% of underwater pixels > 0.375 (mean {:.3}); mud mean {:.3} ({:.1}% > 0.375); sand mean {:.3} ({:.1}% > 0.375)",
 		mean(0) / 255.0,
 		100.0 * shelf_cov as f64 / underwater.max(1) as f64,
 		mean(1) / 255.0,
 		mean(2) / 255.0,
-		100.0 * mud_cov as f64 / total
+		100.0 * mud_cov as f64 / total,
+		mean(3) / 255.0,
+		100.0 * sand_cov as f64 / total
 	);
-	println!("  wrote biome_rgba.png, savanna.png, shelf.png, mud.png, biome_preview.png to {}", args.out_dir.display());
+	println!("  wrote biome_rgba.png, savanna.png, shelf.png, mud.png, sand.png, biome_preview.png to {}", args.out_dir.display());
 	Ok(())
 }

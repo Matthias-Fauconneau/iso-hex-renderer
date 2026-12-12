@@ -1072,10 +1072,11 @@ impl ProceduralWorld {
 					};
 					let shelf = world.zip(field).map_or(0., |(w, field)| w.coastal_shelf_factor_from_field(x, z, field));
 					let mud = world.zip(field).map_or(0., |(w, field)| w.mud_factor_from_field(x, z, field));
+					let sand = world.zip(field).map_or(0., |(w, field)| w.sand_factor_from_field(x, z, field));
 					texel[0] = (t * 255. + 0.5).clamp(0., 255.) as u8;
 					texel[1] = (shelf * 255. + 0.5).clamp(0., 255.) as u8;
 					texel[2] = (mud * 255. + 0.5).clamp(0., 255.) as u8;
-					texel[3] = 255;
+					texel[3] = (sand * 255. + 0.5).clamp(0., 255.) as u8;
 				}
 			});
 		(data, world_to_biome_uv)
@@ -1125,7 +1126,8 @@ impl ProceduralWorld {
 				let t = self.biome_savanna_factor_from_field(x, z, field);
 				let shelf = self.coastal_shelf_factor_from_field(x, z, field);
 				let mud = self.mud_factor_from_field(x, z, field);
-				((ix, iz), [(t * 255. + 0.5).clamp(0., 255.) as u8, (shelf * 255. + 0.5).clamp(0., 255.) as u8, (mud * 255. + 0.5).clamp(0., 255.) as u8, 255])
+				let sand = self.sand_factor_from_field(x, z, field);
+				((ix, iz), [(t * 255. + 0.5).clamp(0., 255.) as u8, (shelf * 255. + 0.5).clamp(0., 255.) as u8, (mud * 255. + 0.5).clamp(0., 255.) as u8, (sand * 255. + 0.5).clamp(0., 255.) as u8])
 			})
 			.collect();
 		for (key, value) in computed {
@@ -1166,6 +1168,19 @@ impl ProceduralWorld {
 	/// contours follow terrain/network geometry, not tile boundaries.
 	/// Salt/mud *geometry* still comes from the tiles; this channel
 	/// only tints.
+	/// Shoreline sand mask in `[0, 1]`: elevation band just above the water
+	/// threshold (beaches, sand bars), patchily broken by noise so the
+	/// apron does not read as a flat contour line. Stored in the biome
+	/// map alpha channel (previously constant 255); terrain shaders mix
+	/// toward pale sand where it is high, gated by biome_weight like mud.
+	fn sand_factor_from_field(&self, x: f64, z: f64, field: (f64, f64)) -> f32 {
+		let thr = self.params.water_elev_threshold;
+		let elev = field.0;
+		let band = smoothstep_f64(thr - 0.04, thr + 0.10, elev) * (1. - smoothstep_f64(thr + 0.22, thr + 0.55, elev));
+		let n = (fbm2(x * 0.33 + 3.3, z * 0.33 - 8.8, self.params.seed ^ 0x5A1D, 2) * 0.5 + 0.5).clamp(0., 1.);
+		(band * (0.55 + 0.45 * n)).clamp(0., 1.) as f32
+	}
+
 	fn mud_factor_from_field(&self, x: f64, z: f64, field: (f64, f64)) -> f32 {
 		if self.mud_segments.is_empty() {
 			return 0.;
