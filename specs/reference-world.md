@@ -31,7 +31,9 @@ offshore instead of ending in rectangles.
 ## Benchmark render
 
 ```fish
-./target/release/iso-hex-renderer --world-params worlds/reference.json -r 1920x1080 --yaw 180 --zoom 0.65 --pan=-590,-836 -o /tmp/ref.png
+./target/release/iso-hex-renderer --world-params worlds/reference.json -r 1920x1080 -o /tmp/ref.png
+# (yaw/zoom/pan default from the definition's camera block; explicit
+# --yaw/--zoom/--pan flags override it)
 ```
 
 (Preset camera: yaw 180, zoom 0.7, pan centred at world (-2,-4) —

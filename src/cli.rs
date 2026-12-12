@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser};
 
-use crate::{modes::{ImpostorShadingMode, LightingMode, RendererMode, Shadow3dMode}, world::WorldLayout};
+use crate::{modes::{ImpostorShadingMode, LightingMode, RendererMode, Shadow3dMode}, world::{ProceduralParams, WorldLayout}};
 
 const INTERACTIVE_CONTROLS_HELP: &str = "\
 Interactive controls:
@@ -87,6 +87,31 @@ pub struct AppConfig {
 	/// Skip the color attachment clear (interactive only; headless clears magenta for hole detection).
 	#[arg(skip)]
 	pub skip_clear: bool,
+}
+
+impl AppConfig {
+	/// Effective initial camera (yaw_deg, zoom, pan_p ultimately used).
+	/// For the Reference layout, the definition's camera block supplies
+	/// defaults for any of --yaw/--zoom/--pan not passed explicitly.
+	pub fn effective_camera(&self, params: &ProceduralParams) -> (f32, f32, [f32; 2]) {
+		let (mut yaw, mut zoom, mut pan) = (self.initial_yaw_deg, self.zoom, self.pan);
+		if params.layout == WorldLayout::Reference {
+			if let Some(def) = &params.reference {
+				let args: Vec<String> = std::env::args().collect();
+				let has = |flag: &str| args.iter().any(|a| a == flag || a.starts_with(&format!("{flag}=")));
+				if !has("--yaw") {
+					yaw = def.camera_yaw_deg as f32;
+				}
+				if !has("--zoom") {
+					zoom = def.camera_zoom as f32;
+				}
+				if !has("--pan") {
+					pan = [def.camera_pan[0] as f32, def.camera_pan[1] as f32];
+				}
+			}
+		}
+		(yaw, zoom, pan)
+	}
 }
 
 impl Default for AppConfig {

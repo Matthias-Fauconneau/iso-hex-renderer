@@ -181,10 +181,6 @@
       }
     ],
     "camera_yaw_deg": 180.0,
-    "camera_pan_world": [
-      -2.0,
-      -4.0
-    ],
     "camera_zoom": 0.65,
     "bars": [
       {
@@ -211,6 +207,10 @@
         "radius": 1.4,
         "height": 0.42
       }
+    ],
+    "camera_pan": [
+      -590,
+      -836
     ]
   }
 }

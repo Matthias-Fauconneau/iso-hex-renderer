@@ -62,7 +62,7 @@ pub struct ReferenceWorldDef {
 	/// Benchmark camera (informational; CLI flags win): yaw 180 looks
 	/// south from the north (Arabia) shore.
 	pub camera_yaw_deg: f64,
-	pub camera_pan_world: [f64; 2],
+	pub camera_pan: [f64; 2],
 	pub camera_zoom: f64,
 }
 
@@ -105,7 +105,7 @@ impl Default for ReferenceWorldDef {
 			bars: Vec::new(),
 			rivers: Vec::new(),
 			camera_yaw_deg: 180.0,
-			camera_pan_world: [0.0, -6.0],
+			camera_pan: [0.0, 0.0],
 			camera_zoom: 1.0,
 		}
 	}

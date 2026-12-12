@@ -163,6 +163,7 @@ impl App {
 		if let Some(layout) = cfg.world_layout {
 			params.layout = layout;
 		}
+		let (initial_yaw_deg, zoom, pan) = cfg.effective_camera(&params);
 		let mut mangrove_world = ProceduralWorld::with_params_and_align(params, renderer.align_y_offset());
 		let cells = if cfg.debug_world {
 			build_debug_grid(1)
@@ -186,11 +187,11 @@ impl App {
 		let elev = if cfg.debug_world { renderer.debug_sun_elev } else { renderer.sun_elev };
 		let sun_dir = normalize3([0., elev.sin(), elev.cos()]);
 
-		let nearest_step = (cfg.initial_yaw_deg / 60.).round() as isize;
+		let nearest_step = (initial_yaw_deg / 60.).round() as isize;
 		let snapped_deg = (nearest_step as f32) * 60.;
-		let is_exact_step = (cfg.initial_yaw_deg - snapped_deg).abs() < 1e-3;
+		let is_exact_step = (initial_yaw_deg - snapped_deg).abs() < 1e-3;
 		let view_yaw_index = nearest_step.rem_euclid(6) as usize;
-		let drag_angle = cfg.initial_yaw_deg.to_radians();
+		let drag_angle = initial_yaw_deg.to_radians();
 
 		Ok(Self {
 			renderer,
@@ -211,11 +212,11 @@ impl App {
 			world_params_path,
 			world_epoch: 0,
 			biome_map_epoch: None,
-			camera_offset: cfg.pan,
+			camera_offset: pan,
 			rotate_half_res: cfg.rotate_half_res,
 			scatter_accum_tile_px: cfg.scatter_accum_tile_px,
 			close_3d_tile_px: cfg.close_3d_tile_px,
-			zoom: cfg.zoom,
+			zoom,
 			last_zoom: None,
 			view_yaw_index,
 			free_yaw: drag_angle,

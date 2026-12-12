@@ -38,7 +38,7 @@ fn read_align_y_offset() -> f32 {
 }
 
 fn main() -> Result {
-	let cfg = CliConfig::parse();
+	let mut cfg = CliConfig::parse();
 
 	if cfg.list_tiles {
 		let cells = build_river_grid(DEFAULT_WORLD_RADIUS);
@@ -52,6 +52,10 @@ fn main() -> Result {
 		if let Some(layout) = cfg.app.world_layout {
 			params.layout = layout;
 		}
+		let (eff_yaw, eff_zoom, eff_pan) = cfg.app.effective_camera(&params);
+		cfg.app.initial_yaw_deg = eff_yaw;
+		cfg.app.zoom = eff_zoom;
+		cfg.app.pan = eff_pan;
 		let mut world = ProceduralWorld::with_params_and_align(params, read_align_y_offset());
 		if cfg.world_map_match_render {
 			// Same streaming generation as the headless render at the CLI
