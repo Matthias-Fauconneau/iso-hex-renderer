@@ -11,7 +11,7 @@ All four channels are continuous fields derived from the shared water field `sam
 | R | savanna | `coast_elev*0.45 + fbm(x*0.055)*0.55`, reduced by `1-0.45*swale` in wet swales; `coast_elev = clamp((elev-thr)/0.28)` | mixes ground toward warm savanna loam (`x(0.95, 1.30, 0.62)`) |
 | G | shelf | `max(elev_shelf, chan_shelf)`; `elev_shelf = 1-smoothstep(0.06, 0.30, depth_below + warp)`, `warp = fbm(x*0.22)*0.16`; `chan_shelf = 1-smoothstep(0, 0.85, chan_factor)` | reef shelf: seabed depth shift + benthic seagrass/sand (below) |
 | B | mud | `max(bank, tidal_zone) * (0.55+0.45*noise)`; bank by distance to river centerline segments (0.5–1.5 falloff), tidal zone = elevation band around the threshold × segment proximity | dark mud tint (`(0.165, 0.145, 0.108)`) on beds/banks/flats |
-| A | sand | elevation band `smoothstep(thr-0.04, thr+0.10, elev) * (1-smoothstep(thr+0.22, thr+0.55, elev))`, broken by fbm noise | pale sand apron (`(0.52, 0.48, 0.38)`) just above the waterline, applied after mud |
+| A | sand | elevation band `smoothstep(thr-0.04, thr+0.10, elev) * (1-smoothstep(thr+0.22, thr+0.65, elev))`, broken by fbm noise | pale sand apron (`(0.52, 0.48, 0.38)`) just above the waterline, applied after mud |
 
 ## Build & caching
 

@@ -884,7 +884,10 @@ impl ProceduralWorld {
 	}
 
 	/// Shared terrain elevation and channel factor `(elev, chan_factor)` for both `Strait` and `Archipelago`.
-	pub fn sample_water_field(&self, x: f64, z: f64) -> (f64, f64) {
+	pub fn sample_water_field(&self, x: f64, z: f64) -> (f64, f64) { self.sample_water_field_inner(x, z, true) }
+
+	/// Water field with sand bars optionally excluded (bar-contribution probes).
+	fn sample_water_field_inner(&self, x: f64, z: f64, include_bars: bool) -> (f64, f64) {
 		let p = &self.params;
 		let wx = x + fbm2(x * p.water_warp_scale + 11.3, z * p.water_warp_scale - 7.1, p.seed ^ 0xA1, 2) * p.water_warp_amp;
 		let wz = z + fbm2(x * p.water_warp_scale - 5.7, z * p.water_warp_scale + 19.4, p.seed ^ 0xB2, 2) * p.water_warp_amp;
@@ -942,9 +945,11 @@ impl ProceduralWorld {
 						elev = elev.max(reef);
 					}
 				}
-				for bar in &def.bars {
-					let dist = ((x - bar.x).powi(2) + (z - bar.z).powi(2)).sqrt();
-					elev += bar.height * (1. - smoothstep_f64(bar.radius * 0.55, bar.radius * 1.05, dist));
+				if include_bars {
+					for bar in &def.bars {
+						let dist = ((x - bar.x).powi(2) + (z - bar.z).powi(2)).sqrt();
+						elev += bar.height * (1. - smoothstep_f64(bar.radius * 0.55, bar.radius * 1.05, dist));
+					}
 				}
 				let mut d2min = f64::INFINITY;
 				for river in &def.rivers {
@@ -1176,7 +1181,7 @@ impl ProceduralWorld {
 	fn sand_factor_from_field(&self, x: f64, z: f64, field: (f64, f64)) -> f32 {
 		let thr = self.params.water_elev_threshold;
 		let elev = field.0;
-		let band = smoothstep_f64(thr - 0.04, thr + 0.10, elev) * (1. - smoothstep_f64(thr + 0.22, thr + 0.55, elev));
+		let band = smoothstep_f64(thr - 0.04, thr + 0.10, elev) * (1. - smoothstep_f64(thr + 0.22, thr + 0.65, elev));
 		let n = (fbm2(x * 0.33 + 3.3, z * 0.33 - 8.8, self.params.seed ^ 0x5A1D, 2) * 0.5 + 0.5).clamp(0., 1.);
 		(band * (0.55 + 0.45 * n)).clamp(0., 1.) as f32
 	}
@@ -2228,9 +2233,16 @@ impl ProceduralWorld {
 		// banks + mudzone mudflats), so trees track the muddy corridor
 		// instead of appearing on dry sand at bank heights. Coastal
 		// dual-blob shores away from muddy inlets get no mangroves.
-		let mud = self.mud_factor_from_field(wx, wz, self.sample_water_field(wx, wz));
+		let field = self.sample_water_field(wx, wz);
+		let mud = self.mud_factor_from_field(wx, wz, field);
 		let mud_gate = smoothstep_f64(0.08, 0.45, mud as f64);
 		if mud_gate <= 0.01 {
+			return None;
+		}
+		// Sand spits stay bare: where a reference sand bar supplies most of
+		// the elevation above the base field, skip mangroves so the spit
+		// reads as open sand with the grove set back behind it.
+		if field.0 - self.sample_water_field_inner(wx, wz, false).0 > 0.18 {
 			return None;
 		}
 		// Concentrated stands (reference): river-inlet mangroves cluster
