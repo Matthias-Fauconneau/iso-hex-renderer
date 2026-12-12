@@ -386,13 +386,20 @@ pub fn run(args: OptimizeImpostorsArgs, repo_root: &Path) -> Result<(), String> 
 
 	let t0 = Instant::now();
 	let pool = rayon::ThreadPoolBuilder::new().num_threads(jobs).build().map_err(|e| format!("Failed to create worker pool: {e}"))?;
+	// Mirror the input tree under the output dir (assets/3d/features/x.glb
+	// -> <output>/features/x.glb). Flattening to file_name routed feature
+	// impostors to the impostors root, leaving stale GLBs in features/.
+	let input_root = repo_root.join("assets/3d");
 	// `collect::<Result<..>>` stops scheduling new tiles after the first failure.
 	let mut results = pool.install(|| {
 		inputs
 			.par_iter()
 			.map(|src| {
-				let name = src.file_name().and_then(|x| x.to_str()).unwrap_or("");
-				let dst = output_dir.join(name);
+				let rel = src
+					.strip_prefix(&input_root)
+					.or_else(|_| src.strip_prefix("assets/3d"))
+					.unwrap_or_else(|_| Path::new(src.file_name().and_then(|n| n.to_str()).unwrap_or("")));
+				let dst = output_dir.join(rel);
 				optimize_one(src, &dst, &glb_opt, args.min_area, args.hex_apothem, args.border_eps, args.ratio, args.error, args.preserve_colors, args.force, args.dry_run, &omit_materials)
 			})
 			.collect::<Result<Vec<_>, String>>()
