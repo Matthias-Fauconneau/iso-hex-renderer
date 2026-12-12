@@ -274,6 +274,7 @@
 		"camera_pan": [
 			-1180,
 			-1672
-		]
+		],
+		"stream_meander": 0.0
 	}
 }

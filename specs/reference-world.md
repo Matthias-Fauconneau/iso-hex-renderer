@@ -26,6 +26,11 @@ A normal `ProceduralParams` file with `layout: "reference"` plus a
 - `rivers` — designed polylines `[{name, points: [[x,z], ...]}]`,
   authored inland → offshore. Shared points form junctions and the
   distributary fan; mouths/estuary tiles derive from the paths.
+  `stream_meander` (0 = authored points verbatim, current for
+  Reference) replaces interiors at load with seeded meandering walks
+  between the authored endpoints when > 0 — infrastructure retained
+  for the main Strait generation goal, deliberately not used here:
+  the hand-authored graph is authoritative for the benchmark.
 - `camera_yaw_deg` (180 = looking south from the north/Arabia shore),
   `camera_pan` (CLI pan units), `camera_zoom` — benchmark framing
   (informational; CLI flags win).
