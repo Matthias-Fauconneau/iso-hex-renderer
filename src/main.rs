@@ -1,22 +1,17 @@
-#![feature(slice_from_ptr_range, more_float_constants)]
-
-mod app;
-mod cli;
-mod headless;
-mod modes;
-mod renderer;
-mod world;
-
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
 use notify::{EventKind, RecursiveMode, Watcher};
 use ui::{Result, new_trigger, run_with_trigger_and_gpu, trigger};
-use app::App;
-use cli::CliConfig;
-use headless::run_headless;
-use world::{
-	DEFAULT_WORLD_PARAMS_PATH, DEFAULT_WORLD_RADIUS, ProceduralParams, ProceduralWorld, build_river_grid, export_world_map, generate_mangrove_mud_decal_rgba, generate_seagrass_decal_rgba, generate_swale_decal_rgba, generate_turf_algae_decal_rgba, print_used_tiles,
+
+use iso_hex_renderer::{
+	app::{self, App},
+	cli::CliConfig,
+	headless::run_headless,
+	renderer,
+	world::{
+		DEFAULT_WORLD_PARAMS_PATH, DEFAULT_WORLD_RADIUS, ProceduralParams, ProceduralWorld, build_river_grid, export_world_map, generate_mangrove_mud_decal_rgba, generate_seagrass_decal_rgba, generate_swale_decal_rgba, generate_turf_algae_decal_rgba, print_used_tiles,
+	},
 };
 
 /// First GLB's stored align offset (GLB units), mirroring HexRenderer.

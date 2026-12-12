@@ -200,7 +200,7 @@ def build_decal_gallery(args: argparse.Namespace, repo_root: Path) -> None:
 
         cw, ch = compose_gallery(
             items,
-            "src/world/decal.rs",
+            "crates/world/src/decal.rs",
             out_path,
             args.size,
             args.cols,
@@ -318,7 +318,7 @@ def main() -> None:
     parser.add_argument(
         "--decals",
         action="store_true",
-        help="Render procedural ground/seabed decals from src/world/decal.rs (defaults -o to decals_gallery.png)",
+        help="Render procedural ground/seabed decals from crates/world/src/decal.rs (defaults -o to decals_gallery.png)",
     )
     parser.add_argument(
         "--tight-fit",

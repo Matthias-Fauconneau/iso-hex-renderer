@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "tools"]
+members = [".", "tools", "crates/world"]
 exclude = ["glb-opt"]
 
 [package]
@@ -7,6 +7,10 @@ name = "iso-hex-renderer"
 version = "0.1.0"
 edition = "2024"
 default-run = "iso-hex-renderer"
+
+[lib]
+name = "iso_hex_renderer"
+path = "src/lib.rs"
 
 [dependencies]
 bytemuck= { version='*', features= ['derive'] }
@@ -26,6 +30,7 @@ ktx2= '*'
 zstd= '*'
 zstd-sys= { version = '*', features= ['pkg-config'] }
 image= { version= '*', default-features= false, features= ['png'] }
+iso-hex-world = { path = 'crates/world' }
 
 [build-dependencies]
 naga= { version= '*', features= ['wgsl-in', 'spv-out'] }

@@ -9,7 +9,7 @@ as in procedural worlds.
 ## Definition format (`worlds/reference.json`)
 
 A normal `ProceduralParams` file with `layout: "reference"` plus a
-`reference` block (`ReferenceWorldDef` in `src/world/procedural.rs`):
+`reference` block (`ReferenceWorldDef` in `crates/world/src/procedural.rs`):
 
 - `strait_center_z`, `strait_slope`, `strait_curve`, `half_width` —
   analytic strait centreline/coasts in world coords (x east, z south).
@@ -60,4 +60,5 @@ verify with `--pick 960,540`.)
   signatures are part of the normal bab catalogue).
 
 Tuning loop: edit only `worlds/reference.json` (coast/river/camera
-constants) and re-render; Rust changes should be rare and generic.
+constants) and re-render; Rust changes should be rare and generic. Use
+`dump-biome` to verify the shelf/mud/savanna masks before re-rendering.

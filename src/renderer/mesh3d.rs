@@ -23,12 +23,12 @@ use vulkano::{
 	render_pass::{AttachmentLoadOp, AttachmentStoreOp}, shader::ShaderStages,
 };
 
-use crate::world::GroundDecal;
+use super::decals::GroundDecal;
 use super::{BACKGROUND_CLEAR, MAX_SHADOW_MAP_SIZE, MIN_SHADOW_MAP_SIZE, TILE_VARIANT_DIRS, snap_shadow_bounds};
 
 shader!(mesh3d);
 /// `.glb` tiles have center-to-side = 6.0 (width = 12.0), while world hex width is sqrt(3).
-pub const GLB_TO_WORLD_SCALE: f32 = std::f32::consts::SQRT_3 / 12.;
+pub use iso_hex_world::catalogue::GLB_TO_WORLD_SCALE;
 
 /// Conservative GLB-space AABB used to test visibility before a variant's `.glb` is loaded.
 const UNLOADED_VARIANT_BOUNDS_MIN: [f32; 3] = [-8., -4., -8.];

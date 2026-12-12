@@ -4,10 +4,10 @@ use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
 use super::{CANONICAL_BAB_SPECS, CANONICAL_DUAL_BLOB_SPECS, HEX_DIRS, HexCell, bab_delta_mouth_candidate, bab_mouth_candidate, bab_rotate_states, has_exact_dual_blob_variant, resolve_bab_fallback, resolve_bab_tier0, resolve_bab_variant, resolve_dual_blob_variant};
-use crate::renderer::{
+use crate::catalogue::{
 	ACACIA_FEATURE_COUNT, ACACIA_FEATURE_START, ALGAE_FEATURE_COUNT, ALGAE_FEATURE_START, BAOBAB_FEATURE_COUNT, BAOBAB_FEATURE_START, DEADWOOD_FEATURE_COUNT, DEADWOOD_FEATURE_START, FEVER_TREE_FEATURE_COUNT, FEVER_TREE_FEATURE_START, FISH_SCHOOL_FEATURE_COUNT, FISH_SCHOOL_FEATURE_START, FULL_LAND_VARIANTS, MANGROVE_BUSH_FEATURE_COUNT, MANGROVE_BUSH_FEATURE_START,
 	MANGROVE_FEATURE_COUNT, MANGROVE_FEATURE_START, MANGROVE_ISLET_FEATURE_COUNT, MANGROVE_ISLET_FEATURE_START, PALM_FEATURE_COUNT, PALM_FEATURE_START, SALICORNIA_MAT_FEATURE_COUNT, SALICORNIA_MAT_FEATURE_START, SCRUB_TREE_FEATURE_COUNT, SCRUB_TREE_FEATURE_START, SEA_TURTLE_FEATURE_COUNT, SEA_TURTLE_FEATURE_START, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START,
-	TUSSOCK_FEATURE_COUNT, TUSSOCK_FEATURE_START, UNDERWATER_ROCK_FEATURE_COUNT, UNDERWATER_ROCK_FEATURE_START, WATER_VARIANT_INDEX, BAB_VARIANT_COUNT, BAB_VARIANT_START, mesh3d::GLB_TO_WORLD_SCALE,
+	TUSSOCK_FEATURE_COUNT, TUSSOCK_FEATURE_START, UNDERWATER_ROCK_FEATURE_COUNT, UNDERWATER_ROCK_FEATURE_START, WATER_VARIANT_INDEX, BAB_VARIANT_COUNT, BAB_VARIANT_START, GLB_TO_WORLD_SCALE, FEATURE_VARIANT_START,
 };
 
 pub const DEFAULT_WORLD_PARAMS_PATH: &str = "world.json";
@@ -237,7 +237,7 @@ fn splitmix64(mut x: u64) -> u64 {
 }
 
 #[inline]
-pub(super) fn hash_2d(ix: i32, iz: i32, seed: u64) -> u64 {
+pub fn hash_2d(ix: i32, iz: i32, seed: u64) -> u64 {
 	let x = (ix as i64 as u64).wrapping_mul(0x517C_C1B7_2722_0A95);
 	let z = (iz as i64 as u64).wrapping_mul(0x94D0_49BB_1331_11EB);
 	splitmix64(seed ^ x ^ z.rotate_left(17))
@@ -847,7 +847,7 @@ impl ProceduralWorld {
 		// generation (early placeholder pushes with world_y = 0, later
 		// resolved pushes). The renderer draws in push order, so the last
 		// occurrence per hex is the effective tile: keep last, sorted.
-		use crate::renderer::FEATURE_VARIANT_START;
+		
 		let mut by_hex: std::collections::HashMap<(i32, i32), (i32, i32, usize, usize, f32, f32, f32)> = std::collections::HashMap::new();
 		for c in self.cells.iter().filter(|c| c.variant_index < FEATURE_VARIANT_START) {
 			by_hex.insert((c.q, c.r), (c.q, c.r, c.variant_index, c.yaw_index, c.world_pos[0], c.world_pos[1], c.world_pos[2]));
@@ -878,7 +878,7 @@ impl ProceduralWorld {
 	}
 
 	/// Shared terrain elevation and channel factor `(elev, chan_factor)` for both `Strait` and `Archipelago`.
-	fn sample_water_field(&self, x: f64, z: f64) -> (f64, f64) {
+	pub fn sample_water_field(&self, x: f64, z: f64) -> (f64, f64) {
 		let p = &self.params;
 		let wx = x + fbm2(x * p.water_warp_scale + 11.3, z * p.water_warp_scale - 7.1, p.seed ^ 0xA1, 2) * p.water_warp_amp;
 		let wz = z + fbm2(x * p.water_warp_scale - 5.7, z * p.water_warp_scale + 19.4, p.seed ^ 0xB2, 2) * p.water_warp_amp;
@@ -2621,7 +2621,7 @@ mod tests {
 	use std::collections::HashMap;
 
 	use super::*;
-	use crate::renderer::FEATURE_VARIANT_START;
+	
 
 	#[test]
 	fn tree_placement_respects_min_spacing_and_hex_ownership() {
@@ -2720,13 +2720,13 @@ mod tests {
 		// Hand-authored benchmark world (worlds/reference.json): designed
 		// distributary graph installs, connectivity validates, and every
 		// bab hex resolves exactly (no fallback placements).
-		let params: ProceduralParams = serde_json::from_str(include_str!("../../worlds/reference.json")).expect("reference preset parses");
+		let params: ProceduralParams = serde_json::from_str(include_str!("../../../worlds/reference.json")).expect("reference preset parses");
 		assert_eq!(params.layout, WorldLayout::Reference);
 		let mut world = ProceduralWorld::with_params(params);
 		world.extend_radius(16);
 		assert!(world.mouth_tiles.len() >= 3, "expected >=3 designed delta mouths, got {:?}", world.mouth_tiles);
 		assert!(world.fallback_hexes.is_empty(), "reference world should have zero fallback placements: {:?}", world.fallback_hexes);
-		if let Err(e) = crate::world::validate_connectivity(world.cells()) {
+		if let Err(e) = crate::validate_connectivity(world.cells()) {
 			panic!("reference world connectivity: {e}");
 		}
 	}
@@ -2766,7 +2766,7 @@ mod tests {
 		for i in 0..world.cells().len() {
 			let cell = world.cells()[i].clone();
 			if (TUSSOCK_FEATURE_START..ALGAE_FEATURE_START).contains(&cell.variant_index) {
-				let local_wy = cell.world_pos[1] - (world.relief_level(cell.q, cell.r) as f32) * crate::world::SLOPE_STEP_H_WORLD;
+				let local_wy = cell.world_pos[1] - (world.relief_level(cell.q, cell.r) as f32) * crate::SLOPE_STEP_H_WORLD;
 				assert!(local_wy >= min_expected && local_wy <= max_expected, "ground-cover feature local Y {local_wy} outside full-land undulation bounds [{min_expected}, {max_expected}]");
 				ground_cover_ys.push(local_wy);
 			}
@@ -2778,7 +2778,7 @@ mod tests {
 	}
 
 	fn assert_river_networks_connect_to_ocean(layout: WorldLayout) {
-		use crate::world::{EdgeKind, tile_connectivity, validate_connectivity};
+		use crate::{EdgeKind, tile_connectivity, validate_connectivity};
 
 		let mut params = ProceduralParams::default();
 		params.layout = layout;
@@ -2880,7 +2880,7 @@ mod tests {
 
 	#[test]
 	fn rivers_do_not_run_along_coast_for_long() {
-		use crate::world::{EdgeKind, tile_connectivity};
+		use crate::{EdgeKind, tile_connectivity};
 
 		for layout in [WorldLayout::Strait, WorldLayout::Archipelago] {
 			let mut params = ProceduralParams::default();
@@ -2927,7 +2927,7 @@ mod tests {
 
 	#[test]
 	fn multi_tier_relief_reaches_higher_levels_and_connects() {
-		use crate::world::validate_connectivity;
+		use crate::validate_connectivity;
 
 		let mut world = ProceduralWorld::default();
 		world.extend_radius(30);

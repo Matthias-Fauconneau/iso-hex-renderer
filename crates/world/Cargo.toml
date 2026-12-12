@@ -1,0 +1,10 @@
+[package]
+name = "iso-hex-world"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+clap = { version = "*", features = ["derive"] }
+image = { version = "*", default-features = false, features = ["png"] }
+serde = { version = "*", features = ["derive"] }
+serde_json = "*"

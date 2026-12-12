@@ -7,9 +7,10 @@ use crate::{
 	modes::{ImpostorShadingMode, RendererMode, Shadow3dMode},
 	renderer::{
 		FEATURE_VARIANT_START, HexRenderer, HexTileInstance, HexTileUniforms, ScatterTile, ScatterUniforms, ShadowUniforms, WaterPlaneInstance, WaterPlaneUniforms, build_caster_shadow_uv,
+		decals::build_terrain_decals,
 		mesh3d::{GLB_TO_WORLD_SCALE, Mesh3dRenderer, Mesh3dUniforms, build_iso_ortho_view_proj, build_sun_shadow_view_proj},
 	},
-	world::{HexCell, ProceduralWorld, build_terrain_decals},
+	world::{HexCell, ProceduralWorld},
 };
 
 struct FrameParams {

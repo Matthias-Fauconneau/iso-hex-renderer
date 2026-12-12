@@ -1,18 +1,21 @@
+#![feature(more_float_constants)]
+
+pub mod catalogue;
 mod decal;
 mod procedural;
 
 use std::collections::HashMap;
 
-pub use decal::{GroundDecal, build_terrain_decals, generate_mangrove_mud_decal_rgba, generate_seagrass_decal_rgba, generate_swale_decal_rgba, generate_turf_algae_decal_rgba};
-pub use procedural::{DEFAULT_WORLD_PARAMS_PATH, ProceduralParams, ProceduralWorld, WorldLayout, WorldMapCell, world_to_nearest_hex};
+pub use decal::{generate_mangrove_mud_decal_rgba, generate_seagrass_decal_rgba, generate_swale_decal_rgba, generate_turf_algae_decal_rgba};
+pub use procedural::{DEFAULT_WORLD_PARAMS_PATH, ProceduralParams, ProceduralWorld, WorldLayout, WorldMapCell, hash_2d, world_to_nearest_hex};
 
-use crate::renderer::{BAB_VARIANT_COUNT, BAB_VARIANT_START, DEBUG_VARIANT_INDEX, FEATURE_VARIANT_START, FULL_LAND_VARIANTS, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START, TILE_VARIANT_DIRS, WATER_VARIANT_INDEX};
+use crate::catalogue::{BAB_VARIANT_COUNT, BAB_VARIANT_START, DEBUG_VARIANT_INDEX, FEATURE_VARIANT_START, FULL_LAND_VARIANTS, GLB_TO_WORLD_SCALE, SLOPE_VARIANT_COUNT, SLOPE_VARIANT_START, TILE_VARIANT_DIRS, WATER_VARIANT_INDEX};
 
 pub const DEFAULT_WORLD_RADIUS: i32 = 7;
 /// Vertical step height in GLB units (`STEP_H = 1.25` in `assets/slope/common.ulam`).
 pub const SLOPE_STEP_H_GLB: f32 = 1.25;
 /// Vertical step height in world space (`SLOPE_STEP_H_GLB * sqrt(3) / 12`).
-pub const SLOPE_STEP_H_WORLD: f32 = SLOPE_STEP_H_GLB * 0.144_337_57;
+pub const SLOPE_STEP_H_WORLD: f32 = SLOPE_STEP_H_GLB * GLB_TO_WORLD_SCALE;
 
 /// Axial neighbor offsets in clockwise screen order:
 /// 0: E  (+1,  0)
