@@ -20,7 +20,7 @@
 - **Never Wrap Commit Bodies**: Write commit message bodies as unwrapped single lines per paragraph (no hard-wrapping at ~72 columns); terminals and mailers wrap for display. Applies in all repos, including upstream PR branches.
 - **Clarification First**: If a prompt or task is ambiguous, uses unexplained shorthand, or lacks crucial context, ask for clarification immediately rather than speculating.
 - **Confirm Design & Dependencies**: Ask before deviating from agreed architectural decisions or avoiding external crates/tools with hand-rolled workarounds. Propose missing CLI tools early when they improve workflows.
-- **Permanent Tools Over Ad-Hoc Scripts**: When a task needs a capability the tooling lacks (rendering, parsing, decoding, inspection), build or extend a permanent tool in the repo — or ask — instead of writing one-off scripts. Prefer existing tools and flags (`glbviewer`, `baker`, gallery, `asset-tools`) before reaching for anything new; ad-hoc parsers and renderers rot and cannot be re-run by the next agent.
+- **Permanent Tools Over Ad-Hoc Scripts**: When a task needs a capability the tooling lacks (rendering, parsing, decoding, inspection), build or extend a permanent tool in the repo — or ask — instead of writing one-off scripts. Prefer existing tools and flags (`glbviewer`, `baker`, gallery, `asset-tools`) before reaching for anything new; one-off scripts are not reproducible for the next agent and duplicate logic that belongs in a maintained tool.
 - **Generalize Lessons**: When receiving a guidance hint or rule, document it in `AGENTS.md` or the matching `specs/` file, generalizing the underlying architectural principle rather than patching a narrow literal symptom.
 
 ## 2. Geometry & Asset Pipeline
