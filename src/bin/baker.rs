@@ -254,6 +254,10 @@ struct CliArgs {
 	#[arg(long, requires = "ortho")]
 	tight_fit: bool,
 
+	/// Dilate WorldY values into alpha == 0 texels (use for feature sprites, not ground tiles whose raised edges would occlude neighbors).
+	#[arg(long)]
+	dilate_world_y: bool,
+
 	#[arg(long, allow_hyphen_values = true, value_parser = parse_scale)]
 	scale: Option<f32>,
 
@@ -352,6 +356,7 @@ struct Ktx2Options {
 	mipmap_modes: Vec<RenderMode>,
 	mipmap_count: Option<usize>,
 	mipmap_filter: Ktx2MipmapFilter,
+	dilate_world_y: bool,
 }
 
 fn resolve_output_path(template: &Path, view_name: &str, light_name: &str, mode_name: &str, multi_pass: bool, include_light_in_suffix: bool) -> PathBuf {
@@ -848,6 +853,19 @@ fn dilate_rgba16_rgb(w: usize, h: usize, rgba16_bytes: &mut [u8], passes: usize)
 	}
 }
 
+/// Dilates R16_UNORM height values into transparent (`!filled`) pixels so bilinear height/depth sampling never blends toward 0 at feature sprite edges.
+fn dilate_r16_bytes(w: usize, h: usize, r16_bytes: &mut [u8], filled: &mut [bool], passes: usize) {
+	let n = w * h;
+	if n == 0 || r16_bytes.len() < n * 2 || filled.len() < n {
+		return;
+	}
+	let mut vals: Vec<u32> = r16_bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]) as u32).collect();
+	dilate_masked_u32(w, h, &mut vals, 1, filled, passes);
+	for (dst, v) in r16_bytes.chunks_exact_mut(2).zip(vals) {
+		dst.copy_from_slice(&(v as u16).to_le_bytes());
+	}
+}
+
 fn encode_ktx2_mips(mips: &[(Vec<u8>, u32, u32)], bytes_per_pixel: u32, in_format: ctt::Format, target_str: &str, zstd: bool, quick: bool) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
 	use ctt::FormatExt as _;
 	let target_format = match ctt::parse_format(target_str)? {
@@ -1283,11 +1301,17 @@ fn needs_r16_world_y(bytes: &[u8], width: u32, height: u32) -> bool {
 fn save_ktx2(raw_bytes: &[u8], width: u32, height: u32, is_rgba16f: bool, output_path: &Path, mode: RenderMode, ktx2: &Ktx2Options) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 	let (owned_bytes, format, color_space, alpha, stride) = if is_rgba16f {
 		if mode == RenderMode::WorldY {
-			let mut bytes = Vec::with_capacity((width as usize) * (height as usize) * 2);
+			let n = (width as usize) * (height as usize);
+			let mut bytes = Vec::with_capacity(n * 2);
+			let mut filled = Vec::with_capacity(n);
 			for px in raw_bytes.chunks_exact(8) {
 				let a = f16_bytes_to_u16(&px[6..8]);
+				filled.push(a > 0);
 				let luma = if a == 0 { 0 } else { f16_bytes_to_u16(&px[0..2]) };
 				bytes.extend_from_slice(&luma.to_le_bytes());
+			}
+			if ktx2.dilate_world_y {
+				dilate_r16_bytes(width as usize, height as usize, &mut bytes, &mut filled, 8);
 			}
 			(bytes, ctt::Format::R16_UNORM, ctt::ColorSpace::Linear, ctt::AlphaMode::Opaque, width * 2)
 		} else {
@@ -1746,6 +1770,7 @@ fn run_baker(args: CliArgs) -> Result {
 		mipmap_modes: args.mipmap_mode,
 		mipmap_count: args.mipmap_count,
 		mipmap_filter: args.mipmap_filter,
+		dilate_world_y: args.dilate_world_y,
 	};
 
 	let (device, queue) = create_headless_device();
@@ -2601,6 +2626,20 @@ mod tests {
 		assert_eq!(u16::from_le_bytes([bytes[2], bytes[3]]), 49152);
 		assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), 65535);
 		assert_eq!(u16::from_le_bytes([bytes[6], bytes[7]]), 0);
+	}
+
+	#[test]
+	fn dilate_r16_bytes_pads_empty_texels_without_touching_filled() {
+		let mut bytes = vec![0u8; 3 * 3 * 2];
+		let c = (1 * 3 + 1) * 2;
+		bytes[c..c + 2].copy_from_slice(&42000u16.to_le_bytes());
+		let mut filled = vec![false; 9];
+		filled[4] = true;
+
+		dilate_r16_bytes(3, 3, &mut bytes, &mut filled, 1);
+		for i in 0..9 {
+			assert_eq!(u16::from_le_bytes([bytes[i * 2], bytes[i * 2 + 1]]), 42000);
+		}
 	}
 
 	#[test]

@@ -151,7 +151,7 @@ for input in $inputs
         set glb $assets/3d/features/$name.glb
         set impostor_glb $assets/impostors/features/$name.glb
         set target $assets/baked/features/$name
-        set fit_args --tight-fit
+        set fit_args --tight-fit --dilate-world-y
     end
 
     if not test -f $glb
