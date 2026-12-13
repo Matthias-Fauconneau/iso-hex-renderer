@@ -124,6 +124,7 @@ fn fs_main(in: VertexOutput) -> FragmentOutput {
     // Shelf-driven depth tint (formerly baked into terrain depth by the
     // benthic shift in hex_tile/mesh3d, which corrupted the fan depth
     // test at mouths): adjust ray depth here, where it only affects tint.
+    let raw_ray_depth = ray_depth;
     var shelf_t = 0.0;
     if (terrain_z < 0.9999) {
         let water_level = 0.49 * u.glb_to_world;
@@ -156,9 +157,20 @@ fn fs_main(in: VertexOutput) -> FragmentOutput {
     let shallow_rgb = mix(mix(sea_shallow, vec3<f32>(0.055, 0.28, 0.26), river_t), vec3<f32>(0.028, 0.20, 0.25), chan_t * 0.8);
     let deep_rgb = mix(mix(vec3<f32>(0.005, 0.048, 0.115), vec3<f32>(0.025, 0.10, 0.09), river_t), vec3<f32>(0.006, 0.048, 0.095), chan_t * 0.8);
     let rgb = mix(shallow_rgb, deep_rgb, color_t);
+    // Breaking surf / wave foam strictly along the geometric shoreline (unshifted depth)
+    var foam = 0.0;
+    if (terrain_z < 0.9999 && river_t < 0.5 && chan_t < 0.5) {
+        let p = in.world_xz * 1.35;
+        let n1 = sin(p.x * 1.7 + sin(p.y * 2.3)) * cos(p.y * 1.9 + cos(p.x * 2.1));
+        let n2 = sin(p.x * 4.1 - p.y * 3.7) * 0.5;
+        let breakup = smoothstep(-0.35, 0.45, n1 + n2);
+        let shore_foam = smoothstep(0.014, 0.001, raw_ray_depth) * breakup;
+        foam = clamp(shore_foam * 0.78, 0.0, 0.80) * (1.0 - river_t) * (1.0 - chan_t);
+    }
+    let rgb_with_foam = mix(rgb, vec3<f32>(0.84, 0.90, 0.92), foam);
     // Shallow water needs enough opacity to read as water: at 0.14 the
     // dark open-water bed dominated and the reef shelf looked grey-teal.
-    let alpha = mix(0.74, 0.94, alpha_t);
-    out.color = vec4<f32>(rgb, alpha);
+    let alpha = mix(mix(0.74, 0.94, alpha_t), 0.96, foam);
+    out.color = vec4<f32>(rgb_with_foam, alpha);
     return out;
 }

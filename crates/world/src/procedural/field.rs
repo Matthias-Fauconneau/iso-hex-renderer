@@ -155,11 +155,32 @@ impl super::ProceduralWorld {
 
 	pub fn sample_biome_savanna_factor(&self, x: f32, z: f32) -> f32 { self.biome_savanna_factor_from_field(x, z, self.sample_water_field(x, z)) }
 
+	fn min_dist_to_mud_segments(&self, x: f32, z: f32) -> Option<f32> {
+		if self.mud_segments.is_empty() {
+			return None;
+		}
+		let mut d2min = f32::INFINITY;
+		for &(ax, az, bx, bz) in &self.mud_segments {
+			let abx = bx - ax;
+			let abz = bz - az;
+			let len2 = abx * abx + abz * abz;
+			let tt = if len2 > 1e-9 { (((x - ax) * abx + (z - az) * abz) / len2).clamp(0., 1.) } else { 0. };
+			let dx = x - (ax + abx * tt);
+			let dz = z - (az + abz * tt);
+			d2min = d2min.min(dx * dx + dz * dz);
+		}
+		Some(d2min.sqrt())
+	}
+
 	pub(super) fn biome_savanna_factor_from_field(&self, x: f32, z: f32, field: (f32, f32)) -> f32 {
 		let p = &self.params;
 		let (_, coast_factor) = self.coast_elev_from_field(field);
 		let n = (fbm2(x * 0.055 + 3.7, z * 0.055 - 5.1, p.seed ^ 0xF7, 3) * 0.5 + 0.5).clamp(0., 1.);
-		let base = (coast_factor * 0.45 + n * 0.55).clamp(0., 1.);
+		let wadi_moisture = match self.min_dist_to_mud_segments(x, z) {
+			Some(d_wadi) => (coast_factor * (1. - smoothstep(2.5, 11.5, d_wadi))).max(coast_factor * 0.20),
+			None => coast_factor,
+		};
+		let base = (wadi_moisture * 0.68 + n * 0.32).clamp(0., 1.);
 		let swale = self.swale_factor_from_field(x, z, field) as f32;
 		(base * (1. - swale * 0.45)).clamp(0., 1.) as f32
 	}
@@ -323,20 +344,9 @@ impl super::ProceduralWorld {
 	}
 
 	pub(super) fn mud_factor_from_field(&self, x: f32, z: f32, field: (f32, f32)) -> f32 {
-		if self.mud_segments.is_empty() {
+		let Some(d_seg) = self.min_dist_to_mud_segments(x, z) else {
 			return 0.;
-		}
-		let mut d2min = f32::INFINITY;
-		for &(ax, az, bx, bz) in &self.mud_segments {
-			let abx = bx - ax;
-			let abz = bz - az;
-			let len2 = abx * abx + abz * abz;
-			let tt = if len2 > 1e-9 { (((x - ax) * abx + (z - az) * abz) / len2).clamp(0., 1.) } else { 0. };
-			let dx = x - (ax + abx * tt);
-			let dz = z - (az + abz * tt);
-			d2min = d2min.min(dx * dx + dz * dz);
-		}
-		let d_seg = d2min.sqrt();
+		};
 		let thr = self.params.water_elev_threshold;
 		let elev = field.0;
 		let tidal = smoothstep(thr - 0.15, thr + 0.12, elev) * (1. - smoothstep(thr + 0.45, thr + 1.05, elev));

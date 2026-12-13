@@ -34,9 +34,9 @@ pub fn generate_swale_decal_rgba(width: u32, height: u32, seed: u64) -> Vec<u8> 
 			let core_t = 1. - smoothstep(0.35, 0.68, edge);
 			let mottle = fbm2(u * 12., v * 12., seed ^ 0xD4, 2) * 0.03;
 
-			// Damp olive-brown rim -> dark wet organic silt core
-			let rim_rgb = [0.19 + mottle, 0.16 + mottle, 0.11 + mottle];
-			let core_rgb = [0.085 + mottle, 0.075 + mottle, 0.058 + mottle];
+			// Damp olive-grey rim -> pale cream evaporite sabkha salt-pan crust core
+			let rim_rgb = [0.24 + mottle, 0.23 + mottle, 0.18 + mottle];
+			let core_rgb = [0.62 + mottle, 0.59 + mottle, 0.52 + mottle];
 
 			let idx = ((py * width + px) * 4) as usize;
 			out[idx] = linear_to_srgb_u8(rim_rgb[0] + (core_rgb[0] - rim_rgb[0]) * core_t);
