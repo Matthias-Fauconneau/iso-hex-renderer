@@ -19,3 +19,25 @@ Options, unevaluated:
 Note the primary renderer is sprite (see `specs/rendering.md`), so bake count is the operative cost: every entry in the catalogue is a baked sprite set at six yaws.
 
 Interim rule: new signatures still get archetypes per the missing-signature rule in `specs/reference-world.md` until this is resolved. No part of the catalogue spec depends on the outcome.
+
+## DI-2: Asymmetric smoothed water classification breaks shared-edge agreement (opened 2026-12-13, open)
+
+`is_water` applies a smoothing step over neighbour centres, so the
+same shared edge can classify as water from one side and land from
+the other. Bab derivation consumes the centre-based `water_mask`,
+which violates the symmetric-derivation contract in
+`specs/ulam-tiles.md` and produces Land/Water disagreements on
+bab-bab edges (e.g. Strait-layout hexes (17,-10)/(18,-10) in the
+world tests). Making the edge test edge-midpoint-based fixes bab-bab
+agreement but disagrees with dualblob edge masks (also centre-based)
+at borderline shores, trading one mismatch class for another — both
+variants were tried and regressed the suite (6 → 10–12 failures).
+
+Root fix direction: one symmetric edge definition shared by bab
+derivation and dualblob mask derivation (edge-midpoint sampling),
+accepting the resulting placement churn (re-verify coverage,
+author any new signatures, re-check seam asserts). The fallback
+pricing fixes in `resolve_bab_fallback`/`resolve_bab_tier0`
+(must-be-land hard filter, sea edges in must-match) address the
+flip-side failures in the meantime; the remaining test failures
+trace to this issue.

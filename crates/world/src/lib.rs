@@ -186,11 +186,8 @@ fn bab_state_cost(a: u8, b: u8) -> u32 {
 	}
 }
 
-/// Nearest bab archetype by weighted Hamming distance (water/channel
-/// mismatches dominate). Edges in `must_match` (toward neighbours that
-/// will not resolve as bab, and channel edges) carry a prohibitive
-/// flip cost: flipping one cracks the seam against that neighbour.
-pub fn resolve_bab_fallback(states: [u8; 6], must_match: u8) -> (usize, usize) {
+/// Nearest bab archetype by weighted Hamming distance (water/channel mismatches dominate). Edges in `must_match` (toward neighbours that will not resolve as bab, and channel edges) carry a prohibitive flip cost: flipping one cracks the seam against that neighbour. Edges in `must_be_land` (toward neighbours predicted not to resolve as bab) are a hard filter when any candidate satisfies them: the placed tile must keep L there, since a K/M edge toward non-bab terrain fails connectivity validation.
+pub fn resolve_bab_fallback(states: [u8; 6], must_match: u8, must_be_land: u8) -> (usize, usize) {
 	let s_mask = |r: &[u8; 6]| -> u8 {
 		let mut m = 0u8;
 		for e in 0..6 {
@@ -210,33 +207,41 @@ pub fn resolve_bab_fallback(states: [u8; 6], must_match: u8) -> (usize, usize) {
 		m
 	};
 	let (target_s, target_c) = (s_mask(&states), c_mask(&states));
-	let mut best: Option<(usize, usize, u32)> = None;
-	for tier in 0..3 {
-		for (pos, &(_, canon, _)) in crate::catalogue::BAB_VARIANTS.iter().enumerate() {
-			for yaw_index in 0..6 {
-				let r = bab_rotate_states(canon, yaw_index);
-				let ok = (tier == 0 && s_mask(&r) == target_s && c_mask(&r) == target_c)
-					|| (tier == 1 && c_mask(&r) == target_c)
-					|| tier >= 2;
-				if !ok {
-					continue;
-				}
-				let cost: u32 = (0..6).map(|e| bab_state_cost(states[e], r[e]) + if (must_match >> e) & 1 != 0 && r[e] != states[e] { 10_000 } else { 0 }).sum();
-				if best.is_none_or(|(_, _, bc)| cost < bc) {
-					best = Some((registry().bab_id(pos), yaw_index, cost));
+	let search = |respect_land: bool| -> Option<(usize, usize, u32)> {
+		let mut best: Option<(usize, usize, u32)> = None;
+		for tier in 0..3 {
+			for (pos, &(_, canon, _)) in crate::catalogue::BAB_VARIANTS.iter().enumerate() {
+				for yaw_index in 0..6 {
+					let r = bab_rotate_states(canon, yaw_index);
+					if respect_land && (0..6).any(|e| (must_be_land >> e) & 1 != 0 && r[e] != 0) {
+						continue;
+					}
+					let ok = (tier == 0 && s_mask(&r) == target_s && c_mask(&r) == target_c)
+						|| (tier == 1 && c_mask(&r) == target_c)
+						|| tier >= 2;
+					if !ok {
+						continue;
+					}
+					let cost: u32 = (0..6).map(|e| bab_state_cost(states[e], r[e]) + if (must_match >> e) & 1 != 0 && r[e] != states[e] { 10_000 } else { 0 }).sum();
+					if best.is_none_or(|(_, _, bc)| cost < bc) {
+						best = Some((registry().bab_id(pos), yaw_index, cost));
+					}
 				}
 			}
+			if best.is_some() {
+				break;
+			}
 		}
-		if best.is_some() {
-			break;
-		}
-	}
-	let (v, y, _) = best.expect("bab table non-empty");
+		best
+	};
+	// Prefer candidates keeping L toward non-bab neighbours; fall back to
+	// the unconstrained optimum only when none exist.
+	let (v, y, _) = search(true).or_else(|| search(false)).expect("bab table non-empty");
 	(v, y)
 }
 
-/// Tier-0 fallback: archetype matching sea+channel masks exactly (min weighted cost, must-match edges priced out).
-pub fn resolve_bab_tier0(states: [u8; 6], must_match: u8) -> Option<(usize, usize)> {
+/// Tier-0 fallback: archetype matching sea+channel masks exactly (min weighted cost, must-match edges priced out, must-be-land edges hard-filtered).
+pub fn resolve_bab_tier0(states: [u8; 6], must_match: u8, must_be_land: u8) -> Option<(usize, usize)> {
 	let s_mask = |r: &[u8; 6]| -> u8 {
 		let mut m = 0u8;
 		for e in 0..6 {
@@ -260,6 +265,9 @@ pub fn resolve_bab_tier0(states: [u8; 6], must_match: u8) -> Option<(usize, usiz
 	for (pos, &(_, canon, _)) in crate::catalogue::BAB_VARIANTS.iter().enumerate() {
 		for yaw_index in 0..6 {
 			let r = bab_rotate_states(canon, yaw_index);
+			if (0..6).any(|e| (must_be_land >> e) & 1 != 0 && r[e] != 0) {
+				continue;
+			}
 			if s_mask(&r) == target_s && c_mask(&r) == target_c {
 				let cost: u32 = (0..6).map(|e| bab_state_cost(states[e], r[e]) + if (must_match >> e) & 1 != 0 && r[e] != states[e] { 10_000 } else { 0 }).sum();
 				if best.is_none_or(|(_, _, bc)| cost < bc) {

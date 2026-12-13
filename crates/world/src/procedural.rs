@@ -1746,8 +1746,8 @@ impl ProceduralWorld {
 			return false;
 		}
 		let n_edge_mask = self.water_mask(n.0, n.1);
-		let (derived, _) = self.derive_bab_states(n.0, n.1, n_edge_mask, n_river_mask, is_est, is_mouth, mudzone, sabkha, depth);
-		resolve_bab_variant(derived, 0).is_some() || resolve_bab_tier0(derived, 0).is_some()
+		let (derived, must_match, must_be_land) = self.derive_bab_states(n.0, n.1, n_edge_mask, n_river_mask, is_est, is_mouth, mudzone, sabkha, depth);
+		resolve_bab_variant(derived, 0).is_some() || resolve_bab_tier0(derived, must_match, must_be_land).is_some()
 	}
 
 	/// Derive edge states for one hex. At depth > 0, edges toward
@@ -1766,12 +1766,14 @@ impl ProceduralWorld {
 		mudzone: bool,
 		sabkha: bool,
 		depth: u32,
-	) -> ([u8; 6], u8) {
+	) -> ([u8; 6], u8, u8) {
 		let mut states = [0u8; 6];
 		let mut must_match: u8 = 0;
+		let mut must_be_land: u8 = 0;
 		for (e, &(dq, dr)) in HEX_DIRS.iter().enumerate() {
 			let n = (q + dq, r + dr);
 			states[e] = if (edge_mask >> e) & 1 != 0 {
+				must_match |= 1 << e;
 				5
 			} else if (river_mask >> e) & 1 != 0 {
 				must_match |= 1 << e;
@@ -1782,12 +1784,13 @@ impl ProceduralWorld {
 				let n_bab = depth == 0 || self.neighbour_will_be_bab(n, depth - 1);
 				if depth > 0 && !n_bab {
 					must_match |= 1 << e;
+					must_be_land |= 1 << e;
 				}
 				let est_ctx = is_est || is_mouth || self.estuary_tiles.contains(&n) || self.mouth_tiles.contains(&n);
 				if est_ctx && n_bab { 2 } else if mudzone && n_mud && n_bab { 2 } else if n_bab && (mudzone || n_mud || sabkha || n_sab) { 1 } else { 0 }
 			};
 		}
-		(states, must_match)
+		(states, must_match, must_be_land)
 	}
 
 	/// Derive Bab-el-Mandeb edge states symmetrically from classifications
@@ -1802,7 +1805,7 @@ impl ProceduralWorld {
 		if lvl > 0 {
 			return None;
 		}
-		let (states, must_match) = self.derive_bab_states(q, r, edge_mask, river_mask, is_est, is_mouth, mudzone, sabkha, 2);
+		let (states, must_match, must_be_land) = self.derive_bab_states(q, r, edge_mask, river_mask, is_est, is_mouth, mudzone, sabkha, 2);
 		self.bab_derived.insert((q, r), states);
 		let roll = (hash_2d(q, r, self.params.seed ^ 0xBAB5) % 100) as u8;
 		if let Some(res) = resolve_bab_variant(states, roll) {
@@ -1814,9 +1817,9 @@ impl ProceduralWorld {
 		// Fallback placement is never silent: warn with the flipped
 		// edges and record the hex for world-map export/tools.
 		let resolved = if is_est || is_mouth || is_river || mudzone {
-			Some(resolve_bab_fallback(states, must_match))
+			Some(resolve_bab_fallback(states, must_match, must_be_land))
 		} else {
-			resolve_bab_tier0(states, must_match)
+			resolve_bab_tier0(states, must_match, must_be_land)
 		};
 		if let Some((variant_index, yaw_index)) = resolved {
 			let canon = registry().bab_spec_by_id(variant_index).1;
