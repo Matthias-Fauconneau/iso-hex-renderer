@@ -1,8 +1,6 @@
 # Verification Tiers (`asset-tools e2e`)
 
-What the end-to-end suite asserts, in three tiers, and when to run it.
-Parity-case axes and the limit-calibration policy live in the header
-comment above `PARITY_CASES` in `tools/src/e2e.rs`.
+What the end-to-end suite asserts, in three tiers, and when to run it. Parity-case axes and the limit-calibration policy live in the header comment above `PARITY_CASES` in `tools/src/e2e.rs`.
 
 - **Tier 1 — unit tests**: `cargo test -p iso-hex-renderer` (skip with `--skip-cargo-test`).
 - **Tier 2 — asset invariants** (no GPU; skip with `--skip-assets`): `assert-seamless` over `assets/source`, `assets/3d`, `assets/impostors` (edge height/color contracts, water-plane fan contracts), plus baked-asset checks (KTX2/FOL1 present at 7 mip levels, metadata floats parse).

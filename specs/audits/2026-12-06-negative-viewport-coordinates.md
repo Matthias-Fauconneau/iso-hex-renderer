@@ -1,7 +1,6 @@
 # Audit: Negative Viewport Height & Naga Y-Flip Removal (`2026-12-06`)
 
-**Status:** Passed (spec discrepancy fixed in `813b6c8`; all E2E checks pass)  
-**Spec:** [specs/coordinates.md](../coordinates.md)
+**Status:** Passed (spec discrepancy fixed in `813b6c8`; all E2E checks pass) **Spec:** [specs/coordinates.md](../coordinates.md)
 
 ## Scope
 

@@ -1,7 +1,6 @@
 # Audit: Vertical Camera Panning Across Render Paths (`2026-12-06`)
 
-**Status:** Passed (all paths aligned; `specs/coordinates.md` clarified in `9b898cf`)  
-**Spec:** [specs/coordinates.md](../coordinates.md)
+**Status:** Passed (all paths aligned; `specs/coordinates.md` clarified in `9b898cf`) **Spec:** [specs/coordinates.md](../coordinates.md)
 
 ## Scope
 

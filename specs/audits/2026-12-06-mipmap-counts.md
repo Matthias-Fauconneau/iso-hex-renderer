@@ -1,7 +1,6 @@
 # Audit: View Pass Mipmap Counts (`2026-12-06`)
 
-**Status:** Passed (spec aligned with implementation)  
-**Spec:** [specs/baking.md](../baking.md)
+**Status:** Passed (spec aligned with implementation) **Spec:** [specs/baking.md](../baking.md)
 
 ## Scope
 
