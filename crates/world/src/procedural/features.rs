@@ -49,6 +49,18 @@ impl super::ProceduralWorld {
 		(wx, wz, prio, u_thin, survival_prob, t)
 	}
 
+	pub(super) fn is_on_reference_islet(&self, wx: f32, wz: f32) -> bool {
+		if self.params.layout != WorldLayout::Reference {
+			return false;
+		}
+		let Some(def) = &self.params.reference else { return false };
+		def.islets.iter().any(|islet| {
+			let dx = wx - islet.x;
+			let dz = wz - islet.z;
+			dx * dx + dz * dz <= (islet.radius * 1.1).powi(2)
+		})
+	}
+
 	pub(super) fn valid_ground_cover_candidate(&mut self, gx: i32, gz: i32) -> Option<(f32, f32, u64, ())> {
 		let h = hash_2d(gx, gz, self.params.seed ^ 0x4743_4F56);
 		let jx = ((h & 0xFFFF_FFFF) as f32) / 4_294_967_296.;
@@ -350,12 +362,22 @@ impl super::ProceduralWorld {
 				if world_to_nearest_hex(wx, wz) != (q, r) {
 					continue;
 				}
+				if self.is_on_reference_islet(wx, wz) {
+					continue;
+				}
+				let field = self.sample_water_field(wx, wz);
+				let sand = self.sand_factor_from_field(wx, wz, field);
 				let hv = splitmix64(prio ^ 0xA24B_AED4_963E_E407);
 				let kind_roll = ((hv >> 16) % 100) as u8;
 				let idx = (hv >> 32) as usize;
+				if sand > 0.35 && kind_roll >= 28 {
+					continue;
+				}
 				// Coastal transition variants favor scrub trees + coastal palms; inland favors acacias, fever trees, and baobabs
 				let is_coastal_transition = variant_index == registry().full_land_ids()[1];
-				let variant = if is_coastal_transition {
+				let variant = if sand > 0.35 {
+					registry().feature_variant("palm", idx)
+				} else if is_coastal_transition {
 					if kind_roll < 32 {
 						registry().feature_variant("scrub_tree", idx)
 					} else if kind_roll < 62 {
@@ -398,6 +420,13 @@ impl super::ProceduralWorld {
 					if world_to_nearest_hex(wx, wz) != (q, r) {
 						continue;
 					}
+					if self.is_on_reference_islet(wx, wz) {
+						continue;
+					}
+					let field = self.sample_water_field(wx, wz);
+					if self.sand_factor_from_field(wx, wz, field) > 0.35 {
+						continue;
+					}
 					let swale = self.sample_swale_factor(wx, wz);
 					let savanna = self.sample_biome_savanna_factor(wx, wz);
 					let hv = splitmix64(prio ^ 0x9E37_79B9_7F4A_7C15);
@@ -427,6 +456,9 @@ impl super::ProceduralWorld {
 			let gz_min = (vc - span).floor() as i32;
 			let gz_max = (vc + span).floor() as i32;
 
+			let is_coastal_dualblob = (registry().dualblob_range().start + 2..registry().dualblob_range().end).contains(&variant_index);
+			let is_sabkha = self.is_sabkha_hex(q, r);
+			let is_mouth_or_estuary = self.mouth_tiles.contains(&(q, r)) || self.estuary_tiles.contains(&(q, r));
 			let accepted = self.select_poisson_patch(gx_min, gx_max, gz_min, gz_max, min_dist, Self::valid_mangrove_candidate);
 			for (wx, wz, prio, py_glb) in accepted {
 				if world_to_nearest_hex(wx, wz) != (q, r) {
@@ -436,15 +468,60 @@ impl super::ProceduralWorld {
 				let hv = splitmix64(prio ^ 0x5B2E_1C3A_8F0D_9417);
 				let kind_roll = ((hv >> 16) % 100) as u8;
 				let idx = (hv >> 32) as usize;
+				let field = self.sample_water_field(wx, wz);
+				let mud = self.mud_factor_from_field(wx, wz, field);
 				let variant = if py_glb < -0.04 && kind_roll < 42 {
 					registry().feature_variant("mangrove_islet", idx)
-				} else if kind_roll < 60 {
+				} else if is_sabkha || py_glb > 0.16 {
+					// Tier 1: Upper intertidal / sabkha fringe stunted scrub
+					registry().feature_variant("mangrove_bush", idx)
+				} else if is_coastal_dualblob && !self.estuary_tiles.contains(&(q, r)) {
+					// Tier 2: Exposed paleoshorelines & coral-rock terraces (wind-sheared, flat-topped)
+					if kind_roll < 25 {
+						registry().feature_variant("mangrove_bush", idx)
+					} else {
+						registry().feature_variant("mangrove_shore", idx)
+					}
+				} else if is_mouth_or_estuary && mud > 0.55 && py_glb >= 0.04 && kind_roll < 30 {
+					// Tier 4: Perennial / seasonal wadi estuaries (tallest alluvial-mud stands)
+					registry().feature_variant("mangrove_estuary", idx)
+				} else if kind_roll < 72 {
+					// Tier 3: Brackish tidal creeks & lagoon margins (dense gallery belts)
 					registry().feature_variant("mangrove", idx)
 				} else {
 					registry().feature_variant("mangrove_bush", idx)
 				};
 				let yaw = ((hv >> 40) as usize) % 6;
 				self.cells.push(HexCell { q, r, world_pos: [wx as f32, wy, wz as f32], variant_index: variant, yaw_index: yaw, caster_height: 1., decal_slice: 0 });
+			}
+		}
+
+		// Craggy rocky outcrops on Reference-layout islets
+		if self.is_on_reference_islet(cx, cz)
+			&& (registry().is_full_land(variant_index) || (registry().dualblob_range().start + 2..registry().dualblob_range().end).contains(&variant_index))
+		{
+			let hv = hash_2d(q, r, self.params.seed ^ 0x524F_434B);
+			let count = if registry().is_full_land(variant_index) { 2 } else { 1 };
+			for k in 0..count {
+				let hk = splitmix64(hv ^ (k as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+				let ang = (((hk & 0xFFFF) as f32) / 65536.) * std::f32::consts::TAU;
+				let rad = if k == 0 && registry().is_full_land(variant_index) { 0.15 } else { 0.35 + (((hk >> 16) & 0xFFFF) as f32 / 65536.) * 0.35 };
+				let wx = cx + ang.cos() * rad;
+				let wz = cz + ang.sin() * rad;
+				if !self.is_on_reference_islet(wx, wz) {
+					continue;
+				}
+				let py_glb = if registry().is_full_land(variant_index) {
+					self.full_land_surface_world_y(q, r, tile_yaw, wx, wz)
+				} else {
+					(self.coastal_surface_glb_y(q, r, variant_index, tile_yaw, wx, wz) + self.align_y_offset) * GLB_TO_WORLD_SCALE - cell_base_y
+				};
+				if !registry().is_full_land(variant_index) && py_glb < 0.02 {
+					continue;
+				}
+				let variant = registry().feature_variant("rock_outcrop", (hk >> 32) as usize);
+				let yaw = ((hk >> 40) as usize) % 6;
+				self.cells.push(HexCell { q, r, world_pos: [wx, py_glb + cell_base_y, wz], variant_index: variant, yaw_index: yaw, caster_height: 1., decal_slice: 0 });
 			}
 		}
 

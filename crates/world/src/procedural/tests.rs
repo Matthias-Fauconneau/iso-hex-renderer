@@ -25,7 +25,16 @@
 			}
 		}
 
-		let mangroves: Vec<&HexCell> = world.cells().iter().filter(|c| registry().in_feature_group(c.variant_index, "mangrove")).collect();
+		let mangroves: Vec<&HexCell> = world
+			.cells()
+			.iter()
+			.filter(|c| {
+				registry().in_feature_group(c.variant_index, "mangrove")
+					|| registry().in_feature_group(c.variant_index, "mangrove_estuary")
+					|| registry().in_feature_group(c.variant_index, "mangrove_shore")
+					|| registry().in_feature_group(c.variant_index, "mangrove_bush")
+			})
+			.collect();
 		assert!(!mangroves.is_empty(), "expected mangrove trees in procedural world");
 		let bab_has = |v: usize, st: u8| registry().is_bab(v) && registry().bab_spec_by_id(v).1.iter().any(|&x| x == st);
 		let mouth_mangroves = mangroves.iter().filter(|c| bab_has(terrain[&(c.q, c.r)], 4) && bab_has(terrain[&(c.q, c.r)], 5)).count();

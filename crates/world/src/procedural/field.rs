@@ -44,7 +44,7 @@ impl super::ProceduralWorld {
 				};
 				let detail = fbm2(wx * 0.05 + 3.1, wz * 0.05 - 2.4, p.seed ^ 0xC3, 3) * 0.10 * smoothstep(-1.0, 2.5, d)
 					+ fbm2(wx * 0.11 + 9.1, wz * 0.11 - 4.2, p.seed ^ 0xBEEF, 2) * 0.15 * smoothstep(-0.5, 2.5, d);
-				let mut elev = lerp(-0.55, 0.34, smoothstep(-2.5, 6.5, d)) + detail;
+				let mut elev = lerp(-0.55, 0.34, smoothstep(-2.5, 9.5, d)) + detail;
 				// Shallow shelf plateau: keep the nearshore seabed just
 				// below the water threshold across `shelf_width`, then
 				// drop to deep water. The water pass reads this as a wide
@@ -103,7 +103,7 @@ impl super::ProceduralWorld {
 				// carved by bab tile geometry, never field-classified
 				// water (`chan_factor <= 0` in `is_water_at` would punch
 				// water holes where authored courses converge).
-				let deep_fade = 1. - smoothstep(p.water_elev_threshold - 0.45, p.water_elev_threshold - 0.15, elev);
+				let deep_fade = 1. - smoothstep(p.water_elev_threshold - 0.14, p.water_elev_threshold - 0.02, elev);
 				let chan_factor = ((d2min.sqrt() / 1.15).clamp(0., 1.)).max(deep_fade).max(1e-6);
 				(elev, chan_factor)
 			},
@@ -294,8 +294,9 @@ impl super::ProceduralWorld {
 
 	pub(super) fn coastal_shelf_factor_from_field(&self, x: f32, z: f32, (elev, chan_factor): (f32, f32)) -> f32 {
 		let depth_below = (self.params.water_elev_threshold - elev).max(0.);
-		let warp = fbm2(x * 0.22 + 2.3, z * 0.22 - 4.7, self.params.seed ^ 0x54EF_0001, 3) * 0.16;
-		let elev_shelf = 1. - smoothstep(0.06, 0.30, depth_below + warp);
+		let warp = fbm2(x * 0.16 + 2.3, z * 0.16 - 4.7, self.params.seed ^ 0x54EF_0001, 3) * 0.18
+			+ fbm2(x * 0.42 - 5.1, z * 0.42 + 3.9, self.params.seed ^ 0x54EF_0002, 2) * 0.07;
+		let elev_shelf = 1. - smoothstep(0.05, 0.34, depth_below + warp);
 		let chan_shelf = 1. - smoothstep(0.0, 0.85, chan_factor);
 		elev_shelf.max(chan_shelf).clamp(0., 1.) as f32
 	}
@@ -316,9 +317,9 @@ impl super::ProceduralWorld {
 	pub(super) fn sand_factor_from_field(&self, x: f32, z: f32, field: (f32, f32)) -> f32 {
 		let thr = self.params.water_elev_threshold;
 		let elev = field.0;
-		let band = smoothstep(thr - 0.04, thr + 0.10, elev) * (1. - smoothstep(thr + 0.22, thr + 0.65, elev));
-		let n = (fbm2(x * 0.33 + 3.3, z * 0.33 - 8.8, self.params.seed ^ 0x5A1D, 2) * 0.5 + 0.5).clamp(0., 1.);
-		(band * (0.55 + 0.45 * n)).clamp(0., 1.) as f32
+		let band = smoothstep(thr - 0.04, thr + 0.08, elev) * (1. - smoothstep(thr + 0.24, thr + 0.44, elev));
+		let n = (fbm2(x * 0.14 + 3.3, z * 0.14 - 8.8, self.params.seed ^ 0x5A1D, 2) * 0.5 + 0.5).clamp(0., 1.);
+		(band * (0.76 + 0.24 * n)).clamp(0., 1.) as f32
 	}
 
 	pub(super) fn mud_factor_from_field(&self, x: f32, z: f32, field: (f32, f32)) -> f32 {
@@ -342,14 +343,7 @@ impl super::ProceduralWorld {
 		let n = (fbm2(x * 0.33 + 7.7, z * 0.33 - 3.9, self.params.seed ^ 0xB10E, 2) * 0.5 + 0.5).clamp(0., 1.);
 		let bank = 1. - smoothstep(0.5, 1.5, d_seg);
 		let zone = tidal * (1. - smoothstep(1.2, 2.4, d_seg));
-		let mut mud = bank.max(zone).mul_add(0.55 + 0.45 * n, 0.);
-		// Rocky islet tops: elevation supplied by the islet bump (but not
-		// sand bars, which stay pale) reads as dark rock (mud tint).
-		if elev > thr {
-			let bump = elev - self.sample_water_field_inner(x, z, true, false).0;
-			let rock = smoothstep(0.25, 0.6, bump) * smoothstep(thr, thr + 0.2, elev) * 0.85;
-			mud = mud.max(rock);
-		}
+		let mud = bank.max(zone).mul_add(0.55 + 0.45 * n, 0.);
 		mud.clamp(0., 1.) as f32
 	}
 

@@ -1,315 +1,178 @@
 {
 	"seed": 20261212,
 	"water_warp_scale": 0.0325,
-	"water_warp_amp": 9.0,
+	"water_warp_amp": 5.0,
 	"water_elev_scale": 0.01,
 	"water_elev_threshold": -0.21,
 	"channel1_scale": 0.042,
 	"channel1_width": 0.085,
 	"channel2_scale": 0.038,
 	"channel2_width": 0.075,
-	"acacia_min_dist": 0.5,
-	"acacia_density": 0.48,
+	"acacia_min_dist": 0.55,
+	"acacia_density": 0.42,
 	"acacia_broad_scale": 0.1,
 	"acacia_clump_scale": 0.34,
-	"mangrove_min_dist": 0.17,
-	"mangrove_density_min": 0.5,
-	"mangrove_density_max": 0.88,
+	"mangrove_min_dist": 0.16,
+	"mangrove_density_min": 0.55,
+	"mangrove_density_max": 0.92,
 	"mangrove_macro_scale": 0.24,
 	"mangrove_micro_scale": 0.55,
 	"mangrove_min_height": -0.18,
-	"mangrove_max_height": 0.22,
+	"mangrove_max_height": 0.24,
 	"layout": "reference",
 	"relief_amplitude": 0.0,
 	"reference": {
-		"strait_center_offset": 0.0,
-		"strait_slope": 0.06,
-		"strait_curve": 2.4,
+		"strait_center_offset": 16.5,
+		"strait_slope": 0.44,
+		"strait_curve": 1.4,
 		"half_width": 44.0,
 		"strait_angle_deg": 45.0,
 		"coast_bulges": [
 			{
-				"along": -28.0,
-				"width": 7.5,
-				"protrusion": 13.0
+				"along": 10.5,
+				"width": 5.5,
+				"protrusion": 10.5
 			},
 			{
-				"along": -14.0,
-				"width": 8.0,
-				"protrusion": 18.0
+				"along": 1.0,
+				"width": 4.0,
+				"protrusion": -3.5
 			},
 			{
-				"along": 0.0,
-				"width": 9.0,
-				"protrusion": 24.0
+				"along": -9.0,
+				"width": 5.2,
+				"protrusion": 10.0
 			},
 			{
-				"along": 14.0,
-				"width": 8.0,
-				"protrusion": 18.0
-			},
-			{
-				"along": 28.0,
-				"width": 7.5,
-				"protrusion": 13.0
+				"along": -22.5,
+				"width": 4.5,
+				"protrusion": 4.5
 			}
 		],
 		"islets": [
 			{
-				"x": -7.0711,
-				"z": -49.4975,
-				"radius": 6.5,
-				"height": 1.25
+				"x": 5.44,
+				"z": -23.69,
+				"radius": 3.3,
+				"height": 1.35
 			},
 			{
-				"x": -1.4142,
-				"z": -39.598,
-				"radius": 2.3,
+				"x": 1.91,
+				"z": -23.83,
+				"radius": 1.0,
 				"height": 0.85
 			},
 			{
-				"x": -22.6274,
-				"z": -56.5685,
-				"radius": 2.0,
-				"height": 0.75
+				"x": 6.60,
+				"z": -32.20,
+				"radius": 1.8,
+				"height": 1.0
 			}
 		],
-		"shelf_width": 3.2,
-		"shelf_depth": -0.22,
-		"islet_shelf_width": 1.6,
-		"bars": [
-			{
-				"x": 2.961,
-				"z": -52.4585,
-				"radius": 2.4,
-				"height": 0.5,
-				"angle_deg": 100.6421,
-				"aspect": 2.4
-			},
-			{
-				"x": 5.8858,
-				"z": -35.5843,
-				"radius": 2.4,
-				"height": 0.5,
-				"angle_deg": 77.4018,
-				"aspect": 2.4
-			},
-			{
-				"x": 9.3721,
-				"z": -19.2716,
-				"radius": 2.4,
-				"height": 0.5,
-				"angle_deg": 73.8088,
-				"aspect": 2.4
-			},
-			{
-				"x": 18.204,
-				"z": -8.3045,
-				"radius": 2.4,
-				"height": 0.5,
-				"angle_deg": 26.4846,
-				"aspect": 2.4
-			},
-			{
-				"x": 32.4184,
-				"z": -2.7199,
-				"radius": 2.4,
-				"height": 0.5,
-				"angle_deg": 21.8772,
-				"aspect": 2.4
-			},
-			{
-				"x": 47.3021,
-				"z": 2.1954,
-				"radius": 2.4,
-				"height": 0.5,
-				"angle_deg": -6.7687,
-				"aspect": 2.4
-			}
-		],
+		"shelf_width": 8.5,
+		"shelf_depth": -0.225,
+		"islet_shelf_width": 4.2,
+		"bars": [],
 		"rivers": [
 			{
-				"name": "stem_east",
+				"name": "west_creek",
 				"points": [
-					[
-						74.9533,
-						7.0711
-					],
-					[
-						67.1751,
-						3.5355
-					],
-					[
-						58.6899,
-						0.7071
-					],
-					[
-						50.2046,
-						-3.5355
-					],
-					[
-						42.4264,
-						-7.0711
-					],
-					[
-						35.3553,
-						-11.3137
-					],
-					[
-						30.052,
-						-14.4957
-					],
-					[
-						26.163,
-						-16.2635
-					]
+					[38.89, -2.40],
+					[35.35, -3.54],
+					[32.53, -2.12],
+					[28.99, -2.83],
+					[25.46, -2.12],
+					[21.92, -0.71],
+					[19.09, 0.71]
 				]
 			},
 			{
-				"name": "tributary_ne",
+				"name": "main_stem",
 				"points": [
-					[
-						73.5391,
-						-16.9706
-					],
-					[
-						60.1041,
-						-16.2635
-					],
-					[
-						46.669,
-						-15.5563
-					],
-					[
-						35.3553,
-						-15.5563
-					],
-					[
-						26.163,
-						-16.2635
-					]
-				]
-			},
-			{
-				"name": "dist_east",
-				"points": [
-					[
-						26.163,
-						-16.2635
-					],
-					[
-						29.6985,
-						-11.3137
-					],
-					[
-						32.5269,
-						-5.6569
-					],
-					[
-						34.6482,
-						-0.7071
-					],
-					[
-						36.9122,
-						2.6857
-					]
-				]
-			},
-			{
-				"name": "dist_eastmid",
-				"points": [
-					[
-						26.163,
-						-16.2635
-					],
-					[
-						26.5165,
-						-11.6673
-					],
-					[
-						25.4558,
-						-7.7782
-					],
-					[
-						23.3086,
-						-3.5096
-					]
-				]
-			},
-			{
-				"name": "dist_main",
-				"points": [
-					[
-						26.163,
-						-16.2635
-					],
-					[
-						21.5668,
-						-15.2028
-					],
-					[
-						16.617,
-						-14.4957
-					],
-					[
-						10.8302,
-						-10.8302
-					]
-				]
-			},
-			{
-				"name": "dist_westmid",
-				"points": [
-					[
-						26.163,
-						-16.2635
-					],
-					[
-						20.1525,
-						-20.1525
-					],
-					[
-						14.1421,
-						-23.3345
-					],
-					[
-						5.6355,
-						-25.4345
-					]
+					[49.78, -17.68],
+					[45.25, -19.09],
+					[40.31, -17.68],
+					[36.06, -18.38]
 				]
 			},
 			{
 				"name": "dist_west",
 				"points": [
-					[
-						26.163,
-						-16.2635
-					],
-					[
-						17.3241,
-						-25.8094
-					],
-					[
-						9.8995,
-						-31.1127
-					],
-					[
-						3.5355,
-						-34.6482
-					],
-					[
-						1.4931,
-						-41.091
-					]
+					[36.06, -18.38],
+					[34.65, -13.44],
+					[31.82, -9.90],
+					[28.99, -7.78],
+					[25.46, -4.95],
+					[21.92, -0.71],
+					[19.09, 0.71]
+				]
+			},
+			{
+				"name": "dist_center_left",
+				"points": [
+					[36.06, -18.38],
+					[31.82, -16.97],
+					[28.28, -14.85],
+					[24.04, -15.56],
+					[19.80, -16.97],
+					[17.68, -16.26]
+				]
+			},
+			{
+				"name": "dist_center_right",
+				"points": [
+					[36.06, -18.38],
+					[32.53, -21.21],
+					[28.28, -21.92],
+					[24.04, -20.51],
+					[19.80, -16.97],
+					[17.68, -16.26]
+				]
+			},
+			{
+				"name": "dist_east_loop",
+				"points": [
+					[28.28, -21.92],
+					[24.04, -24.04],
+					[20.51, -21.92],
+					[17.68, -19.09]
+				]
+			},
+			{
+				"name": "east_stem",
+				"points": [
+					[23.90, -43.56],
+					[21.92, -39.60],
+					[19.80, -35.36],
+					[19.09, -31.82]
+				]
+			},
+			{
+				"name": "east_branch_left",
+				"points": [
+					[19.09, -31.82],
+					[21.92, -28.99],
+					[22.63, -25.46],
+					[20.51, -21.92]
+				]
+			},
+			{
+				"name": "east_branch_right",
+				"points": [
+					[19.09, -31.82],
+					[16.97, -36.06],
+					[14.85, -39.60],
+					[12.73, -41.01],
+					[10.61, -41.72]
 				]
 			}
 		],
 		"stream_meander": 0.0,
 		"camera_yaw_deg": 225.0,
 		"camera_pan": [
-			3133,
-			-4870
+			5853,
+			-4139
 		],
-		"camera_zoom": 0.17
+		"camera_zoom": 0.28
 	}
 }

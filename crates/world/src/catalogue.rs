@@ -379,6 +379,17 @@ pub const BAB_VARIANTS: &[(&str, [u8; 6], f32)] = &[
 	("bab_267", [1, 1, 1, 5, 5, 2], 0.0), // derived-signature coverage
 	("bab_268", [1, 2, 2, 1, 5, 2], 0.0), // derived-signature coverage
 	("bab_269", [5, 1, 2, 2, 1, 2], 0.0), // derived-signature coverage
+	("bab_270", [0, 0, 0, 1, 3, 3], 0.0), // derived-signature coverage
+	("bab_271", [0, 0, 3, 0, 5, 5], 0.0), // derived-signature coverage
+	("bab_272", [0, 1, 1, 2, 3, 3], 0.0), // derived-signature coverage
+	("bab_273", [0, 1, 3, 0, 1, 3], 0.0), // derived-signature coverage
+	("bab_274", [0, 3, 1, 2, 3, 1], 0.0), // derived-signature coverage
+	("bab_275", [0, 3, 4, 4, 1, 1], 0.0), // derived-signature coverage
+	("bab_276", [1, 1, 2, 2, 3, 3], 0.0), // derived-signature coverage
+	("bab_277", [1, 2, 5, 2, 2, 2], 0.0), // derived-signature coverage
+	("bab_278", [2, 2, 5, 2, 4, 4], 0.0), // derived-signature coverage
+	("bab_279", [2, 4, 4, 5, 5, 4], 0.0), // derived-signature coverage
+	("bab_280", [2, 4, 5, 5, 4, 4], 0.0), // derived-signature coverage
 ];
 
 /// Slope variants as `(name, low_edge_mask, low_vert_mask)` at yaw 0.
@@ -411,6 +422,8 @@ pub const FEATURE_GROUPS: &[(&str, &[&str])] = &[
 	("acacia", &["features/vachellia_tortilis_01", "features/vachellia_tortilis_02", "features/vachellia_tortilis_03", "features/vachellia_tortilis_04", "features/vachellia_tortilis_05", "features/vachellia_tortilis_06", "features/vachellia_tortilis_07"]),
 	("mangrove", &["features/mangrove_01", "features/mangrove_02", "features/mangrove_03", "features/mangrove_04", "features/mangrove_05", "features/mangrove_06"]),
 	("mangrove_bush", &["features/mangrove_bush_01", "features/mangrove_bush_02", "features/mangrove_bush_03", "features/mangrove_bush_04"]),
+	("mangrove_shore", &["features/mangrove_shore_01", "features/mangrove_shore_02", "features/mangrove_shore_03"]),
+	("mangrove_estuary", &["features/mangrove_estuary_01", "features/mangrove_estuary_02", "features/mangrove_estuary_03"]),
 	("mangrove_islet", &["features/mangrove_islet_01", "features/mangrove_islet_02", "features/mangrove_islet_03"]),
 	("scrub_tree", &["features/scrub_tree_01", "features/scrub_tree_02", "features/scrub_tree_03", "features/scrub_tree_04"]),
 	("deadwood", &["features/deadwood_01", "features/deadwood_02", "features/deadwood_03", "features/deadwood_04"]),
@@ -421,6 +434,7 @@ pub const FEATURE_GROUPS: &[(&str, &[&str])] = &[
 	("baobab", &["features/baobab_01", "features/baobab_02", "features/baobab_03", "features/baobab_04"]),
 	("algae", &["features/algae_01", "features/algae_02", "features/algae_03", "features/algae_04", "features/algae_05", "features/algae_06"]),
 	("underwater_rock", &["features/underwater_rock_01", "features/underwater_rock_02", "features/underwater_rock_03"]),
+	("rock_outcrop", &["features/rock_outcrop_01", "features/rock_outcrop_02", "features/rock_outcrop_03"]),
 	("fish_school", &["features/fish_school_01", "features/fish_school_02"]),
 	("sea_turtle", &["features/sea_turtle_01", "features/sea_turtle_02", "features/sea_turtle_03"]),
 ];
