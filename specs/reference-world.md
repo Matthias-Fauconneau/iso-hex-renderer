@@ -20,7 +20,7 @@ A normal `ProceduralParams` file with `layout: "reference"` plus a
   reproducing the delta-front profile in `specs/bab.jpeg` (the
   single-bulge form did not match it).
 - `islets` — `[{x, z, radius, height}]` rocky islet/rocklet bumps in
-  the strait east of the front, each with the reef apron below.
+  the strait at their authored centres, each with the reef apron below.
 - `shelf_width`, `shelf_depth` — wide shallow reef shelf: the
   nearshore seabed stays at `shelf_depth` (just below the water
   threshold) for `shelf_width` world units offshore, then drops to
@@ -28,13 +28,13 @@ A normal `ProceduralParams` file with `layout: "reference"` plus a
   around the coast instead of a sharp deep drop-off.
 - `islet_shelf_width` — reef apron around each islet, fading from
   `shelf_depth` at the islet edge to deep water.
-- `bars` — elongated sand-spit elevation bumps in the embayments
-  between mouth lobes: `{x, z, radius, height, angle_deg, aspect}`
-  (elliptical falloff, major axis along `angle_deg`).
+- `bars` — authored elevation bumps centred between distributary
+  mouths: `{x, z, radius, height, angle_deg, aspect}` (elliptical
+  falloff, major axis along `angle_deg`).
 - `rivers` — designed polylines `[{name, points: [[x,z], ...]}]`,
   authored inland → offshore as hex-centre sequences (a stem and a
-  NE tributary feeding one inland junction, five distributaries to
-  mouths on the lobe tips, each ending one hex past the waterline).
+  NE tributary feeding one inland junction, five distributaries
+  ending one hex past the waterline at the `coast_bulges` centres).
   Shared points form junctions and the distributary fan;
   mouths/estuary tiles derive from the paths (land tested per hex by
   `!is_water`). `stream_meander` (0 = authored points verbatim,

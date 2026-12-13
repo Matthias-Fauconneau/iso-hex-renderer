@@ -66,7 +66,7 @@ pub struct ReferenceWorldDef {
 	/// Reef shelf width around the islet: fades from `shelf_depth` at
 	/// the islet edge to deep water (0 = none).
 	pub islet_shelf_width: f64,
-	/// Subaerial sand bars at distributary mouths (elevation bumps).
+	/// Authored elevation bumps centred between distributary mouths.
 	pub bars: Vec<ReferenceBar>,
 	/// Designed river polylines in world coords ([x, z]), authored
 	/// inland -> offshore. Shared points form junctions/distributaries.
@@ -999,7 +999,7 @@ impl ProceduralWorld {
 		match p.layout {
 			WorldLayout::Reference => {
 				// Hand-authored geography from the runtime definition:
-				// analytic coasts + delta lobe + islet bump, small fbm
+				// analytic coasts + delta bulges + islet bump, small fbm
 				// detail inland. Rivers contribute chan_factor only;
 				// actual channel tiles come from the designed graph.
 				// with_params_and_align guarantees a definition; this
