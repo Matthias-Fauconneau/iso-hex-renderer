@@ -297,7 +297,7 @@ impl App {
 		let (yaw_deg, zoom, pan, yaw_from_def) = cfg.effective_camera_with(params, explicit);
 		let nearest_step = (yaw_deg / 60.).round() as isize;
 		let snapped_deg = (nearest_step as f32) * 60.;
-		let is_exact_step = (yaw_deg - snapped_deg).abs() < 1e-3;
+		let _is_exact_step = (yaw_deg - snapped_deg).abs() < 1e-3;
 		InitialView {
 			yaw_deg,
 			yaw_from_def,
@@ -306,7 +306,7 @@ impl App {
 			view_yaw_index: nearest_step.rem_euclid(6) as usize,
 			free_yaw: yaw_deg.to_radians(),
 			drag_angle: yaw_deg.to_radians(),
-			rotating: !is_exact_step && !cfg.renderer_mode.has_free_yaw(),
+			rotating: false,
 		}
 	}
 
