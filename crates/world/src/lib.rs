@@ -2,12 +2,14 @@
 
 pub mod catalogue;
 mod decal;
+mod params;
 mod procedural;
 
 use std::collections::HashMap;
 
 pub use decal::{generate_mangrove_mud_decal_rgba, generate_seagrass_decal_rgba, generate_swale_decal_rgba, generate_turf_algae_decal_rgba};
-pub use procedural::{DEFAULT_WORLD_PARAMS_PATH, ProceduralParams, ProceduralWorld, WorldLayout, WorldMapCell, hash_2d, hex_to_world, world_to_nearest_hex};
+pub use params::{ProceduralParams, WorldLayout};
+pub use procedural::{DEFAULT_WORLD_PARAMS_PATH, ProceduralWorld, WorldMapCell, hash_2d, hex_to_world, world_to_nearest_hex};
 
 use crate::catalogue::{GLB_TO_WORLD_SCALE, registry};
 
