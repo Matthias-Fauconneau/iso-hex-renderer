@@ -9,7 +9,6 @@
 - **Independent Premise Verification**: When checking a mathematical derivation or coordinate transform, trace steps independently before deciding a verdict. Never flip signs speculatively to mask visual seam errors.
 - **Isolate One Layer at a Time**: When diagnosing composite rendering issues, isolate individual passes (lighting, shadows, or individual render modes) before debugging composite frames.
 - **Zero-Warning Discipline**: All Rust builds must compile with zero warnings (`cargo check`, `cargo test`). Fix warnings immediately rather than silencing them.
-- **Unit Tests Are `#[test]` Units**: Never add bare `assert_eq!`/`assert!` blocks as de-facto tests outside `#[test]` functions; every unit test is a named `#[test]` unit (grouping related assertions inside it is fine).
 - **No Artifacts in History**: Never commit build artifacts (`target/`, `Cargo.lock` where gitignored, generated outputs). Check `git diff --cached --stat` before every commit; artifacts that slip in must be purged by rewriting the offending commit immediately — a follow-up deletion leaves the blobs in history forever.
 - **No Legacy Shims**: Do not preserve deprecated CLI aliases, fallback branches, or compatibility shims during refactors—cleanly replace them with the canonical design.
 - **Propagate Errors With `?`**: Return `Result` and propagate fallible operations with `?` instead of calling `.unwrap()` unless an invariant is statically guaranteed and documented.
@@ -18,7 +17,7 @@
 ### Communication & Scoping
 - **Keep `AGENTS.md` High-Level**: Document implementation specifics, formulas, and numeric constants in `specs/` rather than here to prevent specification rot.
 - **Targeted, Logical Commits**: Partition distinct concerns (e.g. tooling, renderer passes, docs/specs) into separate commits. Include clear descriptions detailing the *why*, the invariants preserved, and the verification performed.
-- **Never Wrap Commit Bodies**: Write commit message bodies as unwrapped single lines per paragraph (no hard-wrapping at ~72 columns); terminals and mailers wrap for display. Applies in all repos, including upstream PR branches.
+- **Never Wrap Prose**: Commit bodies and source comments are single unwrapped lines per paragraph (no hard-wrapping at ~72 columns); terminals, mailers, and editors wrap for display. Applies in all repos, including upstream PR branches. (Spec documents keep their wrapped prose style.)
 - **Clarification First**: If a prompt or task is ambiguous, uses unexplained shorthand, or lacks crucial context, ask for clarification immediately rather than speculating.
 - **Confirm Design & Dependencies**: Ask before deviating from agreed architectural decisions or avoiding external crates/tools with hand-rolled workarounds. Propose missing CLI tools early when they improve workflows.
 - **Permanent Tools Over Ad-Hoc Scripts**: When a task needs a capability the tooling lacks (rendering, parsing, decoding, inspection), build or extend a permanent tool in the repo — or ask — instead of writing one-off scripts. Prefer existing tools and flags (`glbviewer`, `baker`, gallery, `asset-tools`) before reaching for anything new; one-off scripts are not reproducible for the next agent and duplicate logic that belongs in a maintained tool.
