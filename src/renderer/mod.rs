@@ -1196,6 +1196,31 @@ impl HexRenderer {
 		let shadow_view = self.render_shadow_pass(context, commands, shadow_uniforms, shadow_casters, shadow_size)?;
 
 		// Pass 2: Hex Tile Pass -> target swapchain/dmabuf image
+		self.render_tile_pass(context, commands, target, shadow_view, tile_uniforms, tiles, true)
+	}
+
+	/// Composites above-ground feature tiles onto `target` over an existing
+	/// color + depth buffer (e.g. after `render_water_planes`), reusing the
+	/// shadow buffer from the preceding `render` call.
+	pub fn render_overlay(&self, context: &Context, commands: &mut Commands, target: Arc<ImageView>, tile_uniforms: &HexTileUniforms, tiles: &[HexTileInstance]) -> Result {
+		if tiles.is_empty() {
+			return Ok(());
+		}
+		let shadow_view = self.shadow_buffer.borrow().clone();
+		self.render_tile_pass(context, commands, target, shadow_view, tile_uniforms, tiles, false)
+	}
+
+	#[allow(clippy::too_many_arguments)]
+	fn render_tile_pass(
+		&self,
+		context: &Context,
+		commands: &mut Commands,
+		target: Arc<ImageView>,
+		shadow_view: Arc<ImageView>,
+		tile_uniforms: &HexTileUniforms,
+		tiles: &[HexTileInstance],
+		clear: bool,
+	) -> Result {
 		let extent = target.image().extent();
 		let [w, h, _] = extent.map(|v| v as f32);
 		let depth_view = {
@@ -1243,16 +1268,35 @@ impl HexRenderer {
 			}
 		};
 
+		let color_load_op = if !clear {
+			AttachmentLoadOp::Load
+		} else if self.skip_clear {
+			AttachmentLoadOp::DontCare
+		} else {
+			AttachmentLoadOp::Clear
+		};
+		let depth_load_op = if clear { AttachmentLoadOp::Clear } else { AttachmentLoadOp::Load };
+
 		commands
 			.begin_rendering(RenderingInfo {
 				color_attachments: vec![Some(RenderingAttachmentInfo {
-					load_op: if self.skip_clear { AttachmentLoadOp::DontCare } else { AttachmentLoadOp::Clear },
+					load_op: color_load_op,
 					store_op: AttachmentStoreOp::Store,
-					clear_value: if self.skip_clear { None } else { Some(BACKGROUND_CLEAR.into()) },
+					clear_value: (clear && !self.skip_clear).then(|| BACKGROUND_CLEAR.into()),
 					..RenderingAttachmentInfo::new(target)
 				})],
-				depth_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Clear, store_op: AttachmentStoreOp::Store, clear_value: Some(1f32.into()), ..RenderingAttachmentInfo::new(depth_view.clone()) }),
-				stencil_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Clear, store_op: AttachmentStoreOp::Store, clear_value: Some(0u32.into()), ..RenderingAttachmentInfo::new(depth_view) }),
+				depth_attachment: Some(RenderingAttachmentInfo {
+					load_op: depth_load_op,
+					store_op: AttachmentStoreOp::Store,
+					clear_value: clear.then(|| 1f32.into()),
+					..RenderingAttachmentInfo::new(depth_view.clone())
+				}),
+				stencil_attachment: Some(RenderingAttachmentInfo {
+					load_op: depth_load_op,
+					store_op: AttachmentStoreOp::Store,
+					clear_value: clear.then(|| 0u32.into()),
+					..RenderingAttachmentInfo::new(depth_view)
+				}),
 				..default()
 			})?
 			.set_viewport(0, [Viewport { offset: [0., h], extent: [w, -h], ..default() }].into_iter().collect())?
@@ -1412,7 +1456,7 @@ impl HexRenderer {
 		commands
 			.begin_rendering(RenderingInfo {
 				color_attachments: vec![Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Load, store_op: AttachmentStoreOp::Store, ..RenderingAttachmentInfo::new(target) })],
-				depth_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Load, store_op: AttachmentStoreOp::DontCare, ..RenderingAttachmentInfo::new(depth_view.clone()) }),
+				depth_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Load, store_op: AttachmentStoreOp::Store, ..RenderingAttachmentInfo::new(depth_view.clone()) }),
 				stencil_attachment: Some(RenderingAttachmentInfo { load_op: AttachmentLoadOp::Load, store_op: AttachmentStoreOp::DontCare, ..RenderingAttachmentInfo::new(depth_view) }),
 				..default()
 			})?

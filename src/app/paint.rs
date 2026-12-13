@@ -503,8 +503,10 @@ impl App {
 			world_to_biome_uv: self.renderer.world_to_biome_uv(),
 		};
 
+		let reg = crate::world::catalogue::registry();
 		let mut shadow_casters = Vec::with_capacity(self.cells.len());
-		let mut tiles = Vec::with_capacity(self.cells.len());
+		let mut base_tiles = Vec::with_capacity(self.cells.len());
+		let mut overlay_tiles = Vec::new();
 		let view_cells = sorted_view_cells(&self.cells, frame.sin_v, frame.cos_v);
 		for &(wx, wz, cell) in &view_cells {
 			let wy = cell.world_pos[1];
@@ -524,7 +526,7 @@ impl App {
 			let offset_x = tex.meta.center_offset_px[0] * meta_scale;
 			let offset_y = tex.meta.center_offset_px[1] * meta_scale;
 
-			tiles.push(HexTileInstance {
+			let instance = HexTileInstance {
 				screen_pos: [sx + offset_x, sy + offset_y],
 				world_pos: view_world_pos,
 				sprite_size: [sprite_w, sprite_h],
@@ -534,19 +536,26 @@ impl App {
 				height_tex_id: tex.height_id,
 				shadow_tex_id: tex.shadow_id,
 				biome_mask_tex_id: tex.biome_mask_id,
-				decal_slice: cell.decal_slice | if crate::world::catalogue::registry().is_feature(cell.variant_index) { 0x8000_0000 } else { 0 },
+				decal_slice: cell.decal_slice | if reg.is_feature(cell.variant_index) { 0x8000_0000 } else { 0 },
 				height_scale: self.renderer.height_scale_for(cell.variant_index),
 				tint_origin: [cell.world_pos[0], cell.world_pos[2]],
-			});
+			};
+			// Above-ground features composite after water so semi-transparent canopy/fringe pixels alpha-blend over water rather than the submerged bed.
+			if reg.is_above_ground_feature(cell.variant_index) {
+				overlay_tiles.push(instance);
+			} else {
+				base_tiles.push(instance);
+			}
 		}
 
-		self.renderer.render(context, commands, target.clone(), &frame.shadow_uniforms, &shadow_casters, frame.caster_shadow_size, &tile_uniforms, &tiles)?;
+		self.renderer.render(context, commands, target.clone(), &frame.shadow_uniforms, &shadow_casters, frame.caster_shadow_size, &tile_uniforms, &base_tiles)?;
 		if let Some(depth_view) = self.renderer.depth_view() {
 			let view_proj = build_iso_ortho_view_proj(frame.width, frame.height, frame.tile_px, frame.pitch, frame.view_angle, frame.cam_off_px);
 			let water_uniforms = WaterPlaneUniforms { view_proj, glb_to_world: GLB_TO_WORLD_SCALE, use_world_y_depth: 1, sin_pitch: frame.sin, world_to_biome_uv: self.renderer.world_to_biome_uv(), ..Default::default() };
 			let water_instances = build_water_instances(&self.renderer, &self.cells);
-			self.renderer.render_water_planes(context, commands, target, depth_view, &water_uniforms, &water_instances)?;
+			self.renderer.render_water_planes(context, commands, target.clone(), depth_view, &water_uniforms, &water_instances)?;
 		}
+		self.renderer.render_overlay(context, commands, target, &tile_uniforms, &overlay_tiles)?;
 		Ok(())
 	}
 }

@@ -519,6 +519,10 @@ impl VariantRegistry {
 	pub fn is_dualblob(&self, id: usize) -> bool { self.dualblob_range.contains(&id) }
 	pub fn is_full_land(&self, id: usize) -> bool { self.full_land_ids.contains(&id) }
 	pub fn is_feature(&self, id: usize) -> bool { id >= self.feature_start }
+	pub fn is_underwater_feature(&self, id: usize) -> bool {
+		self.in_feature_group(id, "algae") || self.in_feature_group(id, "underwater_rock") || self.in_feature_group(id, "fish_school") || self.in_feature_group(id, "sea_turtle")
+	}
+	pub fn is_above_ground_feature(&self, id: usize) -> bool { self.is_feature(id) && !self.is_underwater_feature(id) }
 
 	pub fn dualblob_range(&self) -> Range<usize> { self.dualblob_range.clone() }
 	pub fn dualblob_id(&self, pos: usize) -> usize { self.dualblob_range.start + pos }

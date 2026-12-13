@@ -37,4 +37,4 @@ Architecture and invariants for decoupling water from offline tile baking and re
 - **Pass ordering (`src/app/paint.rs`)**:
   - `3d` / `impostor`: `mesh3d.render(...)` -> `render_water_planes(..., mesh3d.depth_view())` (skipped in `--3d-source` mode, which renders `assets/source/*.glb` directly).
   - `scatter`: `impostor.render(...)` -> `render_water_planes(..., impostor.depth_view())` -> `render_scatter(...)` (so elevated foliage composites over water).
-  - `sprite`: `HexRenderer::render(...)` -> `render_water_planes(..., HexRenderer::depth_view())`.
+  - `sprite`: `HexRenderer::render(...)` (terrain + underwater features, with shadow casters from all cells) -> `render_water_planes(..., HexRenderer::depth_view())` (storing depth via `AttachmentStoreOp::Store`) -> `HexRenderer::render_overlay(...)` (above-ground features, so semi-transparent edges alpha-blend over water while submerged bases remain occluded by water depth).
