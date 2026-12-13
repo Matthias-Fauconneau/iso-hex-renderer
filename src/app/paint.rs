@@ -451,7 +451,7 @@ impl App {
 			tex_lod: (512. / scatter_tile_px.max(1.)).log2().clamp(0., 6.),
 			view_sin_cos: [frame.sin_v, frame.cos_v],
 			biome_map_tex_id: self.renderer.biome_map_tex_id(),
-			_pad_view: 0,
+			feature_start: crate::world::catalogue::registry().feature_start() as u32,
 			world_to_biome_uv: self.renderer.world_to_biome_uv(),
 		};
 

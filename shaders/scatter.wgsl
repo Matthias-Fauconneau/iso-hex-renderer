@@ -24,7 +24,7 @@ struct ScatterUniforms {
     tex_lod: f32,
     view_sin_cos: vec2<f32>,
     biome_map_tex_id: u32,
-    _pad_view: u32,
+    feature_start: u32,
     world_to_biome_uv: vec4<f32>,
 };
 
@@ -213,9 +213,9 @@ fn shade_projected_texel(p: ProjectedTexel) -> vec3<f32> {
         -p.world_xz.x * u.view_sin_cos.x + p.world_xz.y * u.view_sin_cos.y,
     );
     let biome_weight = textureSampleLevel(textures[tile.biome_mask_id], linear_sampler, p.uv, u.tex_lod).r;
-    // Feature variants (index >= FEATURE_VARIANT_START = 285) keep their baked albedo.
+    // Feature variants (index >= u.feature_start) keep their baked albedo.
     var base_rgb = p.albedo.rgb;
-    if ((tile.variant_yaw >> 8u) < 285u) {
+    if ((tile.variant_yaw >> 8u) < u.feature_start) {
         base_rgb = apply_biome_shading(base_rgb, unrot_xz, biome_weight);
     } else {
         base_rgb *= instance_tint(tile.tint_origin);
