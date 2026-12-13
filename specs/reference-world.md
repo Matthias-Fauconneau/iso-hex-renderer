@@ -17,8 +17,8 @@ A normal `ProceduralParams` file with `layout: "reference"` plus a
   frame at the preset zoom, as in the target.
 - `coast_lobes` — `[{x, width, protrusion}]` gaussian bulges of the
   north shoreline toward the strait, one per distributary mouth, so
-  the delta front is scalloped into lobes separated by embayments
-  (the single-bulge form read as one smooth lobe).
+  the delta front reads as a sequence of rounded lobes separated by
+  embayments (the single-bulge form read as one smooth lobe).
 - `islets` — `[{x, z, radius, height}]` rocky islet/rocklet bumps in
   the strait east of the front, each with the reef apron below.
 - `shelf_width`, `shelf_depth` — wide shallow reef shelf: the
@@ -43,6 +43,10 @@ A normal `ProceduralParams` file with `layout: "reference"` plus a
   infrastructure retained for the main Strait generation goal,
   deliberately not used here: the hand-authored graph is
   authoritative for the benchmark.
+- Missing archetype signatures are authored as new archetypes (see
+  Diagnostics), never avoided by tweaking the river graph or
+  geography to dodge a signature: the graph follows the target
+  image, the catalogue follows the graph.
 - Channel carving is tile geometry, never field water: the reference
   sampler floors its river `chan_factor` above 0 so authored courses
   (points at hex centres) never classify as field water where they
@@ -82,6 +86,9 @@ base (yaw-0) pixel space and is yaw-invariant; solve new pans with
   cells.csv column) in the generated radius-16 world.
 - Catalogue assert-seamless clean (archetypes used by the reference
   signatures are part of the normal bab catalogue).
+- No tile family has been visually signed off yet; catalogue or
+  gallery presence does not imply approval. Hero-tile inspection
+  per `specs/ulam-tiles.md` remains pending for every family.
 
 ## Diagnostics (no renderer required)
 
