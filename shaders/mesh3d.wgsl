@@ -91,6 +91,7 @@ struct VertexOutput {
     @location(12) biome_weight: f32,
     @location(13) @interpolate(flat) decal_slice: u32,
     @location(14) @interpolate(flat) inst_height_scale: f32,
+    @location(15) @interpolate(flat) inst_origin_xz: vec2<f32>,
 };
 
 fn rotate_y(v: vec3<f32>, cos_yaw: f32, sin_yaw: f32) -> vec3<f32> {
@@ -137,6 +138,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.biome_weight = in.biome_weight;
     out.decal_slice = in.decal_slice;
     out.inst_height_scale = in.inst_height_scale;
+    out.inst_origin_xz = in.inst_world_pos.xz;
     return out;
 }
 
@@ -275,6 +277,7 @@ fn vs_shadow(in: VertexInput) -> VertexOutput {
     out.biome_weight = in.biome_weight;
     out.decal_slice = in.decal_slice;
     out.inst_height_scale = in.inst_height_scale;
+    out.inst_origin_xz = in.inst_world_pos.xz;
     return out;
 }
 
@@ -460,7 +463,7 @@ fn shade_main(in: VertexOutput, is_front: bool) -> vec4<f32> {
         shaded_rgb = apply_benthic_shading(shaded_rgb, in.world_pos.xz, in.world_pos.y, bw);
         shaded_rgb = apply_ground_decals(shaded_rgb, in.world_pos.xz, bw, in.world_pos.y, in.decal_slice, ddx_w, ddy_w);
     } else {
-        shaded_rgb *= instance_tint(in.world_pos.xz - in.local_world_pos.xz);
+        shaded_rgb *= instance_tint(in.inst_origin_xz);
     }
     albedo = vec4<f32>(shaded_rgb, albedo.a);
 
