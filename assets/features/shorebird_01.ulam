@@ -1,0 +1,2 @@
+// Wading Shorebirds (Egrets/Herons) — Variant 01
+fn main(seed: int) -> Surface = shorebird(seed: seed + 130, idx: 1);

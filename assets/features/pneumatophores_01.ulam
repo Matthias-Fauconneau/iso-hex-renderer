@@ -1,0 +1,2 @@
+// Mangrove Pneumatophores — Variant 01
+fn main(seed: int) -> Surface = pneumatophores(seed: seed + 120, idx: 1);

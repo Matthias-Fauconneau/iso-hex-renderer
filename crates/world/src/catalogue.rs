@@ -429,6 +429,7 @@ pub const FEATURE_GROUPS: &[(&str, &[&str])] = &[
 	("deadwood", &["features/deadwood_01", "features/deadwood_02", "features/deadwood_03", "features/deadwood_04"]),
 	("tussock", &["features/tussock_01", "features/tussock_02", "features/tussock_03", "features/tussock_04"]),
 	("salicornia_mat", &["features/salicornia_mat_01", "features/salicornia_mat_02", "features/salicornia_mat_03", "features/salicornia_mat_04"]),
+	("reed_bed", &["features/reed_bed_01", "features/reed_bed_02", "features/reed_bed_03"]),
 	("palm", &["features/coastal_palm_01", "features/coastal_palm_02", "features/coastal_palm_03", "features/coastal_palm_04"]),
 	("fever_tree", &["features/fever_tree_01", "features/fever_tree_02", "features/fever_tree_03", "features/fever_tree_04"]),
 	("baobab", &["features/baobab_01", "features/baobab_02", "features/baobab_03", "features/baobab_04"]),
@@ -437,6 +438,8 @@ pub const FEATURE_GROUPS: &[(&str, &[&str])] = &[
 	("rock_outcrop", &["features/rock_outcrop_01", "features/rock_outcrop_02", "features/rock_outcrop_03"]),
 	("fish_school", &["features/fish_school_01", "features/fish_school_02"]),
 	("sea_turtle", &["features/sea_turtle_01", "features/sea_turtle_02", "features/sea_turtle_03"]),
+	("pneumatophores", &["features/pneumatophores_01", "features/pneumatophores_02"]),
+	("shorebird", &["features/shorebird_01", "features/shorebird_02"]),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

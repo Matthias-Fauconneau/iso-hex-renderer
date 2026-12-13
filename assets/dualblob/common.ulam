@@ -771,6 +771,117 @@ fn mangrove_estuary(seed: int, tree_idx: int, leaf: Surface) -> Surface {
     combine([bark, canopy])
 }
 
+// --- Tall Brackish/Freshwater Reed & Sedge Bed ---
+fn reed_bed(seed: int, idx: int) -> Surface {
+    count = 36;
+    blades = range(0, count) |>> fn(i: int) -> Surface {
+        ang = i * 2.39996 + rand(seed, idx, i, 110) * 0.5;
+        dist = 0.05 + sqrt((i + 0.5) / count) * 1.15;
+        bx = cos(ang) * dist;
+        bz = sin(ang) * dist;
+        yaw = rand(seed, idx, i, 111) * 2.0 * pi;
+        ca = cos(yaw);
+        sa = sin(yaw);
+        h = 0.72 + rand(seed, idx, i, 112) * 0.62;
+        lean = 0.14 + rand(seed, idx, i, 113) * 0.24;
+        has_plume = rand(seed, idx, i, 114) < 0.28;
+        tint = 0.85 + rand(seed, idx, i, 115) * 0.28;
+        gridmesh(res_u: 2, res_v: 5, eval_point: fn(u: float, v: float) -> Vertex {
+            taper = sin(v * pi * 0.90 + 0.08);
+            lu = (u - 0.5) * 0.052 * taper;
+            sway = lean * v * v;
+            wx = bx + lu * ca - sway * sa;
+            wz = bz + lu * sa + sway * ca;
+            wy = -0.05 + v * h;
+            plume_t = if has_plume { smoothstep(0.78, 0.92, v) } else { 0.0 };
+            base_r = lerp(0.11, 0.21, v) * tint;
+            base_g = lerp(0.18, 0.34, v) * tint;
+            base_b = lerp(0.05, 0.09, v) * tint;
+            (
+                position: (x: wx, y: wy, z: wz),
+                color: (
+                    r: lerp(base_r, 0.34, plume_t),
+                    g: lerp(base_g, 0.27, plume_t),
+                    b: lerp(base_b, 0.14, plume_t),
+                ),
+                biome_weight: 0.0,
+            )
+        })
+    };
+    combine(blades) |> material(roughness: 0.76, metallic: 0.0, name: "reed_bed")
+}
+
+// --- Mangrove Pneumatophores (Vertical Intertidal Breathing Roots) ---
+fn pneumatophores(seed: int, idx: int) -> Surface {
+    count = 22;
+    roots = range(0, count) |>> fn(i: int) -> Surface {
+        ang = i * 2.39996 + rand(seed, idx, i, 120) * 0.6;
+        dist = 0.06 + sqrt((i + 0.5) / count) * 1.25;
+        bx = cos(ang) * dist;
+        bz = sin(ang) * dist;
+        h = 0.18 + rand(seed, idx, i, 121) * 0.24;
+        lx = (rand(seed, idx, i, 122) - 0.5) * 0.05;
+        lz = (rand(seed, idx, i, 123) - 0.5) * 0.05;
+        bark_tube(
+            curve: spline([
+                (x: bx, y: -0.06, z: bz),
+                (x: bx + lx * 0.5, y: h * 0.55, z: bz + lz * 0.5),
+                (x: bx + lx, y: h, z: bz + lz),
+            ]),
+            r0: 0.024, r1: 0.011, res_u: 4, res_v: 4,
+        )
+    };
+    combine(roots) |> material(roughness: 0.88, metallic: 0.0, name: "mangrove_bark")
+}
+
+// --- Wading Shorebirds (Egret/Heron idx=1, Flamingo idx=2) ---
+fn shorebird(seed: int, idx: int) -> Surface {
+    count = if idx == 2 { 3 } else { 2 };
+    birds = range(0, count) |>> fn(i: int) -> Surface {
+        ang = rand(seed, idx, i, 130) * 2.0 * pi;
+        dist = if i == 0 { 0.0 } else { 0.28 + rand(seed, idx, i, 131) * 0.35 };
+        bx = cos(ang) * dist;
+        bz = sin(ang) * dist;
+        yaw = rand(seed, idx, i, 132) * 2.0 * pi;
+        ca = cos(yaw);
+        sa = sin(yaw);
+        leg_h = if idx == 2 { 0.26 } else { 0.20 };
+        body_r = if idx == 2 { 0.82 } else { 0.80 };
+        body_g = if idx == 2 { 0.48 } else { 0.82 };
+        body_b = if idx == 2 { 0.52 } else { 0.80 };
+        body = gridmesh(res_u: 6, res_v: 5, eval_point: fn(u: float, v: float) -> Vertex {
+            phi = u * 2.0 * pi;
+            psi = v * pi;
+            lx = cos(psi) * 0.11;
+            ly = leg_h + sin(psi) * cos(phi) * 0.055;
+            lz = sin(psi) * sin(phi) * 0.045;
+            (
+                position: (x: bx + lx * ca - lz * sa, y: ly, z: bz + lx * sa + lz * ca),
+                color: (r: body_r, g: body_g, b: body_b),
+                biome_weight: 0.0,
+            )
+        });
+        neck = bark_tube(
+            curve: spline([
+                (x: bx + 0.08 * ca, y: leg_h + 0.02, z: bz + 0.08 * sa),
+                (x: bx + 0.13 * ca, y: leg_h + 0.14, z: bz + 0.13 * sa),
+                (x: bx + 0.18 * ca, y: leg_h + 0.18, z: bz + 0.18 * sa),
+            ]),
+            r0: 0.018, r1: 0.012, res_u: 4, res_v: 4,
+        );
+        leg_l = bark_tube(
+            curve: spline([(x: bx - 0.02 * sa, y: -0.02, z: bz + 0.02 * ca), (x: bx - 0.02 * sa, y: leg_h, z: bz + 0.02 * ca)]),
+            r0: 0.009, r1: 0.008, res_u: 3, res_v: 4,
+        );
+        leg_r = bark_tube(
+            curve: spline([(x: bx + 0.02 * sa, y: -0.02, z: bz - 0.02 * ca), (x: bx + 0.02 * sa, y: leg_h, z: bz - 0.02 * ca)]),
+            r0: 0.009, r1: 0.008, res_u: 3, res_v: 4,
+        );
+        combine([body, neck, leg_l, leg_r])
+    };
+    combine(birds) |> material(roughness: 0.72, metallic: 0.0, name: "shorebird")
+}
+
 // --- Offshore Mangrove Islet / Root Clump (Shallow water) ---
 fn mangrove_islet(seed: int, islet_idx: int, leaf: Surface) -> Surface {
     roots = range(0, 10) |>> fn(i: int) -> Surface {

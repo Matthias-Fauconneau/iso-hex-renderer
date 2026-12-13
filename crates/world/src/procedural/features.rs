@@ -432,7 +432,9 @@ impl super::ProceduralWorld {
 					let hv = splitmix64(prio ^ 0x9E37_79B9_7F4A_7C15);
 					let roll = ((hv >> 16) % 100) as u8;
 					let idx = (hv >> 32) as usize;
-					let variant = if swale > 0.50 && roll < 68 {
+					let variant = if swale > 0.48 && roll < 38 {
+						Some(registry().feature_variant("reed_bed", idx))
+					} else if swale > 0.50 && roll < 68 {
 						Some(registry().feature_variant("salicornia_mat", idx))
 					} else if swale < 0.35 && savanna > 0.52 && roll < 50 {
 						Some(registry().feature_variant("tussock", idx))
@@ -493,6 +495,17 @@ impl super::ProceduralWorld {
 				};
 				let yaw = ((hv >> 40) as usize) % 6;
 				self.cells.push(HexCell { q, r, world_pos: [wx as f32, wy, wz as f32], variant_index: variant, yaw_index: yaw, caster_height: 1., decal_slice: 0 });
+				// Intertidal pneumatophore root carpets & sparse wading shorebirds on mudflats
+				if is_mouth_or_estuary && (-0.04..=0.09).contains(&py_glb) && mud > 0.35 {
+					let extra_roll = ((hv >> 48) % 100) as u8;
+					if extra_roll < 32 {
+						let p_var = registry().feature_variant("pneumatophores", idx);
+						self.cells.push(HexCell { q, r, world_pos: [wx as f32 + 0.12, wy, wz as f32 - 0.08], variant_index: p_var, yaw_index: (yaw + 2) % 6, caster_height: 1., decal_slice: 0 });
+					} else if extra_roll < 38 && py_glb >= -0.02 {
+						let b_var = registry().feature_variant("shorebird", idx);
+						self.cells.push(HexCell { q, r, world_pos: [wx as f32 - 0.10, wy, wz as f32 + 0.10], variant_index: b_var, yaw_index: (yaw + 4) % 6, caster_height: 1., decal_slice: 0 });
+					}
+				}
 			}
 		}
 

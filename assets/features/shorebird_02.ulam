@@ -1,0 +1,2 @@
+// Wading Shorebirds (Flamingos) — Variant 02
+fn main(seed: int) -> Surface = shorebird(seed: seed + 130, idx: 2);

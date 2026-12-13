@@ -1,0 +1,2 @@
+// Brackish/Freshwater Reed & Sedge Bed — Variant 03
+fn main(seed: int) -> Surface = reed_bed(seed: seed + 110, idx: 3);
