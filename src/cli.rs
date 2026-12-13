@@ -95,6 +95,10 @@ pub struct AppConfig {
 	/// Skip the color attachment clear (interactive only; headless clears magenta for hole detection).
 	#[arg(skip)]
 	pub skip_clear: bool,
+
+	/// Interactive window mode (allows non-60° initial yaw in sprite mode by auto-snapping).
+	#[arg(skip)]
+	pub interactive: bool,
 }
 
 /// Which camera flags were passed explicitly, so a reference definition only
@@ -196,6 +200,7 @@ impl Default for AppConfig {
 			close_3d_tile_px: 1024.,
 			source_3d: false,
 			skip_clear: false,
+			interactive: false,
 		}
 	}
 }

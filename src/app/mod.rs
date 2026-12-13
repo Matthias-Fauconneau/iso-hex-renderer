@@ -188,6 +188,7 @@ pub struct InitialView {
 	pub free_yaw: f32,
 	pub drag_angle: f32,
 	pub rotating: bool,
+	pub snap_yaw_angles: Option<(f32, f32)>,
 }
 
 impl App {
@@ -265,7 +266,7 @@ impl App {
 			last_zoom: None,
 			view_yaw_index: view.view_yaw_index,
 			free_yaw: view.free_yaw,
-			yaw_transition: None,
+			yaw_transition: view.snap_yaw_angles.map(|(from_angle, to_angle)| YawTransition { from_angle, to_angle, start_time: Instant::now(), duration: Duration::from_millis(180) }),
 			dragging: false,
 			drag_start: None,
 			rotating: view.rotating,
@@ -287,12 +288,17 @@ impl App {
 		let nearest_step = (yaw_deg / 60.).round() as isize;
 		let snapped_deg = (nearest_step as f32) * 60.;
 		let is_exact_step = (yaw_deg - snapped_deg).abs() < 1e-3;
-		if cfg.renderer_mode == RendererMode::Sprite && !is_exact_step {
-			let source = if yaw_from_def { "from world definition camera_yaw_deg" } else { "from --yaw" };
-			return Err(format!(
-				"sprite mode requires a 60° yaw step (got {yaw_deg}° {source}, nearest {snapped_deg}°); pass a multiple of 60° via --yaw or use --renderer scatter/impostor/3d"
-			));
-		}
+		let snap_yaw_angles = if cfg.renderer_mode == RendererMode::Sprite && !is_exact_step {
+			if !cfg.interactive {
+				let source = if yaw_from_def { "from world definition camera_yaw_deg" } else { "from --yaw" };
+				return Err(format!(
+					"sprite mode requires a 60° yaw step (got {yaw_deg}° {source}, nearest {snapped_deg}°); pass a multiple of 60° via --yaw or use --renderer scatter/impostor/3d"
+				));
+			}
+			Some((yaw_deg.to_radians(), (nearest_step as f32) * FRAC_PI_3))
+		} else {
+			None
+		};
 		Ok(InitialView {
 			yaw_deg,
 			yaw_from_def,
@@ -302,6 +308,7 @@ impl App {
 			free_yaw: yaw_deg.to_radians(),
 			drag_angle: yaw_deg.to_radians(),
 			rotating: false,
+			snap_yaw_angles,
 		})
 	}
 
@@ -332,7 +339,7 @@ impl App {
 		self.last_zoom = None;
 		self.view_yaw_index = view.view_yaw_index;
 		self.free_yaw = view.free_yaw;
-		self.yaw_transition = None;
+		self.yaw_transition = view.snap_yaw_angles.map(|(from_angle, to_angle)| YawTransition { from_angle, to_angle, start_time: Instant::now(), duration: Duration::from_millis(180) });
 		self.dragging = false;
 		self.drag_start = None;
 		self.rotating = view.rotating;
@@ -924,5 +931,36 @@ mod tests {
 		assert!(!is_undragged_click(start, int2 { x: 103, y: 103 }));
 		assert!(!is_undragged_click(start, int2 { x: 105, y: 100 }));
 		assert!(!is_undragged_click(start, int2 { x: 100, y: 95 }));
+	}
+
+	#[test]
+	fn sprite_initial_view_rejects_non_60_headless_and_snaps_interactive() {
+		let params = ProceduralParams::default();
+		let explicit = ExplicitFlags::default();
+
+		let mut headless_cfg = AppConfig::default();
+		headless_cfg.renderer_mode = RendererMode::Sprite;
+		headless_cfg.initial_yaw_deg = 25.;
+		assert!(App::initial_view(&headless_cfg, &params, explicit).is_err());
+
+		let mut interactive_cfg = headless_cfg.clone();
+		interactive_cfg.interactive = true;
+		let view = App::initial_view(&interactive_cfg, &params, explicit).unwrap();
+		assert_eq!(view.view_yaw_index, 0);
+		let (from, to) = view.snap_yaw_angles.expect("expected snap transition");
+		assert!((from - 25f32.to_radians()).abs() < 1e-6);
+		assert!((to - 0.).abs() < 1e-6);
+
+		interactive_cfg.initial_yaw_deg = 195.;
+		let view_195 = App::initial_view(&interactive_cfg, &params, explicit).unwrap();
+		assert_eq!(view_195.view_yaw_index, 3);
+		let (from, to) = view_195.snap_yaw_angles.expect("expected snap transition");
+		assert!((from - 195f32.to_radians()).abs() < 1e-6);
+		assert!((to - 180f32.to_radians()).abs() < 1e-5);
+
+		interactive_cfg.initial_yaw_deg = 60.;
+		let aligned = App::initial_view(&interactive_cfg, &params, explicit).unwrap();
+		assert_eq!(aligned.view_yaw_index, 1);
+		assert!(aligned.snap_yaw_angles.is_none());
 	}
 }

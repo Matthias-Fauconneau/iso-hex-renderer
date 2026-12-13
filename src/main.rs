@@ -119,6 +119,7 @@ fn main() -> Result {
 		// clear so hole detection is unambiguous.
 		let mut app_cfg = cfg.app.clone();
 		app_cfg.skip_clear = true;
+		app_cfg.interactive = true;
 		run_with_trigger_and_gpu(
 			wakeup,
 			"iso-hex-renderer",
