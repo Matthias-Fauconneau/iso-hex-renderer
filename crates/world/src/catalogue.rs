@@ -371,6 +371,15 @@ pub const BAB_VARIANTS: &[(&str, [u8; 6], f32)] = &[
 	("bab_257", [0, 3, 3, 2, 3, 3], 0.0), // derived-signature coverage
 	("bab_258", [1, 1, 2, 4, 1, 3], 0.0), // derived-signature coverage
 	("bab_259", [2, 2, 2, 4, 5, 4], 0.0), // derived-signature coverage
+	("bab_260", [0, 0, 0, 1, 4, 1], 0.0), // derived-signature coverage
+	("bab_261", [0, 1, 1, 2, 2, 1], 0.0), // derived-signature coverage
+	("bab_262", [0, 1, 2, 2, 1, 1], 0.0), // derived-signature coverage
+	("bab_263", [0, 3, 1, 1, 1, 1], 0.0), // derived-signature coverage
+	("bab_264", [2, 2, 2, 5, 2, 4], 0.0), // derived-signature coverage
+	("bab_265", [0, 0, 1, 1, 4, 1], 0.0), // derived-signature coverage
+	("bab_266", [0, 3, 1, 3, 1, 1], 0.0), // derived-signature coverage
+	("bab_267", [1, 1, 1, 5, 5, 2], 0.0), // derived-signature coverage
+	("bab_268", [1, 2, 2, 1, 5, 2], 0.0), // derived-signature coverage
 ];
 
 /// Slope variants as `(name, low_edge_mask, low_vert_mask)` at yaw 0.
