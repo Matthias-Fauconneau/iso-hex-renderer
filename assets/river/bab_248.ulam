@@ -1,0 +1,3 @@
+#!/usr/bin/env -S ulam ../dualblob/common.ulam common.ulam bab_248.ulam
+// Bab archetype bab_248: derived signature [0, 3, 3, 5, 5, 3] (derived-signature coverage).
+fn main(seed: int) -> Surface = build_bab_tile(seed: seed, s0: 0, s1: 3, s2: 3, s3: 5, s4: 5, s5: 3, bow: 0.0);

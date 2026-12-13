@@ -346,6 +346,31 @@ pub const BAB_VARIANTS: &[(&str, [u8; 6], f32)] = &[
 	("bab_232", [0, 3, 3, 1, 2, 3], 0.0),
 	("bab_233", [2, 2, 4, 2, 5, 4], 0.0),
 	("bab_234", [2, 2, 4, 5, 5, 5], 0.0),
+	("bab_235", [0, 0, 1, 4, 1, 3], 0.0), // derived-signature coverage
+	("bab_236", [0, 0, 3, 0, 1, 4], 0.0), // derived-signature coverage
+	("bab_237", [0, 0, 3, 0, 3, 5], 0.0), // derived-signature coverage
+	("bab_238", [0, 0, 3, 0, 5, 3], 0.0), // derived-signature coverage
+	("bab_239", [0, 1, 0, 3, 1, 3], 0.0), // derived-signature coverage
+	("bab_240", [0, 1, 1, 1, 4, 3], 0.0), // derived-signature coverage
+	("bab_241", [0, 1, 3, 0, 3, 3], 0.0), // derived-signature coverage
+	("bab_242", [0, 2, 1, 0, 3, 3], 0.0), // derived-signature coverage
+	("bab_243", [0, 3, 0, 3, 3, 1], 0.0), // derived-signature coverage
+	("bab_244", [0, 3, 1, 1, 2, 3], 0.0), // derived-signature coverage
+	("bab_245", [0, 3, 1, 1, 3, 3], 0.0), // derived-signature coverage
+	("bab_246", [0, 3, 3, 1, 1, 1], 0.0), // derived-signature coverage
+	("bab_247", [0, 3, 3, 2, 1, 1], 0.0), // derived-signature coverage
+	("bab_248", [0, 3, 3, 5, 5, 3], 0.0), // derived-signature coverage
+	("bab_249", [0, 0, 1, 1, 4, 3], 0.0), // derived-signature coverage
+	("bab_250", [2, 2, 2, 2, 4, 5], 0.0), // derived-signature coverage
+	("bab_251", [0, 0, 3, 1, 2, 3], 0.0), // derived-signature coverage
+	("bab_252", [0, 0, 3, 3, 4, 1], 0.0), // derived-signature coverage
+	("bab_253", [0, 1, 1, 0, 3, 3], 0.0), // derived-signature coverage
+	("bab_254", [0, 1, 1, 5, 5, 1], 0.0), // derived-signature coverage
+	("bab_255", [0, 1, 1, 5, 5, 3], 0.0), // derived-signature coverage
+	("bab_256", [0, 1, 5, 5, 1, 1], 0.0), // derived-signature coverage
+	("bab_257", [0, 3, 3, 2, 3, 3], 0.0), // derived-signature coverage
+	("bab_258", [1, 1, 2, 4, 1, 3], 0.0), // derived-signature coverage
+	("bab_259", [2, 2, 2, 4, 5, 4], 0.0), // derived-signature coverage
 ];
 
 /// Slope variants as `(name, low_edge_mask, low_vert_mask)` at yaw 0.
