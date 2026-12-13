@@ -76,8 +76,9 @@ pub struct ReferenceWorldDef {
 	pub rivers: Vec<ReferenceRiver>,
 	/// Meander amplitude for generated river paths (0 = authored points verbatim).
 	pub stream_meander: f64,
-	/// Benchmark camera (informational; CLI flags win): yaw 180 looks
-	/// south from the north (Arabia) shore.
+	/// Benchmark camera (informational; CLI flags win): the viewpoint
+	/// is the north-east (Arabia/Yemen) shore looking south-west
+	/// across the strait (engine yaw 180, the due-south heading).
 	pub camera_yaw_deg: f64,
 	pub camera_pan: [f64; 2],
 	pub camera_zoom: f64,

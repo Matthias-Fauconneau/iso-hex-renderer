@@ -52,7 +52,9 @@ A normal `ProceduralParams` file with `layout: "reference"` plus a
   (points at hex centres) never classify as field water where they
   converge at the junction.
 - `camera_yaw_deg`, `camera_pan` (CLI pan units), `camera_zoom` —
-  benchmark framing (informational; CLI flags win). Solve new pans
+  benchmark framing (informational; CLI flags win). The benchmark
+  viewpoint is the north-east (Arabia/Yemen) shore looking
+  south-west across the strait. Solve new pans
   with `--frame-world X,Z` / `--frame-hex Q,R` (prints the resolved
   FRAME pan) instead of hand-iterating `--pick`.
 
@@ -72,8 +74,10 @@ water so shelf tint dissolves offshore instead of ending in rectangles.
 # --yaw/--zoom/--pan flags override it)
 ```
 
-(Preset camera: yaw 180 (due south from the north/Yemen shore),
-zoom 0.17, pan `[-1774, -5017]` centred at world (-6,-24) — delta
+(Preset camera: viewpoint on the north-east (Arabia/Yemen) shore
+looking south-west across the strait — engine yaw 180 is the
+due-south heading — zoom 0.17, pan `[-1774, -5017]` centred at
+world (-6,-24) — delta
 front centre-left, islet group (west, x=-40) right-of-centre in the
 sea band, far (south) coast outside the frame. Pan is stored in
 base (yaw-0) pixel space and is yaw-invariant; solve new pans with
