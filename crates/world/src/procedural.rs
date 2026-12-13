@@ -22,10 +22,8 @@ const GROUND_COVER_GRID_ANGLE: f64 = 0.897_597_901_025_655_2;
 const UNDERWATER_GRID_ANGLE: f64 = 0.785_398_163_397_448_3;
 
 const GLB_APOTHEM: f64 = 6.;
-const GLB_GROUND_Y: f64 = 0.28;
 const GLB_BED_Y: f64 = -0.36;
 /// Canonical river crossing tilt (rad), mirroring `RIVER_CROSS_TILT` in `assets/river/common.ulam`.
-const RIVER_CROSS_TILT: f64 = 0.18;
 
 /// High-level procedural landmass layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
@@ -377,194 +375,22 @@ fn world_to_grid(wx: f64, wz: f64, cell_size: f64, angle: f64) -> (f64, f64) {
 	(lx / cell_size, lz / cell_size)
 }
 
-#[inline]
-fn ulam_hash_u64(seed: u64, x: i64, y: i64, z: i64) -> u64 {
-	const P1: u64 = 0x9e3779b97f4a7c15;
-	const P2: u64 = 0xbf58476d1ce4e5b9;
-	const P3: u64 = 0x94d049bb133111eb;
-	const P4: u64 = 0xbf58476d1ce4e5b9;
 
-	let mut h = seed.wrapping_mul(P1);
-	h ^= (x as u64).wrapping_mul(P2);
-	h = (h ^ (h >> 30)).wrapping_mul(P3);
-	h ^= (y as u64).wrapping_mul(P4);
-	h = (h ^ (h >> 27)).wrapping_mul(P1);
-	h ^= (z as u64).wrapping_mul(P2);
-	h = (h ^ (h >> 31)).wrapping_mul(P3);
-	h ^ (h >> 33)
-}
 
-#[inline]
-fn ulam_hash_coords(seed: u64, x: i64, y: i64, z: i64) -> f64 { (ulam_hash_u64(seed, x, y, z) >> 11) as f64 / ((1u64 << 53) as f64) }
-
-fn ulam_worley_2d(seed: u64, px: f32, py: f32) -> (f32, f32) {
-	let ix = px.floor() as i64;
-	let iy = py.floor() as i64;
-	let mut d1_sq = f32::INFINITY;
-	let mut best_hash = 0u64;
-
-	for dx in -1..=1 {
-		for dy in -1..=1 {
-			let cx = ix + dx;
-			let cy = iy + dy;
-			let h_base = ulam_hash_u64(seed, cx, cy, 0);
-			let jx = 0.08 + 0.84 * (ulam_hash_coords(h_base, 1, 0, 0) as f32);
-			let jy = 0.08 + 0.84 * (ulam_hash_coords(h_base, 2, 0, 0) as f32);
-			let ddx = px - (cx as f32 + jx);
-			let ddy = py - (cy as f32 + jy);
-			let dist_sq = ddx * ddx + ddy * ddy;
-			if dist_sq < d1_sq {
-				d1_sq = dist_sq;
-				best_hash = h_base;
-			}
-		}
-	}
-
-	let d1 = d1_sq.sqrt();
-	let hash = ((best_hash >> 11) as f64 / ((1u64 << 53) as f64)) as f32;
-	(d1, hash)
-}
-
-#[inline]
-fn smoothstep_f64(edge0: f64, edge1: f64, x: f64) -> f64 {
-	let t = ((x - edge0) / (edge1 - edge0)).clamp(0., 1.);
-	t * t * (3. - 2. * t)
-}
-
-#[inline]
-fn smin_f64(a: f64, b: f64, k: f64) -> f64 {
-	let h = (0.5 + 0.5 * (b - a) / k).clamp(0., 1.);
-	lerp(b, a, h) - k * h * (1. - h)
-}
-
-#[inline]
-fn hex_norm(x: f64, z: f64, apothem: f64) -> f64 { x.abs().max(x.abs() * 0.5 + z.abs() * 0.86602540378) / apothem }
-
-#[inline]
-fn dist_seg2(px: f64, pz: f64, ax: f64, az: f64, bx: f64, bz: f64) -> f64 {
-	let abx = bx - ax;
-	let abz = bz - az;
-	let len2 = abx * abx + abz * abz;
-	let t = if len2 > 0.000001 { (((px - ax) * abx + (pz - az) * abz) / len2).clamp(0., 1.) } else { 0. };
-	let dx = px - (ax + abx * t);
-	let dz = pz - (az + abz * t);
-	(dx * dx + dz * dz).sqrt()
-}
-
-#[inline]
-fn hex_vertex(v: usize, apothem: f64) -> (f64, f64) {
-	let ang = (v as f64 + 0.5) * std::f64::consts::FRAC_PI_3;
-	let rv = apothem * 1.15470053838;
-	(ang.cos() * rv, ang.sin() * rv)
-}
-
-fn dual_edge_water_dist(x: f64, z: f64, edge_mask: u8, vert_mask: u8, e: usize, apothem: f64) -> f64 {
-	if (edge_mask >> e) & 1 == 0 {
-		999.
-	} else {
-		let ang = (e as f64) * std::f64::consts::FRAC_PI_3;
-		let (ns, nc) = ang.sin_cos();
-		let (tx, tz) = (-ns, nc);
-		let half_len = apothem * 0.57735026919;
-		let v_prev = (e + 5) % 6;
-		let v_next = e;
-		let inset_a = if (vert_mask >> v_prev) & 1 != 0 { 0. } else { 1.10 };
-		let inset_b = if (vert_mask >> v_next) & 1 != 0 { 0. } else { 1.10 };
-		let ax = nc * apothem - tx * (half_len - inset_a);
-		let az = ns * apothem - tz * (half_len - inset_a);
-		let bx = nc * apothem + tx * (half_len - inset_b);
-		let bz = ns * apothem + tz * (half_len - inset_b);
-		dist_seg2(x, z, ax, az, bx, bz)
-	}
-}
-
-fn dual_vert_water_dist(x: f64, z: f64, vert_mask: u8, v: usize, apothem: f64) -> f64 {
-	if (vert_mask >> v) & 1 == 0 {
-		999.
-	} else {
-		let (px, pz) = hex_vertex(v, apothem);
-		((x - px).powi(2) + (z - pz).powi(2)).sqrt()
-	}
-}
-
-fn dual_edge_land_dist(x: f64, z: f64, edge_mask: u8, vert_mask: u8, e: usize, apothem: f64) -> f64 {
-	if (edge_mask >> e) & 1 != 0 {
-		let v_prev = (e + 5) % 6;
-		let v_next = e;
-		let d_a = if (vert_mask >> v_prev) & 1 != 0 {
-			999.
-		} else {
-			let (px, pz) = hex_vertex(v_prev, apothem);
-			((x - px).powi(2) + (z - pz).powi(2)).sqrt()
-		};
-		let d_b = if (vert_mask >> v_next) & 1 != 0 {
-			999.
-		} else {
-			let (px, pz) = hex_vertex(v_next, apothem);
-			((x - px).powi(2) + (z - pz).powi(2)).sqrt()
-		};
-		d_a.min(d_b)
-	} else {
-		let ang = (e as f64) * std::f64::consts::FRAC_PI_3;
-		let (ns, nc) = ang.sin_cos();
-		let (tx, tz) = (-ns, nc);
-		let half_len = apothem * 0.57735026919;
-		let v_prev = (e + 5) % 6;
-		let v_next = e;
-		let inset_a = if (vert_mask >> v_prev) & 1 != 0 { 2.55 } else { 0. };
-		let inset_b = if (vert_mask >> v_next) & 1 != 0 { 2.55 } else { 0. };
-		let ax = nc * apothem - tx * (half_len - inset_a);
-		let az = ns * apothem - tz * (half_len - inset_a);
-		let bx = nc * apothem + tx * (half_len - inset_b);
-		let bz = ns * apothem + tz * (half_len - inset_b);
-		dist_seg2(x, z, ax, az, bx, bz)
-	}
-}
 
 fn dual_blob_height(seed: u64, x: f64, z: f64, edge_mask: u8, vert_mask: u8, apothem: f64) -> f64 {
-	if edge_mask == 63 && vert_mask == 63 {
-		GLB_BED_Y
-	} else if edge_mask == 0 && vert_mask == 0 {
-		let hn = hex_norm(x, z, apothem);
-		let edge_blend = smoothstep_f64(0.70, 0.94, hn);
-		let und = 0.09 * (x * 0.52 + 0.3).sin() * (z * 0.48 - 0.5).cos() * (1. - edge_blend);
-		GLB_GROUND_Y + und
-	} else {
-		let hn = hex_norm(x, z, apothem);
-		let edge_blend = smoothstep_f64(0.68, 0.92, hn);
-
-		let de0 = dual_edge_water_dist(x, z, edge_mask, vert_mask, 0, apothem);
-		let de1 = dual_edge_water_dist(x, z, edge_mask, vert_mask, 1, apothem);
-		let de2 = dual_edge_water_dist(x, z, edge_mask, vert_mask, 2, apothem);
-		let de3 = dual_edge_water_dist(x, z, edge_mask, vert_mask, 3, apothem);
-		let de4 = dual_edge_water_dist(x, z, edge_mask, vert_mask, 4, apothem);
-		let de5 = dual_edge_water_dist(x, z, edge_mask, vert_mask, 5, apothem);
-		let de_min = smin_f64(smin_f64(de0, de1, 1.3), smin_f64(smin_f64(de2, de3, 1.3), smin_f64(de4, de5, 1.3), 1.3), 1.3);
-
-		let mut dv_min = 999f64;
-		for v in 0..6 {
-			dv_min = dv_min.min(dual_vert_water_dist(x, z, vert_mask, v, apothem));
-		}
-
-		let d_water = 0f64.max(de_min.min(dv_min));
-
-		let mut d_land = 999f64;
-		for e in 0..6 {
-			d_land = d_land.min(dual_edge_land_dist(x, z, edge_mask, vert_mask, e, apothem));
-		}
-		let land_lock = smoothstep_f64(0., 0.85, d_land);
-
-		let (w1_d1, _) = ulam_worley_2d(seed + 17, (x * 0.24 + 2.7) as f32, (z * 0.24 - 1.3) as f32);
-		let (_, w2_hash) = ulam_worley_2d(seed + 31, (x * 0.62 - 1.8) as f32, (z * 0.62 + 3.9) as f32);
-		let trig = 0.65 * (x * 0.48 + z * 0.35).sin() + 0.38 * (x * 0.82 - z * 0.64).cos();
-		let warp = (trig + 1.35 * (w1_d1 as f64 - 0.45) + 0.42 * (w2_hash as f64 - 0.5)) * smoothstep_f64(0.18, 1., d_water);
-
-		let d_eff = 0f64.max(d_water + warp);
-		let raw_bank = smoothstep_f64(0.45, 3.65, d_eff);
-		let bank = lerp(1., raw_bank, land_lock);
-		let und = 0.08 * (x * 0.55 + 0.4).sin() * (z * 0.50 - 0.3).cos() * land_lock * (1. - edge_blend);
-		lerp(GLB_BED_Y, GLB_GROUND_Y, bank) + und * bank
-	}
+	bob_call(
+		"dual_blob_height",
+		&[
+			ulam::Scalar::Int(seed as i64),
+			ulam::Scalar::Float(x),
+			ulam::Scalar::Float(z),
+			ulam::Scalar::Int(edge_mask as i64),
+			ulam::Scalar::Int(vert_mask as i64),
+			ulam::Scalar::Float(apothem),
+		],
+	)
+	.as_f64()
 }
 
 /// World point -> tile-local GLB coordinates (inverse yaw rotation about the hex center).
@@ -581,29 +407,8 @@ fn tile_local_glb(q: i32, r: i32, yaw_index: usize, wx: f64, wz: f64) -> (f64, f
 /// Mirror of the river tilted-crossing contract in `assets/river/common.ulam`
 /// (keep in sync): constant-sign crossing tilt, cubic pair centerlines with
 /// optional bow, curvature-windowed bank asymmetry, canonical bank profile.
-fn river_edge_normal(e: usize) -> (f64, f64) {
-	let ang = e as f64 * std::f64::consts::FRAC_PI_3;
-	let (s, c) = ang.sin_cos();
-	(c, s)
-}
 
-fn river_out_dir(e: usize) -> (f64, f64) {
-	let (nx, nz) = river_edge_normal(e);
-	let (tx, tz) = (-nz, nx);
-	let ct = RIVER_CROSS_TILT.cos();
-	let st = RIVER_CROSS_TILT.sin();
-	(nx * ct + tx * st, nz * ct + tz * st)
-}
 
-fn river_seg_closest(px: f64, pz: f64, ax: f64, az: f64, bx: f64, bz: f64, ta: f64, tb: f64) -> (f64, f64) {
-	let abx = bx - ax;
-	let abz = bz - az;
-	let len2 = abx * abx + abz * abz;
-	let tt = if len2 > 0.000001 { (((px - ax) * abx + (pz - az) * abz) / len2).clamp(0., 1.) } else { 0. };
-	let cx = ax + abx * tt;
-	let cz = az + abz * tt;
-	(((px - cx).powi(2) + (pz - cz).powi(2)).sqrt(), ta + (tb - ta) * tt)
-}
 
 /// Mirror of `river_spoke_hit` in `assets/river/common.ulam` (tilted spoke
 /// from edge `e` toward the center; `along` measured inward from the edge).
@@ -611,187 +416,55 @@ fn river_bit_count(edge_mask: u8) -> usize {
 	(0..6).filter(|e| (edge_mask >> e) & 1 != 0).count()
 }
 
-/// Mirror of `river_hit` for inland/estuary tiles: `(effective_distance, asym, along)`.
-fn bob_level_mirror(st: u8) -> f64 {
-	match st {
-		1 => 0.20,
-		2 => 0.10,
-		_ => GLB_GROUND_Y,
-	}
+thread_local! {
+	static ULAM_PROGRAM: std::cell::RefCell<Option<ulam::Program>> = const { std::cell::RefCell::new(None) };
 }
 
-fn bob_s_mask_mirror(states: [u8; 6]) -> u8 {
-	let mut m = 0u8;
-	for e in 0..6 {
-		if states[e] == 5 {
-			m |= 1 << e;
-		}
-	}
-	m
+fn smoothstep_f64(edge0: f64, edge1: f64, x: f64) -> f64 {
+	let t = ((x - edge0) / (edge1 - edge0)).clamp(0., 1.);
+	t * t * (3. - 2. * t)
 }
 
-fn bob_v_mask_mirror(states: [u8; 6]) -> u8 {
-	let mut m = 0u8;
-	for v in 0..6 {
-		if states[v] == 5 || states[(v + 1) % 6] == 5 {
-			m |= 1 << v;
-		}
-	}
-	m
+/// Evaluates the `bob_*` functions from `assets/river/common.ulam` (with `assets/dualblob/common.ulam`) via the ulam crate instead of mirroring them in Rust: one shared implementation with the baked tiles, JIT-compiled by ulam on first use.
+fn bob_call(name: &'static str, args: &[ulam::Scalar]) -> ulam::Scalar {
+	ULAM_PROGRAM.with(|p| {
+		let mut p = p.borrow_mut();
+		let program = p.get_or_insert_with(|| {
+			// Single entry point: ulam resolves the script's shebang
+			// dependency declaration (dualblob common) itself.
+			let entry = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/river/common.ulam");
+			ulam::Program::load(&[entry]).expect("load assets river/common.ulam for bob_* evaluation")
+		});
+		program.call(name, args).expect("bob_* ulam call")
+	})
 }
 
-fn bob_bank_y_mirror(d: f64, bed: f64, ws: f64) -> f64 {
-	let bank = smoothstep_f64(0.25 * ws, 1.75 * ws, d) * 0.72 + smoothstep_f64(1.75 * ws, 2.4 * ws, d) * 0.28;
-	lerp(bed, GLB_GROUND_Y, bank)
+fn bob_states(states: [u8; 6]) -> Vec<ulam::Scalar> {
+	states.iter().map(|&s| ulam::Scalar::Int(s as i64)).collect()
 }
 
-fn bob_ch_bed_mirror(st: u8) -> f64 {
-	if st == 3 { -0.06 } else { -0.18 }
-}
 
-fn bob_ch_ws_mirror(st: u8) -> f64 {
-	if st == 3 { 1.8 } else { 2.8 }
-}
 
-fn bob_channel_y_mirror(x: f64, z: f64, states: [u8; 6], apothem: f64, bow: f64) -> f64 {
-	let ch: Vec<usize> = (0..6).filter(|&e| states[e] == 3 || states[e] == 4).collect();
-	// Mouth: single channel pairs to nearest sea crossing (bed/ws via
-	// states[eb]=5 fall into the W else-branches, matching ulam stb=4).
-	let sea_eb = if ch.len() == 1 {
-		(0..6)
-			.filter(|&e| states[e] == 5)
-			.min_by_key(|&e| {
-				let d = (e as i32 - ch[0] as i32).abs();
-				d.min(6 - d)
-			})
-	} else {
-		None
-	};
-	if ch.len() == 2 || sea_eb.is_some() {
-		let (ea, eb) = if ch.len() == 2 { (ch[0], ch[1]) } else { (ch[0], sea_eb.unwrap()) };
-		let (nax, naz) = river_edge_normal(ea);
-		let (nbx, nbz) = river_edge_normal(eb);
-		let p0 = (nax * apothem, naz * apothem);
-		let p3 = (nbx * apothem, nbz * apothem);
-		let (uax, uaz) = river_out_dir(ea);
-		let (ubx, ubz) = river_out_dir(eb);
-		let tl = apothem * 0.72;
-		let p1 = (p0.0 - uax * tl, p0.1 - uaz * tl);
-		let p2 = (p3.0 - ubx * tl, p3.1 - ubz * tl);
-		let (chx, chz) = (p3.0 - p0.0, p3.1 - p0.1);
-		let clen = (chx * chx + chz * chz).sqrt();
-		let (perpx, perpz) = (-chz / clen, chx / clen);
-		let bez = |t: f64| {
-			let mt = 1. - t;
-			let off = bow * (std::f64::consts::PI * t).sin().powi(2);
-			(
-				mt * mt * mt * p0.0 + 3. * mt * mt * t * p1.0 + 3. * mt * t * t * p2.0 + t * t * t * p3.0 + perpx * off,
-				mt * mt * mt * p0.1 + 3. * mt * mt * t * p1.1 + 3. * mt * t * t * p2.1 + t * t * t * p3.1 + perpz * off,
-			)
-		};
-		let mut best = (f64::INFINITY, 0f64);
-		for i in 0..25 {
-			let ta = i as f64 * 0.04;
-			let tb = ((i + 1) as f64 * 0.04).min(1.0);
-			let qa = bez(ta);
-			let qb = bez(tb);
-			let hit = river_seg_closest(x, z, qa.0, qa.1, qb.0, qb.1, ta, tb);
-			if hit.0 < best.0 {
-				best = hit;
-			}
-		}
-		let bed = lerp(bob_ch_bed_mirror(states[ea]), bob_ch_bed_mirror(states[eb]), best.1);
-		let ws = lerp(bob_ch_ws_mirror(states[ea]), bob_ch_ws_mirror(states[eb]), best.1);
-		bob_bank_y_mirror(best.0, bed, ws)
-	} else {
-		// Junction offset mirrors bob_channel_y in river/common.ulam.
-		let (jx, jz) = if let Some(&ea) = ch.first() {
-			let (ux, uz) = river_out_dir(ea);
-			(ux * bow * apothem * 0.45, uz * bow * apothem * 0.45)
-		} else {
-			(0., 0.)
-		};
-		let sk = if bow == 0.0 { 0.0001 } else { 0.35 };
-		let smin = |a: f64, b: f64| {
-			let h = (0.5 + 0.5 * (b - a) / sk).clamp(0., 1.);
-			lerp(b, a, h) - sk * h * (1. - h)
-		};
-		let mut y = 999f64;
-		for &e in &ch {
-			let (nx, nz) = river_edge_normal(e);
-			let (d, _) = river_seg_closest(x, z, nx * apothem, nz * apothem, jx, jz, 0., 1.);
-			y = smin(y, bob_bank_y_mirror(d, bob_ch_bed_mirror(states[e]), bob_ch_ws_mirror(states[e])));
-		}
-		y
-	}
-}
 
-fn bob_rim_field_mirror(x: f64, z: f64, e: usize, states: [u8; 6], apothem: f64) -> f64 {
-	let st = states[e];
-	if st == 0 || st >= 3 {
-		return 999.;
-	}
-	let (nx, nz) = river_edge_normal(e);
-	let (tx, tz) = (-nz, nx);
-	let d_in = apothem - (x * nx + z * nz);
-	let u = x * tx + z * tz;
-	let lev = bob_level_mirror(st);
-	let lev_prev = bob_level_mirror(states[(e + 5) % 6]);
-	let lev_next = bob_level_mirror(states[(e + 1) % 6]);
-	let corner = if u < 0. { lev.max(lev_prev) } else { lev.max(lev_next) };
-	let target = lerp(lev, corner, smoothstep_f64(2.2, 3.3, u.abs()));
-	let blend = (1. - smoothstep_f64(1.2, 2.2, d_in)) * (1. - smoothstep_f64(3.35, 4.15, u.abs()));
-	if blend <= 0. { 999. } else { lerp(GLB_GROUND_Y, target, blend) }
-}
 
-/// Mirror of `bob_carve_w` in `assets/river/common.ulam`.
-fn bob_carve_w_mirror(x: f64, z: f64, states: [u8; 6], apothem: f64) -> f64 {
-	let hn = hex_norm(x, z, apothem);
-	let mut w = 1. - smoothstep_f64(0.78, 0.92, hn);
-	for e in 0..6 {
-		if states[e] == 3 || states[e] == 4 {
-			let (nx, nz) = river_edge_normal(e);
-			let (tx, tz) = (-nz, nx);
-			let u = x * tx + z * tz;
-			let d_in = apothem - (x * nx + z * nz);
-			let cw = (1. - smoothstep_f64(2.2, 3.3, u.abs())) * (1. - smoothstep_f64(1.2, 2.2, d_in));
-			w = w.max(cw);
-		}
-	}
-	w
-}
 
-/// Mirror of `bob_height` in `assets/river/common.ulam`.
-fn bob_height_mirror(seed: u64, x: f64, z: f64, states: [u8; 6], bow: f64, apothem: f64) -> f64 {
-	let mut y = dual_blob_height(seed, x, z, bob_s_mask_mirror(states), bob_v_mask_mirror(states), apothem);
-	let interior = (0..6).map(|e| bob_level_mirror(states[e])).fold(f64::INFINITY, f64::min);
-	for e in 0..6 {
-		y = y.min(bob_rim_field_mirror(x, z, e, states, apothem));
-	}
-	let mut y = y.min(lerp(GLB_GROUND_Y, bob_channel_y_mirror(x, z, states, apothem, bow), bob_carve_w_mirror(x, z, states, apothem)));
-	// Mirror of common.ulam: interior cap anchored at rim-field height,
-	// wide gentle fade (0.8-3.4 m) with no ridge crossing.
-	let d_close = apothem - (0..6).map(|e| { let (nx, nz) = river_edge_normal(e); x * nx + z * nz }).fold(f64::NEG_INFINITY, f64::max);
-	let iw = smoothstep_f64(0.8, 3.4, d_close);
-	if interior < y {
-		y = lerp(y, interior, iw);
-	}
-	for e in 0..6 {
-		let st = states[e];
-		if st == 1 || st == 2 {
-			let (nx, nz) = river_edge_normal(e);
-			let (tx, tz) = (-nz, nx);
-			let u = x * tx + z * tz;
-			let lev = bob_level_mirror(st);
-			let lev_prev = bob_level_mirror(states[(e + 5) % 6]);
-			let lev_next = bob_level_mirror(states[(e + 1) % 6]);
-			let corner = if u < 0. { lev.max(lev_prev) } else { lev.max(lev_next) };
-			let target = lerp(lev, corner, smoothstep_f64(2.2, 3.3, u.abs()));
-			let ow = smoothstep_f64(0.55, 0.95, hex_norm(x, z, apothem)) * (1. - smoothstep_f64(2.2, 3.3, u.abs()));
-			y = lerp(y, target, ow);
-		}
-	}
-	y
+
+
+
+
+
+
+
+
+
+
+
+fn bob_height(seed: u64, x: f64, z: f64, states: [u8; 6], bow: f64, apothem: f64) -> f64 {
+	let mut args = vec![ulam::Scalar::Int(seed as i64), ulam::Scalar::Float(x), ulam::Scalar::Float(z)];
+	args.extend(bob_states(states));
+	args.push(ulam::Scalar::Float(apothem));
+	args.push(ulam::Scalar::Float(bow));
+	bob_call("bob_height", &args).as_f64()
 }
 
 /// One row of `--export-world-map` data: resolved tile, classification
@@ -1027,10 +700,7 @@ impl ProceduralWorld {
 						&fallback_def
 					}
 				};
-				// Axis coordinates: s along the strait, t across it
-				// toward the far shore. Centreline and bulges are
-				// defined in this frame; islets/bars/rivers below are
-				// authored in world coordinates.
+				// Axis coordinates: s along the strait, t across it toward the far shore. Centreline and bulges are defined in this frame; islets/bars/rivers below are authored in world coordinates.
 				let (sin_a, cos_a) = def.strait_angle_deg.to_radians().sin_cos();
 				let s = x * cos_a + z * sin_a;
 				let t = -x * sin_a + z * cos_a;
@@ -2350,7 +2020,7 @@ impl ProceduralWorld {
 			+ canon[5] as u64 * 53
 			+ 1103;
 		let (lx, lz) = tile_local_glb(q, r, yaw_index, wx, wz);
-		bob_height_mirror(tile_seed, lx, lz, canon, bow as f64, GLB_APOTHEM)
+		bob_height(tile_seed, lx, lz, canon, bow as f64, GLB_APOTHEM)
 	}
 
 	fn valid_mangrove_candidate(&mut self, gx: i32, gz: i32) -> Option<(f64, f64, u64, f64)> {
@@ -2898,11 +2568,11 @@ mod tests {
 		// bab_20 open estuary water (engine states [4,4,4,2,4,4]): center sits on the W bed.
 		let states20 = [4u8, 4, 4, 2, 4, 4];
 		let seed20 = 47 + 4 * 31 + 4 * 37 + 4 * 41 + 2 * 43 + 4 * 47 + 4 * 53 + 1103;
-		let y = bob_height_mirror(seed20, 0.0, 0.0, states20, 0.0, GLB_APOTHEM);
+		let y = bob_height(seed20, 0.0, 0.0, states20, 0.0, GLB_APOTHEM);
 		assert!((y - (-0.18)).abs() < 0.03, "open water bed {y} != -0.18");
 		// bab_04 all-M interior sits at mudflat level.
 		let seed4 = 47 + 2 * (31 + 37 + 41 + 43 + 47 + 53) + 1103;
-		let y4 = bob_height_mirror(seed4, 0.0, 0.0, [2, 2, 2, 2, 2, 2], 0.0, GLB_APOTHEM);
+		let y4 = bob_height(seed4, 0.0, 0.0, [2, 2, 2, 2, 2, 2], 0.0, GLB_APOTHEM);
 		assert!(y4 > 0.04 && y4 < 0.22, "mudflat interior {y4}");
 	}
 
@@ -2982,9 +2652,9 @@ mod tests {
 	fn full_land_features_follow_terrain_undulation() {
 		let mut world = ProceduralWorld::default();
 		world.extend_radius(14);
-		let flat_y = (GLB_GROUND_Y as f32 + ALIGN_Y_OFFSET) * GLB_TO_WORLD_SCALE;
-		let min_expected = (GLB_GROUND_Y as f32 - 0.095 + ALIGN_Y_OFFSET) * GLB_TO_WORLD_SCALE;
-		let max_expected = (GLB_GROUND_Y as f32 + 0.095 + ALIGN_Y_OFFSET) * GLB_TO_WORLD_SCALE;
+		let flat_y = (0.28f32 + ALIGN_Y_OFFSET) * GLB_TO_WORLD_SCALE;
+		let min_expected = (0.28f32 - 0.095 + ALIGN_Y_OFFSET) * GLB_TO_WORLD_SCALE;
+		let max_expected = (0.28f32 + 0.095 + ALIGN_Y_OFFSET) * GLB_TO_WORLD_SCALE;
 
 		let mut ground_cover_ys = Vec::new();
 		for i in 0..world.cells().len() {

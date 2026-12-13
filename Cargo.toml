@@ -1,6 +1,6 @@
 [workspace]
 members = [".", "tools", "crates/world", "crates/shaders"]
-exclude = ["glb-opt"]
+exclude = ["glb-opt", "ulam"]
 
 [package]
 name = "iso-hex-renderer"
@@ -39,3 +39,6 @@ iso-hex-shaders = { path = 'crates/shaders' }
 
 [patch.'https://github.com/Matthias-Fauconneau/ui']
 ui= { path= 'ui' }
+
+[patch.'https://github.com/Matthias-Fauconneau/ulam']
+ulam= { path= 'ulam' }

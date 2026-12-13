@@ -1,3 +1,4 @@
+#!/usr/bin/env -S ulam ../dualblob/common.ulam
 // Bab-el-Mandeb (50 kya) hexagonal mangrove & estuary tileset (spec-native; replaces the legacy river tileset).
 // Naming: bab_* = archetype tile entries (bab_NN.ulam); bob_* = builder functions in this
 // file (mirrored as bob_*_mirror in crates/world/src/procedural.rs). Prefixes are kept

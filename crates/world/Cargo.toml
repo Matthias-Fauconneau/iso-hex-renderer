@@ -9,3 +9,4 @@ image = { version = "*", default-features = false, features = ["png"] }
 serde = { version = "*", features = ["derive"] }
 serde_json = "*"
 rayon = "*"
+ulam = { git = "https://github.com/Matthias-Fauconneau/ulam", rev = "651a263d960def5516fa2b5db2083e91a604ccd7" }
