@@ -24,13 +24,19 @@ Costs:
 
 Options, unevaluated:
 
-- Generate tiles parametrically from signatures at bake time (one
-  builder driven by edge states rather than one authored `.ulam`
-  per signature).
-- Deduplicate near-identical signatures via mirrors/rolls more
-  aggressively.
-- Accept priced fallbacks for rare signatures instead of authoring
-  exact tiles.
+- Reduce the required signature set: deduplicate near-identical
+  signatures via mirrors/rolls more aggressively, and/or accept
+  priced fallbacks for rare signatures instead of authoring exact
+  tiles. (Geometry generation itself is already parametric —
+  `build_bab_tile(seed, s0..s5, bow)` in `assets/river/common.ulam`
+  with one-line stubs per signature — so the costs above are baked
+  outputs per signature/yaw and catalogue/review churn, not
+  per-tile authoring effort; generating meshes inside the baker
+  would skip GLB intermediates but not per-signature bakes.)
+
+Note the primary renderer is sprite (see `specs/rendering.md`), so
+bake count is the operative cost: every entry in the catalogue is a
+baked sprite set at six yaws.
 
 Interim rule: new signatures still get archetypes per the
 missing-signature rule in `specs/reference-world.md` until this is

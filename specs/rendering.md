@@ -10,6 +10,8 @@ Uniform/storage structs are generated from SPIR-V reflection by `vulkano-spirv` 
 
 ## Modes
 
+**Sprite is the primary renderer** and the default at every zoom (unless `--3d-tile-px` auto-switches to 3d at close zoom); scatter, impostor, and 3d are alternatives for free yaw and close-ups.
+
 - **sprite**: baked 512px sprites per tile/yaw plus the shared runtime water fans; stepped 60° yaw with transition blending through the scatter path. Cheapest mode; unaligned initial yaw autorotates to the nearest step.
 - **scatter**: impostor terrain base at 1× resolution plus a single-pass foliage-point foreground (mip-dispatched by screen tile size); free yaw, no snapping.
 - **impostor**: trimmed meshes from `assets/impostors` with projective sprite shading (`--impostor-shading mesh|proj-checked|proj`) reprojecting baked foliage detail onto the mesh.
