@@ -46,7 +46,7 @@ pub fn build_terrain_decals(
 		let is_islet = reg.in_feature_group(cell.variant_index, "mangrove_islet");
 
 		if !swale_tex_ids.is_empty() && reg.is_full_land(cell.variant_index) {
-			let swale = world.sample_swale_factor(cell.world_pos[0] as f64, cell.world_pos[2] as f64);
+			let swale = world.sample_swale_factor(cell.world_pos[0] as f32, cell.world_pos[2] as f32);
 			if swale > 0.45 {
 				let h = hash_2d(cell.q, cell.r, seed ^ 0x5A1E_0001);
 				let u0 = (h & 0xFFFF) as f32 / 65535.;
@@ -101,7 +101,7 @@ pub fn build_terrain_decals(
 		}
 
 		if (!mud_tex_ids.is_empty() || !seagrass_tex_ids.is_empty()) && (reg.is_water(cell.variant_index) || is_coast) {
-			let shelf = world.sample_coastal_shelf_factor(cell.world_pos[0] as f64, cell.world_pos[2] as f64);
+			let shelf = world.sample_coastal_shelf_factor(cell.world_pos[0] as f32, cell.world_pos[2] as f32);
 			if shelf > 0.28 {
 				let h = hash_2d(cell.q, cell.r, seed ^ 0xBEEF_0001);
 				let u0 = (h & 0xFFFF) as f32 / 65535.;

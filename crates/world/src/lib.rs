@@ -675,7 +675,7 @@ fn hsv_to_rgb(h: f32, s: f32, v: f32) -> (u8, u8, u8) {
 
 /// Rasterize world-map PNGs (variants, classification, biome channels)
 /// plus cells.csv into `dir`. Hexagons use circumradius 1 world unit
-/// (flat left/right edges, matching `hex_center_f64`).
+/// (flat left/right edges, matching `hex_to_world`).
 pub fn export_world_map(cells_data: &[WorldMapCell], dir: &std::path::Path) -> Result<(), String> {
 	const CLASS_COLORS: [(u8, u8, u8); 7] = [
 		(176, 160, 104), // 0 land

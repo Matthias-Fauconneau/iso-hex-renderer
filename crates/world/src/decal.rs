@@ -4,13 +4,13 @@
 use super::procedural::fbm2;
 
 #[inline]
-fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
 	let t = ((x - edge0) / (edge1 - edge0)).clamp(0., 1.);
 	t * t * (3. - 2. * t)
 }
 
 #[inline]
-fn linear_to_srgb_u8(c: f64) -> u8 {
+fn linear_to_srgb_u8(c: f32) -> u8 {
 	let c = c.clamp(0., 1.);
 	let s = if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1. / 2.4) - 0.055 };
 	(s * 255. + 0.5).clamp(0., 255.) as u8
@@ -20,9 +20,9 @@ fn linear_to_srgb_u8(c: f64) -> u8 {
 pub fn generate_swale_decal_rgba(width: u32, height: u32, seed: u64) -> Vec<u8> {
 	let mut out = vec![0u8; (width * height * 4) as usize];
 	for py in 0..height {
-		let v = (py as f64 + 0.5) / height as f64 * 2. - 1.;
+		let v = (py as f32 + 0.5) / height as f32 * 2. - 1.;
 		for px in 0..width {
-			let u = (px as f64 + 0.5) / width as f64 * 2. - 1.;
+			let u = (px as f32 + 0.5) / width as f32 * 2. - 1.;
 
 			let warp_x = fbm2(u * 2.2 - 1.5, v * 2.2 + 4.3, seed ^ 0xA1, 3) * 0.28;
 			let warp_y = fbm2(u * 2.2 + 5.1, v * 2.2 - 2.9, seed ^ 0xB2, 3) * 0.28;
@@ -52,9 +52,9 @@ pub fn generate_swale_decal_rgba(width: u32, height: u32, seed: u64) -> Vec<u8> 
 pub fn generate_mangrove_mud_decal_rgba(width: u32, height: u32, seed: u64) -> Vec<u8> {
 	let mut out = vec![0u8; (width * height * 4) as usize];
 	for py in 0..height {
-		let v = (py as f64 + 0.5) / height as f64 * 2. - 1.;
+		let v = (py as f32 + 0.5) / height as f32 * 2. - 1.;
 		for px in 0..width {
-			let u = (px as f64 + 0.5) / width as f64 * 2. - 1.;
+			let u = (px as f32 + 0.5) / width as f32 * 2. - 1.;
 
 			let warp_x = fbm2(u * 2.1 + 1.9, v * 2.1 - 3.7, seed ^ 0xE1, 3) * 0.30;
 			let warp_y = fbm2(u * 2.1 - 4.3, v * 2.1 + 2.5, seed ^ 0xE2, 3) * 0.30;
@@ -85,9 +85,9 @@ pub fn generate_mangrove_mud_decal_rgba(width: u32, height: u32, seed: u64) -> V
 pub fn generate_turf_algae_decal_rgba(width: u32, height: u32, seed: u64) -> Vec<u8> {
 	let mut out = vec![0u8; (width * height * 4) as usize];
 	for py in 0..height {
-		let v = (py as f64 + 0.5) / height as f64 * 2. - 1.;
+		let v = (py as f32 + 0.5) / height as f32 * 2. - 1.;
 		for px in 0..width {
-			let u = (px as f64 + 0.5) / width as f64 * 2. - 1.;
+			let u = (px as f32 + 0.5) / width as f32 * 2. - 1.;
 
 			let warp_x = fbm2(u * 2.6 + 2.3, v * 2.6 - 1.7, seed ^ 0xA401, 3) * 0.28;
 			let warp_y = fbm2(u * 2.6 - 3.9, v * 2.6 + 2.1, seed ^ 0xA402, 3) * 0.28;
@@ -118,9 +118,9 @@ pub fn generate_turf_algae_decal_rgba(width: u32, height: u32, seed: u64) -> Vec
 pub fn generate_seagrass_decal_rgba(width: u32, height: u32, seed: u64) -> Vec<u8> {
 	let mut out = vec![0u8; (width * height * 4) as usize];
 	for py in 0..height {
-		let v = (py as f64 + 0.5) / height as f64 * 2. - 1.;
+		let v = (py as f32 + 0.5) / height as f32 * 2. - 1.;
 		for px in 0..width {
-			let u = (px as f64 + 0.5) / width as f64 * 2. - 1.;
+			let u = (px as f32 + 0.5) / width as f32 * 2. - 1.;
 
 			let warp_x = fbm2(u * 1.8 + 4.1, v * 1.8 - 2.2, seed ^ 0x5E01, 3) * 0.30;
 			let warp_y = fbm2(u * 1.8 - 2.8, v * 1.8 + 3.6, seed ^ 0x5E02, 3) * 0.30;

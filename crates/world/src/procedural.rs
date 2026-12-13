@@ -16,13 +16,13 @@ pub const DEFAULT_WORLD_PARAMS_PATH: &str = "world.json";
 const DEFAULT_SEED: u64 = 0x4D41_4E47_524F_5645; // "MANGROVE"
 const ALIGN_Y_OFFSET: f32 = 0.52;
 // World-space Poisson-disc grid angles for organic tree placement (decoupled from hex lattice).
-const TREE_GRID_ANGLE: f64 = 0.618_033_988_749_894_9;
-const MANGROVE_GRID_ANGLE: f64 = 1.139_720_764_000_000_1;
-const GROUND_COVER_GRID_ANGLE: f64 = 0.897_597_901_025_655_2;
-const UNDERWATER_GRID_ANGLE: f64 = 0.785_398_163_397_448_3;
+const TREE_GRID_ANGLE: f32 = 0.618_033_988_749_894_9;
+const MANGROVE_GRID_ANGLE: f32 = 1.139_720_764_000_000_1;
+const GROUND_COVER_GRID_ANGLE: f32 = 0.897_597_901_025_655_2;
+const UNDERWATER_GRID_ANGLE: f32 = 0.785_398_163_397_448_3;
 
-const GLB_APOTHEM: f64 = 6.;
-const GLB_BED_Y: f64 = -0.36;
+const GLB_APOTHEM: f32 = 6.;
+const GLB_BED_Y: f32 = -0.36;
 /// Canonical river crossing tilt (rad), mirroring `RIVER_CROSS_TILT` in `assets/river/common.ulam`.
 
 /// High-level procedural landmass layout.
@@ -45,10 +45,10 @@ pub enum WorldLayout {
 pub struct ReferenceWorldDef {
 	/// Strait centreline in axis coordinates (see `strait_angle_deg`):
 	/// `tc(s) = strait_center_offset + strait_slope*s + strait_curve*sin(s*0.02)`.
-	pub strait_center_offset: f64,
-	pub strait_slope: f64,
-	pub strait_curve: f64,
-	pub half_width: f64,
+	pub strait_center_offset: f32,
+	pub strait_slope: f32,
+	pub strait_curve: f32,
+	pub half_width: f32,
 	/// Bearing of the strait axis in world coordinates, in degrees
 	/// from +x (east) toward +z (south). With `u = (cos, sin)` along
 	/// the axis and `v = (-sin, cos)` across it (toward the far
@@ -58,7 +58,7 @@ pub struct ReferenceWorldDef {
 	/// coordinates (`islets`, `bars`, `rivers`) are in world frame;
 	/// `coast_bulges` centres are `s` coordinates.
 	#[serde(default)]
-	pub strait_angle_deg: f64,
+	pub strait_angle_deg: f32,
 	/// Delta-front bulges on the north-east coast: gaussian bulges of
 	/// the shoreline toward the strait (+t), one per distributary
 	/// mouth, reproducing the delta-front profile in specs/bab.jpeg.
@@ -68,13 +68,13 @@ pub struct ReferenceWorldDef {
 	/// Shallow offshore shelf: width (world units) the near-threshold
 	/// seabed plateau extends seaward before dropping to deep water
 	/// (0 = old sharp drop-off).
-	pub shelf_width: f64,
+	pub shelf_width: f32,
 	/// Shelf plateau elevation (must stay below
 	/// `water_elev_threshold` so it still classifies as water).
-	pub shelf_depth: f64,
+	pub shelf_depth: f32,
 	/// Reef shelf width around the islet: fades from `shelf_depth` at
 	/// the islet edge to deep water (0 = none).
-	pub islet_shelf_width: f64,
+	pub islet_shelf_width: f32,
 	/// Authored elevation bumps centred between distributary mouths.
 	pub bars: Vec<ReferenceBar>,
 	/// Designed river polylines in world coords ([x, z]), authored
@@ -84,48 +84,48 @@ pub struct ReferenceWorldDef {
 	/// endpoints (sources/mouths/apex preserved exactly).
 	pub rivers: Vec<ReferenceRiver>,
 	/// Meander amplitude for generated river paths (0 = authored points verbatim).
-	pub stream_meander: f64,
+	pub stream_meander: f32,
 	/// Benchmark camera (informational; CLI flags win): the viewpoint
 	/// is the north-east (Arabia/Yemen) shore looking south-west
 	/// across the strait (`camera_yaw_deg` is a compass bearing; see
 	/// specs/coordinates.md for the yaw convention).
-	pub camera_yaw_deg: f64,
-	pub camera_pan: [f64; 2],
-	pub camera_zoom: f64,
+	pub camera_yaw_deg: f32,
+	pub camera_pan: [f32; 2],
+	pub camera_zoom: f32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReferenceCoastBulge {
 	/// Centre position along the strait axis (`s` coordinate).
-	pub along: f64,
-	pub width: f64,
-	pub protrusion: f64,
+	pub along: f32,
+	pub width: f32,
+	pub protrusion: f32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReferenceIslet {
-	pub x: f64,
-	pub z: f64,
-	pub radius: f64,
-	pub height: f64,
+	pub x: f32,
+	pub z: f32,
+	pub radius: f32,
+	pub height: f32,
 }
 
-fn default_bar_aspect() -> f64 { 1.0 }
+fn default_bar_aspect() -> f32 { 1.0 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReferenceBar {
-	pub x: f64,
-	pub z: f64,
-	pub radius: f64,
-	pub height: f64,
+	pub x: f32,
+	pub z: f32,
+	pub radius: f32,
+	pub height: f32,
 	/// Direction of the bar's major axis in world (x, z), degrees from +x.
-	pub angle_deg: f64,
+	pub angle_deg: f32,
 	/// Major/minor axis ratio (>= 1; 1 = round bump).
 	#[serde(default = "default_bar_aspect")]
-	pub aspect: f64,
+	pub aspect: f32,
 }
 
 impl Default for ReferenceBar {
@@ -138,7 +138,7 @@ impl Default for ReferenceBar {
 #[serde(default)]
 pub struct ReferenceRiver {
 	pub name: String,
-	pub points: Vec<[f64; 2]>,
+	pub points: Vec<[f32; 2]>,
 }
 
 impl Default for ReferenceWorldDef {
@@ -170,26 +170,26 @@ impl Default for ReferenceWorldDef {
 pub struct ProceduralParams {
 	pub layout: WorldLayout,
 	pub seed: u64,
-	pub water_warp_scale: f64,
-	pub water_warp_amp: f64,
-	pub water_elev_scale: f64,
-	pub water_elev_threshold: f64,
-	pub channel1_scale: f64,
-	pub channel1_width: f64,
-	pub channel2_scale: f64,
-	pub channel2_width: f64,
-	pub relief_amplitude: f64,
-	pub acacia_min_dist: f64,
-	pub acacia_density: f64,
-	pub acacia_broad_scale: f64,
-	pub acacia_clump_scale: f64,
-	pub mangrove_min_dist: f64,
-	pub mangrove_density_min: f64,
-	pub mangrove_density_max: f64,
-	pub mangrove_macro_scale: f64,
-	pub mangrove_micro_scale: f64,
-	pub mangrove_min_height: f64,
-	pub mangrove_max_height: f64,
+	pub water_warp_scale: f32,
+	pub water_warp_amp: f32,
+	pub water_elev_scale: f32,
+	pub water_elev_threshold: f32,
+	pub channel1_scale: f32,
+	pub channel1_width: f32,
+	pub channel2_scale: f32,
+	pub channel2_width: f32,
+	pub relief_amplitude: f32,
+	pub acacia_min_dist: f32,
+	pub acacia_density: f32,
+	pub acacia_broad_scale: f32,
+	pub acacia_clump_scale: f32,
+	pub mangrove_min_dist: f32,
+	pub mangrove_density_min: f32,
+	pub mangrove_density_max: f32,
+	pub mangrove_macro_scale: f32,
+	pub mangrove_micro_scale: f32,
+	pub mangrove_min_height: f32,
+	pub mangrove_max_height: f32,
 	/// Hand-authored geography when `layout == Reference` (see `ReferenceWorldDef`).
 	pub reference: Option<ReferenceWorldDef>,
 }
@@ -263,9 +263,9 @@ impl ProceduralParams {
 		}
 	}
 
-	fn acacia_cell_size(&self) -> f64 { self.acacia_min_dist.max(0.05) * std::f64::consts::FRAC_1_SQRT_2 }
+	fn acacia_cell_size(&self) -> f32 { self.acacia_min_dist.max(0.05) * std::f32::consts::FRAC_1_SQRT_2 }
 
-	fn mangrove_cell_size(&self) -> f64 { self.mangrove_min_dist.max(0.05) * std::f64::consts::FRAC_1_SQRT_2 }
+	fn mangrove_cell_size(&self) -> f32 { self.mangrove_min_dist.max(0.05) * std::f32::consts::FRAC_1_SQRT_2 }
 }
 
 #[inline]
@@ -284,24 +284,24 @@ pub fn hash_2d(ix: i32, iz: i32, seed: u64) -> u64 {
 }
 
 #[inline]
-fn fade(t: f64) -> f64 { t * t * t * (t * (t * 6. - 15.) + 10.) }
+fn fade(t: f32) -> f32 { t * t * t * (t * (t * 6. - 15.) + 10.) }
 
 #[inline]
-fn lerp(a: f64, b: f64, t: f64) -> f64 { a + (b - a) * t }
+fn lerp(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
 
 #[inline]
-fn grad2(hash: u64, dx: f64, dz: f64) -> f64 {
-	let angle = (hash & 0xFFFF) as f64 * (std::f64::consts::TAU / 65536.);
+fn grad2(hash: u64, dx: f32, dz: f32) -> f32 {
+	let angle = (hash & 0xFFFF) as f32 * (std::f32::consts::TAU / 65536.);
 	let (s, c) = angle.sin_cos();
 	c * dx + s * dz
 }
 
 /// Smooth 2D gradient noise in roughly `[-1.0, 1.0]`.
-fn noise2(x: f64, z: f64, seed: u64) -> f64 {
+fn noise2(x: f32, z: f32, seed: u64) -> f32 {
 	let ix = x.floor() as i32;
 	let iz = z.floor() as i32;
-	let fx = x - ix as f64;
-	let fz = z - iz as f64;
+	let fx = x - ix as f32;
+	let fz = z - iz as f32;
 	let u = fade(fx);
 	let v = fade(fz);
 
@@ -310,10 +310,10 @@ fn noise2(x: f64, z: f64, seed: u64) -> f64 {
 	let n01 = grad2(hash_2d(ix, iz + 1, seed), fx, fz - 1.);
 	let n11 = grad2(hash_2d(ix + 1, iz + 1, seed), fx - 1., fz - 1.);
 
-	lerp(lerp(n00, n10, u), lerp(n01, n11, u), v) * std::f64::consts::SQRT_2
+	lerp(lerp(n00, n10, u), lerp(n01, n11, u), v) * std::f32::consts::SQRT_2
 }
 
-pub(super) fn fbm2(x: f64, z: f64, seed: u64, octaves: u32) -> f64 {
+pub(super) fn fbm2(x: f32, z: f32, seed: u64, octaves: u32) -> f32 {
 	let mut sum = 0.;
 	let mut amp = 0.5;
 	let mut freq = 1.;
@@ -330,16 +330,16 @@ pub(super) fn fbm2(x: f64, z: f64, seed: u64, octaves: u32) -> f64 {
 
 /// Axial hex centre in engine world coordinates (`x`, `z`).
 #[inline]
-pub fn hex_to_world(q: i32, r: i32) -> (f64, f64) {
-	let sqrt3 = 3f64.sqrt();
-	let x = sqrt3 * (q as f64 + r as f64 * 0.5);
-	let z = -1.5 * r as f64;
+pub fn hex_to_world(q: i32, r: i32) -> (f32, f32) {
+	let sqrt3 = 3f32.sqrt();
+	let x = sqrt3 * (q as f32 + r as f32 * 0.5);
+	let z = -1.5 * r as f32;
 	(x, z)
 }
 
 #[inline]
-pub fn world_to_nearest_hex(wx: f64, wz: f64) -> (i32, i32) {
-	let sqrt3 = 3f64.sqrt();
+pub fn world_to_nearest_hex(wx: f32, wz: f32) -> (i32, i32) {
+	let sqrt3 = 3f32.sqrt();
 	let rf = -wz / 1.5;
 	let qf = wx / sqrt3 - 0.5 * rf;
 	let xc = qf;
@@ -360,7 +360,7 @@ pub fn world_to_nearest_hex(wx: f64, wz: f64) -> (i32, i32) {
 }
 
 #[inline]
-fn grid_to_world(u: f64, v: f64, cell_size: f64, angle: f64) -> (f64, f64) {
+fn grid_to_world(u: f32, v: f32, cell_size: f32, angle: f32) -> (f32, f32) {
 	let (sin_g, cos_g) = angle.sin_cos();
 	let lx = u * cell_size;
 	let lz = v * cell_size;
@@ -368,7 +368,7 @@ fn grid_to_world(u: f64, v: f64, cell_size: f64, angle: f64) -> (f64, f64) {
 }
 
 #[inline]
-fn world_to_grid(wx: f64, wz: f64, cell_size: f64, angle: f64) -> (f64, f64) {
+fn world_to_grid(wx: f32, wz: f32, cell_size: f32, angle: f32) -> (f32, f32) {
 	let (sin_g, cos_g) = angle.sin_cos();
 	let lx = wx * cos_g + wz * sin_g;
 	let lz = -wx * sin_g + wz * cos_g;
@@ -378,7 +378,7 @@ fn world_to_grid(wx: f64, wz: f64, cell_size: f64, angle: f64) -> (f64, f64) {
 
 
 
-fn dual_blob_height(seed: u64, x: f64, z: f64, edge_mask: u8, vert_mask: u8, apothem: f64) -> f64 {
+fn dual_blob_height(seed: u64, x: f32, z: f32, edge_mask: u8, vert_mask: u8, apothem: f32) -> f32 {
 	bob_call(
 		"dual_blob_height",
 		&[
@@ -390,14 +390,14 @@ fn dual_blob_height(seed: u64, x: f64, z: f64, edge_mask: u8, vert_mask: u8, apo
 			ulam::Scalar::Float(apothem),
 		],
 	)
-	.as_f64()
+	.as_f32()
 }
 
 /// World point -> tile-local GLB coordinates (inverse yaw rotation about the hex center).
-fn tile_local_glb(q: i32, r: i32, yaw_index: usize, wx: f64, wz: f64) -> (f64, f64) {
+fn tile_local_glb(q: i32, r: i32, yaw_index: usize, wx: f32, wz: f32) -> (f32, f32) {
 	let (cx, cz) = hex_to_world(q, r);
-	let inv_scale = 1. / GLB_TO_WORLD_SCALE as f64;
-	let theta = (yaw_index as f64) * std::f64::consts::FRAC_PI_3;
+	let inv_scale = 1. / GLB_TO_WORLD_SCALE as f32;
+	let theta = (yaw_index as f32) * std::f32::consts::FRAC_PI_3;
 	let (sin_t, cos_t) = theta.sin_cos();
 	let dx = (wx - cx) * inv_scale;
 	let dz = (wz - cz) * inv_scale;
@@ -420,7 +420,7 @@ thread_local! {
 	static ULAM_PROGRAM: std::cell::RefCell<Option<ulam::Program>> = const { std::cell::RefCell::new(None) };
 }
 
-fn smoothstep_f64(edge0: f64, edge1: f64, x: f64) -> f64 {
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
 	let t = ((x - edge0) / (edge1 - edge0)).clamp(0., 1.);
 	t * t * (3. - 2. * t)
 }
@@ -459,12 +459,12 @@ fn bob_states(states: [u8; 6]) -> Vec<ulam::Scalar> {
 
 
 
-fn bob_height(seed: u64, x: f64, z: f64, states: [u8; 6], bow: f64, apothem: f64) -> f64 {
+fn bob_height(seed: u64, x: f32, z: f32, states: [u8; 6], bow: f32, apothem: f32) -> f32 {
 	let mut args = vec![ulam::Scalar::Int(seed as i64), ulam::Scalar::Float(x), ulam::Scalar::Float(z)];
 	args.extend(bob_states(states));
 	args.push(ulam::Scalar::Float(apothem));
 	args.push(ulam::Scalar::Float(bow));
-	bob_call("bob_height", &args).as_f64()
+	bob_call("bob_height", &args).as_f32()
 }
 
 /// One row of `--export-world-map` data: resolved tile, classification
@@ -519,7 +519,7 @@ pub struct ProceduralWorld {
 	biome_cache: Mutex<HashMap<(u32, u32, u64), HashMap<(i32, i32), [u8; 4]>>>,
 	/// World-space centerline segments (estuary/mouth reaches) driving
 	/// the biome-map mud channel; rebuilt when rivers are ensured.
-	mud_segments: Vec<(f64, f64, f64, f64)>,
+	mud_segments: Vec<(f32, f32, f32, f32)>,
 	/// Hexes whose bab archetype was fallback-resolved (see BAB-FALLBACK warnings).
 	fallback_hexes: HashSet<(i32, i32)>,
 	mud_epoch: u64,
@@ -528,7 +528,7 @@ pub struct ProceduralWorld {
 /// Replace river polyline interiors with seeded meandering walks between
 /// the authored endpoints (sources, apex junctions and mouths preserved
 /// exactly). Deterministic in `seed`; step ~3 world units (~1.7 hexes).
-fn generate_meandering_rivers(rivers: &mut Vec<ReferenceRiver>, seed: u64, amp: f64) {
+fn generate_meandering_rivers(rivers: &mut Vec<ReferenceRiver>, seed: u64, amp: f32) {
 	for (ri, river) in rivers.iter_mut().enumerate() {
 		let pts = &river.points;
 		if pts.len() < 2 {
@@ -536,10 +536,10 @@ fn generate_meandering_rivers(rivers: &mut Vec<ReferenceRiver>, seed: u64, amp: 
 		}
 		let start = pts[0];
 		let end = pts[pts.len() - 1];
-		let phase = (hash_2d(ri as i32, 777, seed ^ 0x57A3) % 6283) as f64 / 1000.0;
+		let phase = (hash_2d(ri as i32, 777, seed ^ 0x57A3) % 6283) as f32 / 1000.0;
 		let mut out = vec![start];
 		let mut pos = start;
-		let mut s = 0.0f64;
+		let mut s = 0.0f32;
 		for _ in 0..512 {
 			let dx = end[0] - pos[0];
 			let dz = end[1] - pos[1];
@@ -548,7 +548,7 @@ fn generate_meandering_rivers(rivers: &mut Vec<ReferenceRiver>, seed: u64, amp: 
 			}
 			s += 3.0;
 			let to_end = dz.atan2(dx);
-			let meander = (s * 0.35 + phase).sin() * 0.55 + fbm2(pos[0] * 0.11 + ri as f64 * 7.3, pos[1] * 0.11 - 3.1, seed ^ 0x51E7, 2) * 0.9;
+			let meander = (s * 0.35 + phase).sin() * 0.55 + fbm2(pos[0] * 0.11 + ri as f32 * 7.3, pos[1] * 0.11 - 3.1, seed ^ 0x51E7, 2) * 0.9;
 			let heading = to_end + meander * amp * 0.35;
 			pos = [pos[0] + heading.cos() * 3.0, pos[1] + heading.sin() * 3.0];
 			out.push(pos);
@@ -655,7 +655,7 @@ impl ProceduralWorld {
 			.into_iter()
 			.map(|(q, r, variant_index, yaw_index, wx, wy, wz)| {
 				let classification = self.classify_hex(q, r);
-				let field = self.sample_water_field(wx as f64, wz as f64);
+				let field = self.sample_water_field(wx as f32, wz as f32);
 				WorldMapCell {
 					q,
 					r,
@@ -665,9 +665,9 @@ impl ProceduralWorld {
 					world_x: wx,
 					world_y: wy,
 					world_z: wz,
-					savanna: self.biome_savanna_factor_from_field(wx as f64, wz as f64, field),
-					shelf: self.coastal_shelf_factor_from_field(wx as f64, wz as f64, field),
-					mud: self.mud_factor_from_field(wx as f64, wz as f64, field),
+					savanna: self.biome_savanna_factor_from_field(wx as f32, wz as f32, field),
+					shelf: self.coastal_shelf_factor_from_field(wx as f32, wz as f32, field),
+					mud: self.mud_factor_from_field(wx as f32, wz as f32, field),
 					bab_fallback: self.fallback_hexes.contains(&(q, r)),
 				}
 			})
@@ -675,10 +675,10 @@ impl ProceduralWorld {
 	}
 
 	/// Shared terrain elevation and channel factor `(elev, chan_factor)` for both `Strait` and `Archipelago`.
-	pub fn sample_water_field(&self, x: f64, z: f64) -> (f64, f64) { self.sample_water_field_inner(x, z, true, true) }
+	pub fn sample_water_field(&self, x: f32, z: f32) -> (f32, f32) { self.sample_water_field_inner(x, z, true, true) }
 
 	/// Water field with sand bars optionally excluded (bar-contribution probes).
-	fn sample_water_field_inner(&self, x: f64, z: f64, include_bars: bool, include_islet: bool) -> (f64, f64) {
+	fn sample_water_field_inner(&self, x: f32, z: f32, include_bars: bool, include_islet: bool) -> (f32, f32) {
 		let p = &self.params;
 		let wx = x + fbm2(x * p.water_warp_scale + 11.3, z * p.water_warp_scale - 7.1, p.seed ^ 0xA1, 2) * p.water_warp_amp;
 		let wz = z + fbm2(x * p.water_warp_scale - 5.7, z * p.water_warp_scale + 19.4, p.seed ^ 0xB2, 2) * p.water_warp_amp;
@@ -705,7 +705,7 @@ impl ProceduralWorld {
 				let s = x * cos_a + z * sin_a;
 				let t = -x * sin_a + z * cos_a;
 				let tc = def.strait_center_offset + def.strait_slope * s + def.strait_curve * (s * 0.02).sin();
-				let delta_bulge: f64 = def.coast_bulges.iter().map(|bulge| bulge.protrusion * (-(((s - bulge.along) / bulge.width).powi(2))).exp()).sum();
+				let delta_bulge: f32 = def.coast_bulges.iter().map(|bulge| bulge.protrusion * (-(((s - bulge.along) / bulge.width).powi(2))).exp()).sum();
 				let coast_n = tc - def.half_width + delta_bulge;
 				let coast_s = tc + def.half_width;
 				let d = if t < coast_n {
@@ -715,15 +715,15 @@ impl ProceduralWorld {
 				} else {
 					-(t - coast_n).min(coast_s - t)
 				};
-				let detail = fbm2(wx * 0.05 + 3.1, wz * 0.05 - 2.4, p.seed ^ 0xC3, 3) * 0.10 * smoothstep_f64(-1.0, 2.5, d)
-					+ fbm2(wx * 0.11 + 9.1, wz * 0.11 - 4.2, p.seed ^ 0xBEEF, 2) * 0.15 * smoothstep_f64(-0.5, 2.5, d);
-				let mut elev = lerp(-0.55, 0.34, smoothstep_f64(-2.5, 6.5, d)) + detail;
+				let detail = fbm2(wx * 0.05 + 3.1, wz * 0.05 - 2.4, p.seed ^ 0xC3, 3) * 0.10 * smoothstep(-1.0, 2.5, d)
+					+ fbm2(wx * 0.11 + 9.1, wz * 0.11 - 4.2, p.seed ^ 0xBEEF, 2) * 0.15 * smoothstep(-0.5, 2.5, d);
+				let mut elev = lerp(-0.55, 0.34, smoothstep(-2.5, 6.5, d)) + detail;
 				// Shallow shelf plateau: keep the nearshore seabed just
 				// below the water threshold across `shelf_width`, then
 				// drop to deep water. The water pass reads this as a wide
 				// turquoise reef band instead of a sharp deep drop-off.
 				if def.shelf_width > 0.0 {
-					let shelf = lerp(-0.55, def.shelf_depth, smoothstep_f64(-(2.5 + def.shelf_width), -1.0, d));
+					let shelf = lerp(-0.55, def.shelf_depth, smoothstep(-(2.5 + def.shelf_width), -1.0, d));
 					elev = elev.max(shelf);
 				}
 				if include_islet {
@@ -735,9 +735,9 @@ impl ProceduralWorld {
 					let iwx = x + fbm2(x * 0.275 + 7.7, z * 0.275 - 3.1, p.seed ^ 0x1517, 3) * 1.2;
 					let iwz = z + fbm2(x * 0.275 - 9.4, z * 0.275 + 5.9, p.seed ^ 0x1517, 3) * 1.2;
 					let dist = ((iwx - islet.x).powi(2) + (iwz - islet.z).powi(2)).sqrt();
-					elev += islet.height * (1. - smoothstep_f64(islet.radius * 0.55, islet.radius * 1.05, dist));
+					elev += islet.height * (1. - smoothstep(islet.radius * 0.55, islet.radius * 1.05, dist));
 					if def.islet_shelf_width > 0.0 {
-						let reef = lerp(def.shelf_depth, -0.55, smoothstep_f64(islet.radius, islet.radius + def.islet_shelf_width, dist));
+						let reef = lerp(def.shelf_depth, -0.55, smoothstep(islet.radius, islet.radius + def.islet_shelf_width, dist));
 						elev = elev.max(reef);
 					}
 				}
@@ -752,10 +752,10 @@ impl ProceduralWorld {
 						let v = -dx * sin_a + dz * cos_a;
 						let aspect = bar.aspect.max(1.0);
 						let q = ((u / (bar.radius * aspect)).powi(2) + (v / bar.radius).powi(2)).sqrt();
-						elev += bar.height * (1. - smoothstep_f64(0.55, 1.05, q));
+						elev += bar.height * (1. - smoothstep(0.55, 1.05, q));
 					}
 				}
-				let mut d2min = f64::INFINITY;
+				let mut d2min = f32::INFINITY;
 				for river in &def.rivers {
 					for w in river.points.windows(2) {
 						let (ax, az) = (w[0][0], w[0][1]);
@@ -776,7 +776,7 @@ impl ProceduralWorld {
 				// carved by bab tile geometry, never field-classified
 				// water (`chan_factor <= 0` in `is_water_at` would punch
 				// water holes where authored courses converge).
-				let deep_fade = 1. - smoothstep_f64(p.water_elev_threshold - 0.45, p.water_elev_threshold - 0.15, elev);
+				let deep_fade = 1. - smoothstep(p.water_elev_threshold - 0.45, p.water_elev_threshold - 0.15, elev);
 				let chan_factor = ((d2min.sqrt() / 1.15).clamp(0., 1.)).max(deep_fade).max(1e-6);
 				(elev, chan_factor)
 			},
@@ -789,15 +789,15 @@ impl ProceduralWorld {
 			},
 			WorldLayout::Strait => {
 				// Gently tilted meandering strait with a few islands and solid mainlands on both sides.
-				let (sin_a, cos_a) = 0.35_f64.sin_cos();
+				let (sin_a, cos_a) = 0.35f32.sin_cos();
 				let wu = wx * cos_a + wz * sin_a;
 				let wv = -wx * sin_a + wz * cos_a;
 				let center_0 = fbm2(4.7, 1.3, p.seed ^ 0x57A1, 2);
 				let center = (fbm2(wu * 0.022 + 4.7, 1.3, p.seed ^ 0x57A1, 2) - center_0) * 14.0;
 				let half_width = 9.0 + fbm2(wu * 0.032 - 3.1, 8.9, p.seed ^ 0x57B2, 2) * 3.5;
 				let dist = (wv - center).abs();
-				let shore_t = smoothstep_f64(half_width - 2.5, half_width + 4.5, dist);
-				let mid_strait = 1. - smoothstep_f64(half_width * 0.35, half_width * 0.85, dist);
+				let shore_t = smoothstep(half_width - 2.5, half_width + 4.5, dist);
+				let mid_strait = 1. - smoothstep(half_width * 0.35, half_width * 0.85, dist);
 
 				let island_n = fbm2(wx * 0.095 - 4.2, wz * 0.095 + 8.9, p.seed ^ 0x151A, 3);
 				let island_boost = ((island_n - 0.11) / 0.18).clamp(0., 1.) * 0.70 * mid_strait;
@@ -807,15 +807,15 @@ impl ProceduralWorld {
 		}
 	}
 
-	fn coast_elev_from_field(&self, (elev, chan_factor): (f64, f64)) -> (f64, f64) {
+	fn coast_elev_from_field(&self, (elev, chan_factor): (f32, f32)) -> (f32, f32) {
 		let coast_elev = ((elev - self.params.water_elev_threshold) / 0.28).clamp(0., 1.);
 		(coast_elev, coast_elev * chan_factor)
 	}
 
 	/// Low-frequency sinuous coastal/supratidal swale moisture mask in `[0, 1]`.
-	pub fn sample_swale_factor(&self, x: f64, z: f64) -> f32 { self.swale_factor_from_field(x, z, self.sample_water_field(x, z)) }
+	pub fn sample_swale_factor(&self, x: f32, z: f32) -> f32 { self.swale_factor_from_field(x, z, self.sample_water_field(x, z)) }
 
-	fn swale_factor_from_field(&self, x: f64, z: f64, field: (f64, f64)) -> f32 {
+	fn swale_factor_from_field(&self, x: f32, z: f32, field: (f32, f32)) -> f32 {
 		let p = &self.params;
 		let (_, coast_factor) = self.coast_elev_from_field(field);
 		// Active in coastal / supratidal zone (fades out deep inland)
@@ -826,14 +826,14 @@ impl ProceduralWorld {
 		(zone * ridge).clamp(0., 1.) as f32
 	}
 
-	pub fn sample_biome_savanna_factor(&self, x: f64, z: f64) -> f32 { self.biome_savanna_factor_from_field(x, z, self.sample_water_field(x, z)) }
+	pub fn sample_biome_savanna_factor(&self, x: f32, z: f32) -> f32 { self.biome_savanna_factor_from_field(x, z, self.sample_water_field(x, z)) }
 
-	fn biome_savanna_factor_from_field(&self, x: f64, z: f64, field: (f64, f64)) -> f32 {
+	fn biome_savanna_factor_from_field(&self, x: f32, z: f32, field: (f32, f32)) -> f32 {
 		let p = &self.params;
 		let (_, coast_factor) = self.coast_elev_from_field(field);
 		let n = (fbm2(x * 0.055 + 3.7, z * 0.055 - 5.1, p.seed ^ 0xF7, 3) * 0.5 + 0.5).clamp(0., 1.);
 		let base = (coast_factor * 0.45 + n * 0.55).clamp(0., 1.);
-		let swale = self.swale_factor_from_field(x, z, field) as f64;
+		let swale = self.swale_factor_from_field(x, z, field) as f32;
 		(base * (1. - swale * 0.45)).clamp(0., 1.) as f32
 	}
 
@@ -860,7 +860,7 @@ impl ProceduralWorld {
 		min_z -= pad;
 		max_z += pad;
 		if let (Some(w), false) = (world, short_wavelength) {
-			return w.build_biome_map_cached(min_x as f64, max_x as f64, min_z as f64, max_z as f64, size);
+			return w.build_biome_map_cached(min_x as f32, max_x as f32, min_z as f32, max_z as f32, size);
 		}
 		let span_x = (max_x - min_x).max(1.);
 		let span_z = (max_z - min_z).max(1.);
@@ -872,11 +872,11 @@ impl ProceduralWorld {
 		data.par_chunks_mut((size * 4) as usize)
 			.enumerate()
 			.for_each(|(py, row)| {
-				let v = (py as f64 + 0.5) / size as f64;
-				let z = min_z as f64 + v * span_z as f64;
+				let v = (py as f32 + 0.5) / size as f32;
+				let z = min_z as f32 + v * span_z as f32;
 				for (px, texel) in row.chunks_exact_mut(4).enumerate() {
-					let u = (px as f64 + 0.5) / size as f64;
-					let x = min_x as f64 + u * span_x as f64;
+					let u = (px as f32 + 0.5) / size as f32;
+					let x = min_x as f32 + u * span_x as f32;
 					let field = world.map(|w| w.sample_water_field(x, z));
 					let t = match (world.zip(field), short_wavelength) {
 						(Some((w, field)), false) => w.biome_savanna_factor_from_field(x, z, field),
@@ -898,19 +898,19 @@ impl ProceduralWorld {
 	/// World-space biome map whose texels sit on a power-of-two lattice (per axis), so that extending
 	/// the world between rebuilds reuses every previously computed texel and only evaluates new ones.
 	/// The window covers `[min, max]` at the coarsest lattice step that fits in `size` texels.
-	fn build_biome_map_cached(&self, min_x: f64, max_x: f64, min_z: f64, max_z: f64, size: u32) -> (Vec<u8>, [f32; 4]) {
+	fn build_biome_map_cached(&self, min_x: f32, max_x: f32, min_z: f32, max_z: f32, size: u32) -> (Vec<u8>, [f32; 4]) {
 		/// Finest texel step in world units (2^-5).
-		const BASE_STEP: f64 = 1. / 32.;
+		const BASE_STEP: f32 = 1. / 32.;
 		// Smallest level whose window of `size` texels covers the span plus one texel of alignment slack.
-		let level_for = |span: f64| -> u32 {
+		let level_for = |span: f32| -> u32 {
 			let mut level = 0;
-			while (size as f64 - 1.) * BASE_STEP * f64::from(1u32 << level) < span {
+			while (size as f32 - 1.) * BASE_STEP * ((1u32 << level) as f32) < span {
 				level += 1;
 			}
 			level
 		};
 		let (level_x, level_z) = (level_for(max_x - min_x), level_for(max_z - min_z));
-		let (step_x, step_z) = (BASE_STEP * f64::from(1u32 << level_x), BASE_STEP * f64::from(1u32 << level_z));
+		let (step_x, step_z) = (BASE_STEP * (1u32 << level_x) as f32, BASE_STEP * (1u32 << level_z) as f32);
 		let (ix0, iz0) = ((min_x / step_x).floor() as i32, (min_z / step_z).floor() as i32);
 
 		let mut caches = lock_unpoisoned(&self.biome_cache);
@@ -933,8 +933,8 @@ impl ProceduralWorld {
 		let computed: Vec<((i32, i32), [u8; 4])> = missing
 			.par_iter()
 			.map(|&(ix, iz)| {
-				let x = (f64::from(ix) + 0.5) * step_x;
-				let z = (f64::from(iz) + 0.5) * step_z;
+				let x = ((ix) as f32 + 0.5) * step_x;
+				let z = ((iz) as f32 + 0.5) * step_z;
 				let field = self.sample_water_field(x, z);
 				let t = self.biome_savanna_factor_from_field(x, z, field);
 				let shelf = self.coastal_shelf_factor_from_field(x, z, field);
@@ -957,19 +957,19 @@ impl ProceduralWorld {
 				data[idx + 3] = a;
 			}
 		}
-		let (span_x, span_z) = (f64::from(size) * step_x, f64::from(size) * step_z);
-		let (x0, z0) = (f64::from(ix0) * step_x, f64::from(iz0) * step_z);
+		let (span_x, span_z) = ((size) as f32 * step_x, (size) as f32 * step_z);
+		let (x0, z0) = ((ix0) as f32 * step_x, (iz0) as f32 * step_z);
 		(data, [(1. / span_x) as f32, (1. / span_z) as f32, (-x0 / span_x) as f32, (-z0 / span_z) as f32])
 	}
 
 	/// Organic shallow coastal shelf mask in `[0, 1]` (`1` = shallow nearshore shelf/channel, `0` = deep offshore water).
-	pub fn sample_coastal_shelf_factor(&self, x: f64, z: f64) -> f32 { self.coastal_shelf_factor_from_field(x, z, self.sample_water_field(x, z)) }
+	pub fn sample_coastal_shelf_factor(&self, x: f32, z: f32) -> f32 { self.coastal_shelf_factor_from_field(x, z, self.sample_water_field(x, z)) }
 
-	fn coastal_shelf_factor_from_field(&self, x: f64, z: f64, (elev, chan_factor): (f64, f64)) -> f32 {
+	fn coastal_shelf_factor_from_field(&self, x: f32, z: f32, (elev, chan_factor): (f32, f32)) -> f32 {
 		let depth_below = (self.params.water_elev_threshold - elev).max(0.);
 		let warp = fbm2(x * 0.22 + 2.3, z * 0.22 - 4.7, self.params.seed ^ 0x54EF_0001, 3) * 0.16;
-		let elev_shelf = 1. - smoothstep_f64(0.06, 0.30, depth_below + warp);
-		let chan_shelf = 1. - smoothstep_f64(0.0, 0.85, chan_factor);
+		let elev_shelf = 1. - smoothstep(0.06, 0.30, depth_below + warp);
+		let chan_shelf = 1. - smoothstep(0.0, 0.85, chan_factor);
 		elev_shelf.max(chan_shelf).clamp(0., 1.) as f32
 	}
 
@@ -986,19 +986,19 @@ impl ProceduralWorld {
 	/// apron does not read as a flat contour line. Stored in the biome
 	/// map alpha channel (previously constant 255); terrain shaders mix
 	/// toward pale sand where it is high, gated by biome_weight like mud.
-	fn sand_factor_from_field(&self, x: f64, z: f64, field: (f64, f64)) -> f32 {
+	fn sand_factor_from_field(&self, x: f32, z: f32, field: (f32, f32)) -> f32 {
 		let thr = self.params.water_elev_threshold;
 		let elev = field.0;
-		let band = smoothstep_f64(thr - 0.04, thr + 0.10, elev) * (1. - smoothstep_f64(thr + 0.22, thr + 0.65, elev));
+		let band = smoothstep(thr - 0.04, thr + 0.10, elev) * (1. - smoothstep(thr + 0.22, thr + 0.65, elev));
 		let n = (fbm2(x * 0.33 + 3.3, z * 0.33 - 8.8, self.params.seed ^ 0x5A1D, 2) * 0.5 + 0.5).clamp(0., 1.);
 		(band * (0.55 + 0.45 * n)).clamp(0., 1.) as f32
 	}
 
-	fn mud_factor_from_field(&self, x: f64, z: f64, field: (f64, f64)) -> f32 {
+	fn mud_factor_from_field(&self, x: f32, z: f32, field: (f32, f32)) -> f32 {
 		if self.mud_segments.is_empty() {
 			return 0.;
 		}
-		let mut d2min = f64::INFINITY;
+		let mut d2min = f32::INFINITY;
 		for &(ax, az, bx, bz) in &self.mud_segments {
 			let abx = bx - ax;
 			let abz = bz - az;
@@ -1011,16 +1011,16 @@ impl ProceduralWorld {
 		let d_seg = d2min.sqrt();
 		let thr = self.params.water_elev_threshold;
 		let elev = field.0;
-		let tidal = smoothstep_f64(thr - 0.15, thr + 0.12, elev) * (1. - smoothstep_f64(thr + 0.45, thr + 1.05, elev));
+		let tidal = smoothstep(thr - 0.15, thr + 0.12, elev) * (1. - smoothstep(thr + 0.45, thr + 1.05, elev));
 		let n = (fbm2(x * 0.33 + 7.7, z * 0.33 - 3.9, self.params.seed ^ 0xB10E, 2) * 0.5 + 0.5).clamp(0., 1.);
-		let bank = 1. - smoothstep_f64(0.5, 1.5, d_seg);
-		let zone = tidal * (1. - smoothstep_f64(1.2, 2.4, d_seg));
+		let bank = 1. - smoothstep(0.5, 1.5, d_seg);
+		let zone = tidal * (1. - smoothstep(1.2, 2.4, d_seg));
 		let mut mud = bank.max(zone).mul_add(0.55 + 0.45 * n, 0.);
 		// Rocky islet tops: elevation supplied by the islet bump (but not
 		// sand bars, which stay pale) reads as dark rock (mud tint).
 		if elev > thr {
 			let bump = elev - self.sample_water_field_inner(x, z, true, false).0;
-			let rock = smoothstep_f64(0.25, 0.6, bump) * smoothstep_f64(thr, thr + 0.2, elev) * 0.85;
+			let rock = smoothstep(0.25, 0.6, bump) * smoothstep(thr, thr + 0.2, elev) * 0.85;
 			mud = mud.max(rock);
 		}
 		mud.clamp(0., 1.) as f32
@@ -1030,7 +1030,7 @@ impl ProceduralWorld {
 		self.mud_segments.clear();
 		// Via rim midpoints: tint bands follow the actual Bezier endpoints
 		// (tilted crossings) instead of centre-to-centre chords.
-		let push_seg = |segs: &mut Vec<(f64, f64, f64, f64)>, a: (i32, i32), b: (i32, i32)| {
+		let push_seg = |segs: &mut Vec<(f32, f32, f32, f32)>, a: (i32, i32), b: (i32, i32)| {
 			let (ax, az) = hex_to_world(a.0, a.1);
 			let (bx, bz) = hex_to_world(b.0, b.1);
 			let (mx, mz) = ((ax + bx) * 0.5, (az + bz) * 0.5);
@@ -1067,7 +1067,7 @@ impl ProceduralWorld {
 		self.mud_epoch = self.mud_epoch.wrapping_add(1);
 	}
 
-	fn is_water_at(&self, x: f64, z: f64) -> bool {
+	fn is_water_at(&self, x: f32, z: f32) -> bool {
 		let (elev, chan_factor) = self.sample_water_field(x, z);
 		elev < self.params.water_elev_threshold || chan_factor <= 0.
 	}
@@ -1157,7 +1157,7 @@ impl ProceduralWorld {
 			let e0 = (edge_mask >> v) & 1 != 0;
 			let e1 = (edge_mask >> ((v + 1) % 6)) & 1 != 0;
 			if !e0 && !e1 {
-				let ang = (v as f64 + 0.5) * std::f64::consts::FRAC_PI_3;
+				let ang = (v as f32 + 0.5) * std::f32::consts::FRAC_PI_3;
 				let vx = cx + ang.cos() * rv;
 				let vz = cz + ang.sin() * rv;
 				if self.is_water_at(vx, vz) {
@@ -1231,7 +1231,7 @@ impl ProceduralWorld {
 		3
 	}
 
-	fn upland_elev(&self, q: i32, r: i32) -> f64 {
+	fn upland_elev(&self, q: i32, r: i32) -> f32 {
 		if self.is_water(q, r) {
 			return -100.;
 		}
@@ -1287,7 +1287,7 @@ impl ProceduralWorld {
 				let len = ((bx - ax).powi(2) + (bz - az).powi(2)).sqrt();
 				let steps = ((len / 0.3).ceil() as i32).max(1);
 				for i in 0..=steps {
-					let h = world_to_nearest_hex(ax + (bx - ax) * i as f64 / steps as f64, az + (bz - az) * i as f64 / steps as f64);
+					let h = world_to_nearest_hex(ax + (bx - ax) * i as f32 / steps as f32, az + (bz - az) * i as f32 / steps as f32);
 					if path.last() != Some(&h) {
 						path.push(h);
 					}
@@ -1464,7 +1464,7 @@ impl ProceduralWorld {
 					}
 
 					let straight_dir = (t_down + 3) % 6;
-					let mut best: Option<(usize, (i32, i32), f64)> = None;
+					let mut best: Option<(usize, (i32, i32), f32)> = None;
 					for up_dir in 0..6 {
 						if up_dir == t_down {
 							continue;
@@ -1482,7 +1482,7 @@ impl ProceduralWorld {
 							_ => 0.,
 						};
 						let inland_bonus = if self.coastal_ring(n.0, n.1) >= 3 { 0.50 } else { -0.50 };
-						let jitter = ((hash_2d(n.0, n.1, self.params.seed ^ 0x4C) & 0xFFFF) as f64 / 65535.) * 0.12;
+						let jitter = ((hash_2d(n.0, n.1, self.params.seed ^ 0x4C) & 0xFFFF) as f32 / 65535.) * 0.12;
 						let score = elev + turn_bonus + inland_bonus + jitter;
 						if best.is_none_or(|(_, _, bs)| score > bs) {
 							best = Some((up_dir, n, score));
@@ -1543,7 +1543,7 @@ impl ProceduralWorld {
 						let mut found: Option<((i32, i32), usize)> = None;
 						for _step in 0..3 {
 							let mut finishers: Vec<((i32, i32), usize, i32)> = Vec::new();
-							let mut best_mid: Option<((i32, i32), u8, f64)> = None;
+							let mut best_mid: Option<((i32, i32), u8, f32)> = None;
 							for dir in 0..6 {
 								let n = (cur.0 + HEX_DIRS[dir].0, cur.1 + HEX_DIRS[dir].1);
 								if path.contains(&n) || !landmass.contains(&n) {
@@ -1930,12 +1930,12 @@ impl ProceduralWorld {
 		HexCell { q, r, world_pos: [x, y, z], variant_index, yaw_index, caster_height: 1., decal_slice: 0 }
 	}
 
-	fn tree_candidate(&self, gx: i32, gz: i32) -> Option<(f64, f64, u64)> {
+	fn tree_candidate(&self, gx: i32, gz: i32) -> Option<(f32, f32, u64)> {
 		let p = &self.params;
 		let h = hash_2d(gx, gz, p.seed ^ 0x5452_4545);
-		let jx = ((h & 0xFFFF_FFFF) as f64) / 4_294_967_296.;
-		let jz = (((h >> 32) & 0xFFFF_FFFF) as f64) / 4_294_967_296.;
-		let (wx, wz) = grid_to_world(gx as f64 + jx, gz as f64 + jz, p.acacia_cell_size(), TREE_GRID_ANGLE);
+		let jx = ((h & 0xFFFF_FFFF) as f32) / 4_294_967_296.;
+		let jz = (((h >> 32) & 0xFFFF_FFFF) as f32) / 4_294_967_296.;
+		let (wx, wz) = grid_to_world(gx as f32 + jx, gz as f32 + jz, p.acacia_cell_size(), TREE_GRID_ANGLE);
 
 		// Smooth multi-scale forest density: broad groves/clearings + local clumps.
 		let broad = fbm2(wx * p.acacia_broad_scale + 31.7, wz * p.acacia_broad_scale - 19.3, p.seed ^ 0xF1, 2);
@@ -1945,7 +1945,7 @@ impl ProceduralWorld {
 		let survival_prob = t * t * p.acacia_density.clamp(0., 1.);
 
 		let h2 = splitmix64(h ^ 0xD6E8_FEB8_6659_FD93);
-		let u_thin = ((h2 & 0xFFFF_FFFF) as f64) / 4_294_967_296.;
+		let u_thin = ((h2 & 0xFFFF_FFFF) as f32) / 4_294_967_296.;
 		if u_thin >= survival_prob {
 			return None;
 		}
@@ -1957,12 +1957,12 @@ impl ProceduralWorld {
 	/// clump survival probability) before density thinning. Shared by the
 	/// standard coastal pass and the boosted river/mouth mud-bank pass so
 	/// both use one global candidate grid (spacing stays consistent).
-	fn mangrove_candidate_raw(&self, gx: i32, gz: i32) -> (f64, f64, u64, f64, f64, f64) {
+	fn mangrove_candidate_raw(&self, gx: i32, gz: i32) -> (f32, f32, u64, f32, f32, f32) {
 		let p = &self.params;
 		let h = hash_2d(gx, gz, p.seed ^ 0x4D4E_4752);
-		let jx = ((h & 0xFFFF_FFFF) as f64) / 4_294_967_296.;
-		let jz = (((h >> 32) & 0xFFFF_FFFF) as f64) / 4_294_967_296.;
-		let (wx, wz) = grid_to_world(gx as f64 + jx, gz as f64 + jz, p.mangrove_cell_size(), MANGROVE_GRID_ANGLE);
+		let jx = ((h & 0xFFFF_FFFF) as f32) / 4_294_967_296.;
+		let jz = (((h >> 32) & 0xFFFF_FFFF) as f32) / 4_294_967_296.;
+		let (wx, wz) = grid_to_world(gx as f32 + jx, gz as f32 + jz, p.mangrove_cell_size(), MANGROVE_GRID_ANGLE);
 
 		let macro_clump = fbm2(wx * p.mangrove_macro_scale + 1.4, wz * p.mangrove_macro_scale - 0.9, p.seed ^ 0xA9, 2);
 		let micro_clump = fbm2(wx * p.mangrove_micro_scale - 2.1, wz * p.mangrove_micro_scale + 1.7, p.seed ^ 0xB7, 2);
@@ -1973,16 +1973,16 @@ impl ProceduralWorld {
 		let survival_prob = lerp(d_min, d_max, t);
 
 		let h2 = splitmix64(h ^ 0x9E37_79B9_7F4A_7C15);
-		let u_thin = ((h2 & 0xFFFF_FFFF) as f64) / 4_294_967_296.;
+		let u_thin = ((h2 & 0xFFFF_FFFF) as f32) / 4_294_967_296.;
 		let prio = splitmix64(h2);
 		(wx, wz, prio, u_thin, survival_prob, t)
 	}
 
-	fn valid_ground_cover_candidate(&mut self, gx: i32, gz: i32) -> Option<(f64, f64, u64, ())> {
+	fn valid_ground_cover_candidate(&mut self, gx: i32, gz: i32) -> Option<(f32, f32, u64, ())> {
 		let h = hash_2d(gx, gz, self.params.seed ^ 0x4743_4F56);
-		let jx = ((h & 0xFFFF_FFFF) as f64) / 4_294_967_296.;
-		let jz = (((h >> 32) & 0xFFFF_FFFF) as f64) / 4_294_967_296.;
-		let (wx, wz) = grid_to_world(gx as f64 + jx, gz as f64 + jz, 1.65, GROUND_COVER_GRID_ANGLE);
+		let jx = ((h & 0xFFFF_FFFF) as f32) / 4_294_967_296.;
+		let jz = (((h >> 32) & 0xFFFF_FFFF) as f32) / 4_294_967_296.;
+		let (wx, wz) = grid_to_world(gx as f32 + jx, gz as f32 + jz, 1.65, GROUND_COVER_GRID_ANGLE);
 		let (nq, nr) = world_to_nearest_hex(wx, wz);
 		let (variant_index, _) = self.resolve_tile(nq, nr);
 		if !registry().is_full_land(variant_index) {
@@ -1991,7 +1991,7 @@ impl ProceduralWorld {
 		Some((wx, wz, splitmix64(h ^ 0xD6E8_FEB8_6659_FD93), ()))
 	}
 
-	fn valid_acacia_candidate(&mut self, gx: i32, gz: i32) -> Option<(f64, f64, u64, ())> {
+	fn valid_acacia_candidate(&mut self, gx: i32, gz: i32) -> Option<(f32, f32, u64, ())> {
 		let (wx, wz, prio) = self.tree_candidate(gx, gz)?;
 		let (nq, nr) = world_to_nearest_hex(wx, wz);
 		let (variant_index, _) = self.resolve_tile(nq, nr);
@@ -2001,14 +2001,14 @@ impl ProceduralWorld {
 		Some((wx, wz, prio, ()))
 	}
 
-	fn coastal_surface_glb_y(&self, q: i32, r: i32, variant_index: usize, yaw_index: usize, wx: f64, wz: f64) -> f64 {
+	fn coastal_surface_glb_y(&self, q: i32, r: i32, variant_index: usize, yaw_index: usize, wx: f32, wz: f32) -> f32 {
 		let (edge_mask, vert_mask) = registry().dualblob_spec(registry().dualblob_pos(variant_index).unwrap());
 		let tile_seed = 1 + edge_mask as u64 * 137 + vert_mask as u64 * 251;
 		let (lx, lz) = tile_local_glb(q, r, yaw_index, wx, wz);
 		dual_blob_height(tile_seed, lx, lz, edge_mask, vert_mask, GLB_APOTHEM)
 	}
 
-	fn bab_surface_glb_y(&self, q: i32, r: i32, variant_index: usize, yaw_index: usize, wx: f64, wz: f64) -> f64 {
+	fn bab_surface_glb_y(&self, q: i32, r: i32, variant_index: usize, yaw_index: usize, wx: f32, wz: f32) -> f32 {
 		let (_, canon, bow) = registry().bab_spec_by_id(variant_index);
 		// 47 is ulam's default `seed`; bab tile_seed = seed + s0*31 + s1*37 + s2*41 + s3*43 + s4*47 + s5*53 + 1103.
 		let tile_seed = 47
@@ -2020,10 +2020,10 @@ impl ProceduralWorld {
 			+ canon[5] as u64 * 53
 			+ 1103;
 		let (lx, lz) = tile_local_glb(q, r, yaw_index, wx, wz);
-		bob_height(tile_seed, lx, lz, canon, bow as f64, GLB_APOTHEM)
+		bob_height(tile_seed, lx, lz, canon, bow as f32, GLB_APOTHEM)
 	}
 
-	fn valid_mangrove_candidate(&mut self, gx: i32, gz: i32) -> Option<(f64, f64, u64, f64)> {
+	fn valid_mangrove_candidate(&mut self, gx: i32, gz: i32) -> Option<(f32, f32, u64, f32)> {
 		let (wx, wz, prio, u_thin, survival, clump_t) = self.mangrove_candidate_raw(gx, gz);
 		let (nq, nr) = world_to_nearest_hex(wx, wz);
 		let (variant_index, yaw_index) = self.resolve_tile(nq, nr);
@@ -2067,7 +2067,7 @@ impl ProceduralWorld {
 		// dual-blob shores away from muddy inlets get no mangroves.
 		let field = self.sample_water_field(wx, wz);
 		let mud = self.mud_factor_from_field(wx, wz, field);
-		let mud_gate = smoothstep_f64(0.08, 0.45, mud as f64);
+		let mud_gate = smoothstep(0.08, 0.45, mud as f32);
 		if mud_gate <= 0.01 {
 			return None;
 		}
@@ -2087,9 +2087,9 @@ impl ProceduralWorld {
 		// stands get a milder gate. Avoids boost saturation washing out
 		// the clump field.
 		let clustered = if (registry().dualblob_range().start + 2..registry().dualblob_range().end).contains(&variant_index) {
-			0.45 + 0.55 * smoothstep_f64(0.40, 0.70, clump_t)
+			0.45 + 0.55 * smoothstep(0.40, 0.70, clump_t)
 		} else {
-			0.45 + 0.55 * smoothstep_f64(0.45, 0.75, clump_t)
+			0.45 + 0.55 * smoothstep(0.45, 0.75, clump_t)
 		};
 		if u_thin >= (survival * boost * clustered).min(1.0) {
 			return None;
@@ -2097,11 +2097,11 @@ impl ProceduralWorld {
 		Some((wx, wz, prio, py_glb))
 	}
 
-	fn valid_underwater_candidate(&mut self, gx: i32, gz: i32) -> Option<(f64, f64, u64, f64)> {
+	fn valid_underwater_candidate(&mut self, gx: i32, gz: i32) -> Option<(f32, f32, u64, f32)> {
 		let h = hash_2d(gx, gz, self.params.seed ^ 0x5EA0_BEEF);
-		let jx = ((h & 0xFFFF_FFFF) as f64) / 4_294_967_296.;
-		let jz = (((h >> 32) & 0xFFFF_FFFF) as f64) / 4_294_967_296.;
-		let (wx, wz) = grid_to_world(gx as f64 + jx, gz as f64 + jz, 1.05, UNDERWATER_GRID_ANGLE);
+		let jx = ((h & 0xFFFF_FFFF) as f32) / 4_294_967_296.;
+		let jz = (((h >> 32) & 0xFFFF_FFFF) as f32) / 4_294_967_296.;
+		let (wx, wz) = grid_to_world(gx as f32 + jx, gz as f32 + jz, 1.05, UNDERWATER_GRID_ANGLE);
 		let shelf_t = self.sample_coastal_shelf_factor(wx, wz);
 		if shelf_t <= 0.22 {
 			return None;
@@ -2120,16 +2120,16 @@ impl ProceduralWorld {
 			return None;
 		};
 		let submerged_t = ((-0.05 - base_py) / (-0.05 - GLB_BED_Y)).clamp(0., 1.);
-		let py_glb = base_py + lerp(-0.42, 0.14, shelf_t as f64) * submerged_t;
+		let py_glb = base_py + lerp(-0.42, 0.14, shelf_t as f32) * submerged_t;
 		Some((wx, wz, splitmix64(h ^ 0xA5A5_1234_5678_9ABC), py_glb))
 	}
 
 	/// Multi-round deterministic local Poisson-disc selection over `[gx_min..=gx_max, gz_min..=gz_max]`.
 	/// Each round adds candidates not blocked by any already-accepted or higher-priority undecided neighbor
 	/// within `min_dist`, avoiding single-pass dead-neighbor blocking while staying order-independent.
-	fn select_poisson_patch<T, F>(&mut self, gx_min: i32, gx_max: i32, gz_min: i32, gz_max: i32, min_dist: f64, mut eval_candidate: F) -> Vec<(f64, f64, u64, T)>
+	fn select_poisson_patch<T, F>(&mut self, gx_min: i32, gx_max: i32, gz_min: i32, gz_max: i32, min_dist: f32, mut eval_candidate: F) -> Vec<(f32, f32, u64, T)>
 	where
-		F: FnMut(&mut Self, i32, i32) -> Option<(f64, f64, u64, T)>,
+		F: FnMut(&mut Self, i32, i32) -> Option<(f32, f32, u64, T)>,
 	{
 		const ROUNDS: i32 = 3;
 		const UNDECIDED: u8 = 0;
@@ -2143,7 +2143,7 @@ impl ProceduralWorld {
 		let h = (gz_max - gz_min + 1 + 2 * pad) as usize;
 		let min_d2 = min_dist * min_dist;
 
-		let mut candidates: Vec<Option<(f64, f64, u64, T)>> = Vec::with_capacity(w * h);
+		let mut candidates: Vec<Option<(f32, f32, u64, T)>> = Vec::with_capacity(w * h);
 		let mut state: Vec<u8> = Vec::with_capacity(w * h);
 		for iz in 0..h {
 			for ix in 0..w {
@@ -2243,10 +2243,10 @@ impl ProceduralWorld {
 		out
 	}
 
-	fn full_land_surface_world_y(&self, q: i32, r: i32, tile_yaw: usize, wx: f64, wz: f64) -> f32 {
+	fn full_land_surface_world_y(&self, q: i32, r: i32, tile_yaw: usize, wx: f32, wz: f32) -> f32 {
 		let (cx, cz) = hex_to_world(q, r);
-		let inv_scale = 1. / GLB_TO_WORLD_SCALE as f64;
-		let theta = (tile_yaw as f64) * std::f64::consts::FRAC_PI_3;
+		let inv_scale = 1. / GLB_TO_WORLD_SCALE as f32;
+		let theta = (tile_yaw as f32) * std::f32::consts::FRAC_PI_3;
 		let (sin_t, cos_t) = theta.sin_cos();
 		let dx = (wx - cx) * inv_scale;
 		let dz = (wz - cz) * inv_scale;
@@ -2268,7 +2268,7 @@ impl ProceduralWorld {
 			let cell_size = self.params.acacia_cell_size();
 			let min_dist = self.params.acacia_min_dist.max(0.05);
 			let (uc, vc) = world_to_grid(cx, cz, cell_size, TREE_GRID_ANGLE);
-			let span = (2. / 3f64.sqrt()) / cell_size;
+			let span = (2. / 3f32.sqrt()) / cell_size;
 			let gx_min = (uc - span).floor() as i32;
 			let gx_max = (uc + span).floor() as i32;
 			let gz_min = (vc - span).floor() as i32;
@@ -2320,7 +2320,7 @@ impl ProceduralWorld {
 				let gc_cell_size = 1.65;
 				let gc_min_dist = 1.15;
 				let (guc, gvc) = world_to_grid(cx, cz, gc_cell_size, GROUND_COVER_GRID_ANGLE);
-				let gc_span = (2. / 3f64.sqrt()) / gc_cell_size;
+				let gc_span = (2. / 3f32.sqrt()) / gc_cell_size;
 				let gc_accepted =
 					self.select_poisson_patch((guc - gc_span).floor() as i32, (guc + gc_span).floor() as i32, (gvc - gc_span).floor() as i32, (gvc + gc_span).floor() as i32, gc_min_dist, Self::valid_ground_cover_candidate);
 				for (wx, wz, prio, ()) in gc_accepted {
@@ -2350,7 +2350,7 @@ impl ProceduralWorld {
 			let cell_size = self.params.mangrove_cell_size();
 			let min_dist = self.params.mangrove_min_dist.max(0.05);
 			let (uc, vc) = world_to_grid(cx, cz, cell_size, MANGROVE_GRID_ANGLE);
-			let span = (2. / 3f64.sqrt()) / cell_size;
+			let span = (2. / 3f32.sqrt()) / cell_size;
 			let gx_min = (uc - span).floor() as i32;
 			let gx_max = (uc + span).floor() as i32;
 			let gz_min = (vc - span).floor() as i32;
@@ -2384,7 +2384,7 @@ impl ProceduralWorld {
 			let uw_cell_size = 1.05;
 			let uw_min_dist = 0.72;
 			let (uuc, uvc) = world_to_grid(cx, cz, uw_cell_size, UNDERWATER_GRID_ANGLE);
-			let uw_span = (2. / 3f64.sqrt()) / uw_cell_size;
+			let uw_span = (2. / 3f32.sqrt()) / uw_cell_size;
 			let uw_accepted = self.select_poisson_patch(
 				(uuc - uw_span).floor() as i32,
 				(uuc + uw_span).floor() as i32,
@@ -2531,7 +2531,7 @@ mod tests {
 		for (i, a) in acacias.iter().enumerate() {
 			let v = terrain[&(a.q, a.r)];
 			assert!(registry().is_full_land(v), "acacia on non-full-land hex ({}, {}) variant {}", a.q, a.r, v);
-			assert_eq!(world_to_nearest_hex(a.world_pos[0] as f64, a.world_pos[2] as f64), (a.q, a.r), "acacia world_pos does not map to owning hex ({}, {})", a.q, a.r);
+			assert_eq!(world_to_nearest_hex(a.world_pos[0] as f32, a.world_pos[2] as f32), (a.q, a.r), "acacia world_pos does not map to owning hex ({}, {})", a.q, a.r);
 			for b in &acacias[i + 1..] {
 				let dx = a.world_pos[0] - b.world_pos[0];
 				let dz = a.world_pos[2] - b.world_pos[2];
@@ -2553,7 +2553,7 @@ mod tests {
 		for (i, a) in mangroves.iter().enumerate() {
 			let v = terrain[&(a.q, a.r)];
 			assert!((registry().dualblob_range().start + 2..registry().dualblob_range().end).contains(&v) || registry().is_bab(v), "mangrove on non-shoreline hex ({}, {}) variant {}", a.q, a.r, v);
-			assert_eq!(world_to_nearest_hex(a.world_pos[0] as f64, a.world_pos[2] as f64), (a.q, a.r), "mangrove world_pos does not map to owning hex ({}, {})", a.q, a.r);
+			assert_eq!(world_to_nearest_hex(a.world_pos[0] as f32, a.world_pos[2] as f32), (a.q, a.r), "mangrove world_pos does not map to owning hex ({}, {})", a.q, a.r);
 			for b in &mangroves[i + 1..] {
 				let dx = a.world_pos[0] - b.world_pos[0];
 				let dz = a.world_pos[2] - b.world_pos[2];
@@ -2641,7 +2641,7 @@ mod tests {
 			.collect();
 		assert!(!mangrove_positions.is_empty(), "expected mangrove trees in procedural world");
 		for (wx, wz) in &mangrove_positions {
-			let (q, r) = world_to_nearest_hex(*wx as f64, *wz as f64);
+			let (q, r) = world_to_nearest_hex(*wx as f32, *wz as f32);
 			let own = world.classify_hex(q, r);
 			let near_estuary = HEX_DIRS.iter().any(|&(dq, dr)| matches!(world.classify_hex(q + dq, r + dr), 2 | 3));
 			assert!(matches!(own, 2 | 3 | 4 | 5) || near_estuary, "mangrove at ({q},{r}) class {own} outside inlet/delta");

@@ -75,7 +75,7 @@ pub fn validate(args: ValidateWorldArgs, repo_root: &Path) -> Result<(), String>
 	let terrain_cells = cells.len();
 	let water = class_counts[1] + class_counts[2] + class_counts[3] + class_counts[4];
 	let land = class_counts[0] + class_counts[5] + class_counts[6];
-	let pct = |n: usize| 100.0 * n as f64 / terrain_cells.max(1) as f64;
+	let pct = |n: usize| 100.0 * n as f32 / terrain_cells.max(1) as f32;
 
 	println!("World params: {} (layout {:?}, seed 0x{:X}, radius {})", resolve_params_path(&args.world, repo_root).display(), layout, seed, args.world.radius);
 	println!("Hexes: {} terrain + {} feature overlays ({:.1}% water, {:.1}% land)", terrain_cells, feature_cells, pct(water), pct(land));
@@ -232,7 +232,7 @@ pub fn bab_coverage(args: BabCoverageArgs, repo_root: &Path) -> Result<(), Strin
 				let len = ((bx - ax).powi(2) + (bz - az).powi(2)).sqrt();
 				let steps = ((len / 0.3).ceil() as i32).max(1);
 				for i in 0..=steps {
-					let h = iso_hex_world::world_to_nearest_hex(ax + (bx - ax) * i as f64 / steps as f64, az + (bz - az) * i as f64 / steps as f64);
+					let h = iso_hex_world::world_to_nearest_hex(ax + (bx - ax) * i as f32 / steps as f32, az + (bz - az) * i as f32 / steps as f32);
 					if path.last() != Some(&h) {
 						path.push(h);
 					}
@@ -382,10 +382,10 @@ pub fn dump_biome(args: DumpBiomeArgs, repo_root: &Path) -> Result<(), String> {
 	let mut underwater = 0usize;
 	let mut mud_cov = 0usize;
 	let mut sand_cov = 0usize;
-	let span_x = 1.0 / f64::from(uv[0]);
-	let span_z = 1.0 / f64::from(uv[1]);
-	let min_x = -f64::from(uv[2]) / f64::from(uv[0]);
-	let min_z = -f64::from(uv[3]) / f64::from(uv[1]);
+	let span_x = 1.0 / f32::from(uv[0]);
+	let span_z = 1.0 / f32::from(uv[1]);
+	let min_x = -f32::from(uv[2]) / f32::from(uv[0]);
+	let min_z = -f32::from(uv[3]) / f32::from(uv[1]);
 	for py in 0..size {
 		for px in 0..size {
 			let i = (py * size + px) * 4;
@@ -407,8 +407,8 @@ pub fn dump_biome(args: DumpBiomeArgs, repo_root: &Path) -> Result<(), String> {
 			sums[1] += u64::from(g);
 			sums[2] += u64::from(b);
 			sums[3] += u64::from(a);
-			let x = min_x + (px as f64 + 0.5) / size as f64 * span_x;
-			let z = min_z + (py as f64 + 0.5) / size as f64 * span_z;
+			let x = min_x + (px as f32 + 0.5) / size as f32 * span_x;
+			let z = min_z + (py as f32 + 0.5) / size as f32 * span_z;
 			if world.sample_water_field(x, z).0 < threshold {
 				underwater += 1;
 				if g > 96 {
@@ -435,20 +435,20 @@ pub fn dump_biome(args: DumpBiomeArgs, repo_root: &Path) -> Result<(), String> {
 	sand.save(args.out_dir.join("sand.png")).map_err(|e| e.to_string())?;
 	preview.save(args.out_dir.join("biome_preview.png")).map_err(|e| e.to_string())?;
 
-	let total = (size * size) as f64;
-	let mean = |i: usize| sums[i] as f64 / total;
+	let total = (size * size) as f32;
+	let mean = |i: usize| sums[i] as f32 / total;
 	println!("Biome map {}x{} ({} cells, short_wavelength={})", args.size, args.size, world.cells().len(), args.short_wavelength);
 	println!("  world bounds x [{min_x:.2}, {:.2}] z [{min_z:.2}, {:.2}]", min_x + span_x, min_z + span_z);
 	println!("  world_to_biome_uv {uv:?}");
 	println!(
 		"  channels: savanna mean {:.3}; shelf {:.1}% of underwater pixels > 0.375 (mean {:.3}); mud mean {:.3} ({:.1}% > 0.375); sand mean {:.3} ({:.1}% > 0.375)",
 		mean(0) / 255.0,
-		100.0 * shelf_cov as f64 / underwater.max(1) as f64,
+		100.0 * shelf_cov as f32 / underwater.max(1) as f32,
 		mean(1) / 255.0,
 		mean(2) / 255.0,
-		100.0 * mud_cov as f64 / total,
+		100.0 * mud_cov as f32 / total,
 		mean(3) / 255.0,
-		100.0 * sand_cov as f64 / total
+		100.0 * sand_cov as f32 / total
 	);
 	println!("  wrote biome_rgba.png, savanna.png, shelf.png, mud.png, sand.png, biome_preview.png to {}", args.out_dir.display());
 	Ok(())
