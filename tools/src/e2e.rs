@@ -103,14 +103,14 @@ struct ParityCase {
 /// default procedural layout for the mouth-seam view): they assert
 /// structural properties the reference world cannot isolate.
 const PARITY_CASES: &[ParityCase] = &[
-	ParityCase { name: "reference_sprite_vs_3d", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json", max_pct_differ: 48.0, max_mae: 12.0 },
+	ParityCase { name: "reference_sprite_vs_3d", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --yaw 240", max_pct_differ: 48.0, max_mae: 12.0 },
 	ParityCase { name: "reference_scatter_vs_3d", a_args: "--renderer scatter", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json", max_pct_differ: 52.0, max_mae: 13.0 },
 	ParityCase { name: "reference_impostor_vs_3d", a_args: "--renderer impostor", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json", max_pct_differ: 25.0, max_mae: 8.5 },
 	ParityCase { name: "reference_scatter_vs_3d_yaw15", a_args: "--renderer scatter", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --yaw 15 --frame-world 0,-24", max_pct_differ: 43.0, max_mae: 10.5 },
-	ParityCase { name: "reference_sprite_vs_3d_albedo", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --lighting albedo", max_pct_differ: 21.5, max_mae: 4.5 },
-	ParityCase { name: "reference_scatter_mesh_vs_sprite_zoom2", a_args: "--renderer scatter --impostor-shading mesh", b_args: "--renderer sprite", common_args: "--world-params worlds/reference.json --zoom 4.0 --frame-hex -6,20", max_pct_differ: 50.0, max_mae: 18.0 },
-	ParityCase { name: "reference_sprite_vs_3d_zoom_out", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --zoom 0.5", max_pct_differ: 68.0, max_mae: 14.0 },
-	ParityCase { name: "reference_mouth_sprite_vs_3d_zoom4", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --zoom 4.0 --frame-hex -7,14", max_pct_differ: 30.0, max_mae: 7.8 },
+	ParityCase { name: "reference_sprite_vs_3d_albedo", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --yaw 240 --lighting albedo", max_pct_differ: 21.5, max_mae: 4.5 },
+	ParityCase { name: "reference_scatter_mesh_vs_sprite_zoom2", a_args: "--renderer scatter --impostor-shading mesh", b_args: "--renderer sprite", common_args: "--world-params worlds/reference.json --yaw 240 --zoom 4.0 --frame-hex -6,20", max_pct_differ: 50.0, max_mae: 18.0 },
+	ParityCase { name: "reference_sprite_vs_3d_zoom_out", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --yaw 240 --zoom 0.5", max_pct_differ: 68.0, max_mae: 14.0 },
+	ParityCase { name: "reference_mouth_sprite_vs_3d_zoom4", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --yaw 240 --zoom 4.0 --frame-hex -7,14", max_pct_differ: 30.0, max_mae: 7.8 },
 ];
 
 /// Map `f` over `items` on up to `jobs` rayon threads, preserving item order.
