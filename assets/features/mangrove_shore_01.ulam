@@ -1,0 +1,5 @@
+// Wind-Sheared Paleoshoreline Mangrove — Variant 01
+fn main(seed: int) -> Surface {
+    leaf = mangrove_leaf(length: 0.36, half_width: 0.12);
+    mangrove_shore(seed: seed + 701, tree_idx: 1, leaf: leaf)
+}

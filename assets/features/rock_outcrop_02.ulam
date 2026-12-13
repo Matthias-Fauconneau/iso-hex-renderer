@@ -1,0 +1,2 @@
+// Craggy Rocky Islet Outcrop — Variant 02
+fn main(seed: int) -> Surface = rock_outcrop(seed: seed + 960, idx: 2);

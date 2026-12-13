@@ -1,0 +1,5 @@
+// Tall Wadi Estuary Mangrove Giant — Variant 03
+fn main(seed: int) -> Surface {
+    leaf = mangrove_leaf(length: 0.42, half_width: 0.14);
+    mangrove_estuary(seed: seed + 803, tree_idx: 3, leaf: leaf)
+}
