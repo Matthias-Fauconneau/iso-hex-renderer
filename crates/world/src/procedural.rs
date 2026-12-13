@@ -50,7 +50,7 @@ pub struct ReferenceWorldDef {
 	pub strait_slope: f64,
 	pub strait_curve: f64,
 	pub half_width: f64,
-	/// Delta-front lobes on the north coast: gaussian bulges of the north
+	/// Delta-front bulges on the north coast: gaussian bulges of the north
 	/// shoreline toward the strait (+z), one per distributary mouth, so
 	/// reproducing the delta-front profile in specs/bab.jpeg.
 	pub coast_lobes: Vec<ReferenceCoastLobe>,
