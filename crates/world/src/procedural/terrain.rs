@@ -17,26 +17,29 @@ impl super::ProceduralWorld {
 		if let Some(&lvl) = self.raw_relief_levels.get(&(q, r)) {
 			return lvl;
 		}
-		// Reference delta plain is flat; fbm relief
-		// patches would step against coastal tiles at the shoreline.
-		if self.params.layout == WorldLayout::Reference {
+		if self.params.layout == WorldLayout::Reference && self.params.relief_amplitude <= 0.0 {
 			self.raw_relief_levels.insert((q, r), 0);
 			return 0;
 		}
-		let lvl = if !self.is_inland_flat(q, r) || HEX_DIRS.iter().any(|&(dq, dr)| !self.is_inland_flat(q + dq, r + dr)) {
+		let is_flat_valley = |w: &Self, cq: i32, cr: i32| !w.is_inland_flat(cq, cr) || w.river_masks.get(&(cq, cr)).copied().unwrap_or(0) != 0;
+		let lvl = if is_flat_valley(self, q, r) || HEX_DIRS.iter().any(|&(dq, dr)| is_flat_valley(self, q + dq, r + dr)) {
 			0
 		} else {
 			let (wx, wz) = hex_to_world(q, r);
 			let h = fbm2(wx * 0.042 + 17.3, wz * 0.042 - 11.7, self.params.seed ^ 0x4849_4748, 3);
-			let elev = (h - 0.01) * 3.0 * self.params.relief_amplitude.max(0.);
+			let elev = (h - 0.01) * 4.5 * self.params.relief_amplitude.max(0.);
 			if elev <= 0. {
 				0
-			} else if elev <= 0.42 {
+			} else if elev <= 0.35 {
 				1
-			} else if elev <= 0.84 {
+			} else if elev <= 0.70 {
 				2
-			} else {
+			} else if elev <= 1.05 {
 				3
+			} else if elev <= 1.40 {
+				4
+			} else {
+				5
 			}
 		};
 		self.raw_relief_levels.insert((q, r), lvl);
@@ -44,7 +47,7 @@ impl super::ProceduralWorld {
 	}
 
 	pub(super) fn lipschitz_relief_level(&mut self, q: i32, r: i32) -> u8 {
-		const MAX_RELIEF_LEVEL: i32 = 3;
+		const MAX_RELIEF_LEVEL: i32 = 5;
 		let mut best = MAX_RELIEF_LEVEL as u8;
 		for dq in -MAX_RELIEF_LEVEL..=MAX_RELIEF_LEVEL {
 			let r_lo = (-MAX_RELIEF_LEVEL).max(-dq - MAX_RELIEF_LEVEL);
