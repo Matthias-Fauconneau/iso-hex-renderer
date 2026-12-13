@@ -203,20 +203,9 @@ impl App {
 		// available to effective_camera even when only --world-layout
 		// reference was passed.
 		params.resolve_reference_definition();
-		let view = Self::initial_view(cfg, &params, ExplicitFlags::from_env());
+		let view = Self::initial_view(cfg, &params, ExplicitFlags::from_env())?;
 		let (initial_yaw_deg, yaw_from_def) = (view.yaw_deg, view.yaw_from_def);
-		// Unaligned initial yaw (not a 60-degree step): sprite mode
-		// autorotates from the nearest step. Warn when the user did
-		// not explicitly pick a renderer (a free-yaw mode may suit
-		// better); an explicit --renderer is always respected.
-		let yaw_aligned = (initial_yaw_deg - (initial_yaw_deg / 60.).round() * 60.).abs() < 1e-3;
-		let renderer_explicit = std::env::args().any(|a| a == "--renderer" || a.starts_with("--renderer="));
-		if !yaw_aligned && !renderer_explicit && cfg.renderer_mode == RendererMode::Sprite {
-			eprintln!(
-				"warning: initial yaw {initial_yaw_deg}° ({source}) is not a 60° step; staying in sprite mode and autorotating to the nearest step — pass --renderer scatter for free yaw (in the interactive app press r to cycle renderer; scatter/mesh3d support free yaw, and mesh3d closeup applies automatically at close zoom)",
-				source = if yaw_from_def { "from definition" } else { "--yaw" }
-			);
-		}
+		let _ = (initial_yaw_deg, yaw_from_def);
 		let base_renderer_mode = cfg.renderer_mode;
 		let t_renderer = std::time::Instant::now();
 		let renderer = HexRenderer::new(context, commands, Path::new("assets/baked"), cfg.skip_clear)?;
@@ -293,12 +282,18 @@ impl App {
 	/// Camera/rotation state `App::new` starts from for `cfg`. Split out so
 	/// headless batch jobs can reset an existing `App` to exactly the same
 	/// state without reloading GPU resources.
-	pub fn initial_view(cfg: &AppConfig, params: &ProceduralParams, explicit: ExplicitFlags) -> InitialView {
+	pub fn initial_view(cfg: &AppConfig, params: &ProceduralParams, explicit: ExplicitFlags) -> std::result::Result<InitialView, String> {
 		let (yaw_deg, zoom, pan, yaw_from_def) = cfg.effective_camera_with(params, explicit);
 		let nearest_step = (yaw_deg / 60.).round() as isize;
 		let snapped_deg = (nearest_step as f32) * 60.;
-		let _is_exact_step = (yaw_deg - snapped_deg).abs() < 1e-3;
-		InitialView {
+		let is_exact_step = (yaw_deg - snapped_deg).abs() < 1e-3;
+		if cfg.renderer_mode == RendererMode::Sprite && !is_exact_step {
+			let source = if yaw_from_def { "from world definition camera_yaw_deg" } else { "from --yaw" };
+			return Err(format!(
+				"sprite mode requires a 60° yaw step (got {yaw_deg}° {source}, nearest {snapped_deg}°); pass a multiple of 60° via --yaw or use --renderer scatter/impostor/3d"
+			));
+		}
+		Ok(InitialView {
 			yaw_deg,
 			yaw_from_def,
 			zoom,
@@ -307,7 +302,7 @@ impl App {
 			free_yaw: yaw_deg.to_radians(),
 			drag_angle: yaw_deg.to_radians(),
 			rotating: false,
-		}
+		})
 	}
 
 	/// Apply a batch job's view/renderer configuration in place. Everything
@@ -322,7 +317,7 @@ impl App {
 				self.world_params_path.display()
 			));
 		}
-		let view = Self::initial_view(cfg, self.mangrove_world.params(), explicit);
+		let view = Self::initial_view(cfg, self.mangrove_world.params(), explicit)?;
 		self.renderer_mode = cfg.renderer_mode;
 		self.source_3d = cfg.source_3d;
 		self.source_3d_held = false;

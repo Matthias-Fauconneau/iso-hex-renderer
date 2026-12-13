@@ -125,7 +125,10 @@ pub fn run(cfg: &CliConfig, batch_path: &Path) -> Result {
 	let (context, mut commands) = create_context_with_preference(cfg, preference_mode.preferred_gpu())?;
 
 	let load_start = Instant::now();
-	let mut app = App::new(&context, &mut commands, &cfg.app)?;
+	// Batch jobs set their own renderer_mode in apply_view_config; init with Scatter so an unaligned world camera_yaw_deg does not fail before jobs run.
+	let mut init_cfg = cfg.app.clone();
+	init_cfg.renderer_mode = RendererMode::Scatter;
+	let mut app = App::new(&context, &mut commands, &init_cfg)?;
 	let app_new_ms = load_start.elapsed().as_secs_f64() * 1000.;
 	// Submit the uploads recorded by App::new once; jobs then each record a
 	// self-contained capture command buffer.
