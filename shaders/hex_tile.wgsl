@@ -168,8 +168,8 @@ fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight:
         return albedo_rgb;
     }
     let savanna_t = textureSampleLevel(textures[u.biome_map_tex_id], linear_sampler, biome_uv, 0.0).r;
-    let mud_rgb = albedo_rgb * vec3<f32>(0.72, 0.70, 0.68);
-    let savanna_rgb = albedo_rgb * vec3<f32>(0.95, 1.30, 0.62);
+    let mud_rgb = albedo_rgb * vec3<f32>(0.88, 0.96, 0.54);
+    let savanna_rgb = albedo_rgb * vec3<f32>(0.98, 1.28, 0.50);
     let biome_rgb = mix(mud_rgb, savanna_rgb, smoothstep(0.15, 0.85, savanna_t));
     var shaded_rgb = mix(albedo_rgb, biome_rgb, clamp(biome_weight, 0.0, 1.0));
     // World-space mud channel (B): tint follows river-network distance,
@@ -180,7 +180,7 @@ fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight:
     // applied after mud so the dry upper beach reads sand, mud below.
     let sand_t = textureSampleLevel(textures[u.biome_map_tex_id], linear_sampler, biome_uv, 0.0).a;
     let sand_w = sand_t * clamp(biome_weight * 2.0, 0.0, 1.0);
-    rgb = mix(rgb, vec3<f32>(0.52, 0.48, 0.38), sand_w);
+    rgb = mix(rgb, vec3<f32>(0.68, 0.59, 0.40), sand_w);
     return rgb;
 }
 

@@ -124,18 +124,20 @@ fn fs_main(in: VertexOutput) -> FragmentOutput {
     // Shelf-driven depth tint (formerly baked into terrain depth by the
     // benthic shift in hex_tile/mesh3d, which corrupted the fan depth
     // test at mouths): adjust ray depth here, where it only affects tint.
+    var shelf_t = 0.0;
     if (terrain_z < 0.9999) {
         let water_level = 0.49 * u.glb_to_world;
         let terrain_y = in.world_y - ray_depth * u.sin_pitch;
         let submerged_t = clamp((water_level - terrain_y) / (water_level - 0.027), 0.0, 1.0);
         let raw_uv = in.world_xz * u.world_to_biome_uv.xy + u.world_to_biome_uv.zw;
         let biome_uv = clamp(raw_uv, vec2<f32>(0.0), vec2<f32>(1.0));
-        let shelf_t = textureSampleLevel(biome_map, biome_sampler, biome_uv, 0.0).g;
+        shelf_t = textureSampleLevel(biome_map, biome_sampler, biome_uv, 0.0).g;
         // Fade modulation out at the biome-map border: outside the map
         // the clamped edge texels (far-shore shelf) would otherwise
         // create a hard tint discontinuity in open sea.
         let border = smoothstep(0.0, 0.03, min(min(raw_uv.x, 1.0 - raw_uv.x), min(raw_uv.y, 1.0 - raw_uv.y)));
-        let dy = mix(-0.65, 0.22, shelf_t) * (1.0 / 6.0) * submerged_t * border;
+        shelf_t *= border;
+        let dy = mix(-0.65, 0.26, shelf_t) * (1.0 / 6.0) * submerged_t;
         ray_depth = max(ray_depth - dy / max(u.sin_pitch, 0.01), 0.0);
     }
     ray_depth = min(ray_depth, 0.25);
@@ -150,12 +152,13 @@ fn fs_main(in: VertexOutput) -> FragmentOutput {
     // Sloped channel/mouth fans read darker blue-teal than flat sea fans
     // at the same depth (target distributaries vs shelf shallows).
     let chan_t = smoothstep(0.05, 0.20, in.fan_spread);
-    let shallow_rgb = mix(mix(vec3<f32>(0.08, 0.33, 0.29), vec3<f32>(0.07, 0.30, 0.28), river_t), vec3<f32>(0.035, 0.20, 0.24), chan_t * 0.8);
-    let deep_rgb = mix(mix(vec3<f32>(0.007, 0.045, 0.100), vec3<f32>(0.03, 0.10, 0.085), river_t), vec3<f32>(0.008, 0.045, 0.085), chan_t * 0.8);
+    let sea_shallow = mix(vec3<f32>(0.025, 0.28, 0.33), vec3<f32>(0.045, 0.42, 0.44), shelf_t);
+    let shallow_rgb = mix(mix(sea_shallow, vec3<f32>(0.055, 0.28, 0.26), river_t), vec3<f32>(0.028, 0.20, 0.25), chan_t * 0.8);
+    let deep_rgb = mix(mix(vec3<f32>(0.005, 0.048, 0.115), vec3<f32>(0.025, 0.10, 0.09), river_t), vec3<f32>(0.006, 0.048, 0.095), chan_t * 0.8);
     let rgb = mix(shallow_rgb, deep_rgb, color_t);
     // Shallow water needs enough opacity to read as water: at 0.14 the
     // dark open-water bed dominated and the reef shelf looked grey-teal.
-    let alpha = mix(0.70, 0.92, alpha_t);
+    let alpha = mix(0.74, 0.94, alpha_t);
     out.color = vec4<f32>(rgb, alpha);
     return out;
 }
