@@ -86,7 +86,7 @@ fn main() {
 		let spv_basename = format!("{stem}.spv");
 		let obj_basename = format!("{stem}_spv.o");
 		if !spv_unchanged || !Path::new(&format!("{out_dir}/{obj_basename}")).exists() {
-			let status = Command::new("ld").current_dir(&out_dir).args(["-r", "-b", "binary", "-o", &obj_basename, &spv_basename]).status().expect("Failed to run ld to embed SPIR-V");
+			let status = Command::new("ld").current_dir(&out_dir).args(["-m", "elf_x86_64", "-r", "-b", "binary", "-o", &obj_basename, &spv_basename]).status().expect("Failed to run ld to embed SPIR-V");
 			assert!(status.success());
 		}
 	}
