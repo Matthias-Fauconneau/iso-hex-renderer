@@ -15,7 +15,7 @@ A normal `ProceduralParams` file with `layout: "reference"` plus a
   analytic strait centreline/coasts in world coords (x east, z south).
   `half_width` 44 puts the south (far) coast outside the benchmark
   frame at the preset zoom, as in the target.
-- `coast_lobes` — `[{x, width, protrusion}]` gaussian bulges of the
+- `coast_bulges` — `[{x, width, protrusion}]` gaussian bulges of the
   north shoreline toward the strait, one per distributary mouth,
   reproducing the delta-front profile in `specs/bab.jpeg` (the
   single-bulge form did not match it).

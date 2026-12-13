@@ -663,7 +663,7 @@
 			-5017
 		],
 		"stream_meander": 0.0,
-		"coast_lobes": [
+		"coast_bulges": [
 			{
 				"x": -28.0,
 				"width": 7.5,

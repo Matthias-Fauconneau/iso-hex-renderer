@@ -53,7 +53,7 @@ pub struct ReferenceWorldDef {
 	/// Delta-front bulges on the north coast: gaussian bulges of the north
 	/// shoreline toward the strait (+z), one per distributary mouth, so
 	/// reproducing the delta-front profile in specs/bab.jpeg.
-	pub coast_lobes: Vec<ReferenceCoastLobe>,
+	pub coast_bulges: Vec<ReferenceCoastBulge>,
 	/// Rocky islets/rocklets in the strait (elevation bumps with reef aprons).
 	pub islets: Vec<ReferenceIslet>,
 	/// Shallow offshore shelf: width (world units) the near-threshold
@@ -85,7 +85,7 @@ pub struct ReferenceWorldDef {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct ReferenceCoastLobe {
+pub struct ReferenceCoastBulge {
 	pub x: f64,
 	pub width: f64,
 	pub protrusion: f64,
@@ -136,7 +136,7 @@ impl Default for ReferenceWorldDef {
 			strait_slope: 0.06,
 			strait_curve: 1.2,
 			half_width: 9.0,
-			coast_lobes: vec![ReferenceCoastLobe { x: 0.0, width: 7.0, protrusion: 5.0 }],
+			coast_bulges: vec![ReferenceCoastBulge { x: 0.0, width: 7.0, protrusion: 5.0 }],
 			islets: Vec::new(),
 			shelf_width: 0.0,
 			shelf_depth: -0.225,
@@ -1013,7 +1013,7 @@ impl ProceduralWorld {
 					}
 				};
 				let zc = def.strait_center_z + def.strait_slope * x + def.strait_curve * (x * 0.02).sin();
-				let delta_bulge: f64 = def.coast_lobes.iter().map(|lobe| lobe.protrusion * (-(((x - lobe.x) / lobe.width).powi(2))).exp()).sum();
+				let delta_bulge: f64 = def.coast_bulges.iter().map(|bulge| bulge.protrusion * (-(((x - bulge.x) / bulge.width).powi(2))).exp()).sum();
 				let coast_n = zc - def.half_width + delta_bulge;
 				let coast_s = zc + def.half_width;
 				let d = if z < coast_n {
