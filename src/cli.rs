@@ -158,7 +158,9 @@ impl AppConfig {
 		if params.layout == WorldLayout::Reference {
 			if let Some(def) = &params.reference {
 				if !explicit.yaw {
-					yaw = def.camera_yaw_deg as f32;
+					// Definition yaw is a compass bearing; convert to
+					// the internal view angle (see `parse_yaw_degrees`).
+					yaw = (-(def.camera_yaw_deg as f32)).rem_euclid(360.);
 					yaw_from_def = true;
 				}
 				if !explicit.zoom {
@@ -285,7 +287,11 @@ fn parse_yaw_degrees(s: &str) -> std::result::Result<f32, String> {
 	if !deg.is_finite() {
 		return Err(format!("Invalid --yaw '{s}'. Expected a finite angle in degrees"));
 	}
-	Ok(deg.rem_euclid(360.))
+	// External yaw is a compass bearing (0=N, 90=E, 180=S, 270=W);
+	// the engine's internal view angle is its negation (see
+	// specs/coordinates.md). Convert here so `initial_yaw_deg` always
+	// holds the internal angle.
+	Ok((-deg).rem_euclid(360.))
 }
 
 fn parse_pan(s: &str) -> std::result::Result<[f32; 2], String> {
