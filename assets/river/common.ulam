@@ -295,12 +295,18 @@ fn bob_rim_override(y: float, x: float, z: float, e: int, s0: int, s1: int, s2: 
         t = edge_tangent(e);
         u = x * t.x + z * t.z;
         hn = hex_norm(x, z, apothem);
+        d_n = x * n.x + z * n.z;
+        st_adj = if u < 0.0 { bob_state(s0, s1, s2, s3, s4, s5, (e + 5) % 6) } else { bob_state(s0, s1, s2, s3, s4, s5, (e + 1) % 6) };
         lev = bob_level(st);
-        lev_prev = bob_level(bob_state(s0, s1, s2, s3, s4, s5, (e + 5) % 6));
-        lev_next = bob_level(bob_state(s0, s1, s2, s3, s4, s5, (e + 1) % 6));
-        corner = if u < 0.0 { max_f(lev, lev_prev) } else { max_f(lev, lev_next) };
-        target = lerp(lev, corner, smoothstep(2.2, 3.3, abs(u)));
-        ow = smoothstep(0.55, 0.95, hn) * (1.0 - smoothstep(2.2, 3.3, abs(u)));
+        is_ground_corner = (st == 1 && st_adj == 2) || (st == 2 && (st_adj == 1 || st_adj == 4));
+        sector_w = clamp((d_n * 0.57735027 - abs(u)) * 6.0 + (if is_ground_corner { 1.25 } else { 0.0 }), 0.0, 1.0);
+        target = if is_ground_corner && abs(u) > 2.2 {
+            lerp(lev, 0.10, smoothstep(2.2, 3.3, abs(u)))
+        } else {
+            lev
+        };
+        corner_fade = if st_adj == 5 { 1.0 - smoothstep(1.2, 2.2, abs(u)) } else if st_adj == 0 || st_adj == 3 { 1.0 - smoothstep(2.2, 3.3, abs(u)) } else { 1.0 };
+        ow = smoothstep(0.915, 0.965, hn) * sector_w * corner_fade;
         lerp(y, target, ow)
     }
 }
