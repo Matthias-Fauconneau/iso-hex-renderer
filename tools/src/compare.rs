@@ -2,6 +2,7 @@ use std::{path::{Path, PathBuf}, process::Command};
 
 use clap::Args;
 use image::{ImageBuffer, Rgb, RgbImage, imageops::FilterType};
+use iso_hex_world::{DEFAULT_WORLD_PARAMS_PATH, ProceduralParams, WorldLayout};
 
 #[derive(Args, Debug, Clone)]
 pub struct CompareArgs {
@@ -206,17 +207,112 @@ pub fn foreground_centroid(img: &RgbImage) -> Option<(f64, f64, usize)> {
 	if count == 0 { None } else { Some((sum_x / count as f64, sum_y / count as f64, count)) }
 }
 
+fn resolve_world_params_path(raw: &str, repo_root: &Path) -> PathBuf {
+	let p = Path::new(raw);
+	if p.is_absolute() || p.exists() { p.to_path_buf() } else { repo_root.join(p) }
+}
+
+/// Refuse comparing a `sprite`-mode render at a yaw that is not a 60° multiple:
+/// `sprite` only has 6 baked yaw steps and silently snaps unaligned angles to
+/// the nearest step, which would misalign it against free-yaw modes.
+fn validate_sprite_yaw(label: &str, args: &[String], repo_root: &Path) -> Result<(), String> {
+	let mut renderer: Option<&str> = None;
+	let mut yaw_str: Option<&str> = None;
+	let mut world_params: Option<&str> = None;
+	let mut world_layout: Option<&str> = None;
+	let mut is_non_procedural_world = false;
+
+	let mut i = 0;
+	while i < args.len() {
+		let arg = &args[i];
+		if let Some((name, val)) = arg.split_once('=') {
+			match name {
+				"--renderer" => renderer = Some(val),
+				"--yaw" => yaw_str = Some(val),
+				"--world-params" => world_params = Some(val),
+				"--world-layout" => world_layout = Some(val),
+				_ => {},
+			}
+			i += 1;
+		} else {
+			match arg.as_str() {
+				"--renderer" if i + 1 < args.len() => {
+					renderer = Some(&args[i + 1]);
+					i += 2;
+				},
+				"--yaw" if i + 1 < args.len() => {
+					yaw_str = Some(&args[i + 1]);
+					i += 2;
+				},
+				"--world-params" if i + 1 < args.len() => {
+					world_params = Some(&args[i + 1]);
+					i += 2;
+				},
+				"--world-layout" if i + 1 < args.len() => {
+					world_layout = Some(&args[i + 1]);
+					i += 2;
+				},
+				"--debug-world" | "--water-world" | "--shrub-world" => {
+					is_non_procedural_world = true;
+					i += 1;
+				},
+				_ => i += 1,
+			}
+		}
+	}
+
+	// `iso-hex-renderer` defaults to `--renderer sprite` when omitted.
+	if !renderer.is_none_or(|r| r.eq_ignore_ascii_case("sprite")) {
+		return Ok(());
+	}
+
+	let (yaw_deg, source) = if let Some(raw) = yaw_str {
+		let deg: f64 = raw.trim().parse().map_err(|_| format!("Invalid --yaw '{raw}' for {label}. Expected a finite angle in degrees"))?;
+		if !deg.is_finite() {
+			return Err(format!("Invalid --yaw '{raw}' for {label}. Expected a finite angle in degrees"));
+		}
+		(deg, "explicit --yaw")
+	} else if !is_non_procedural_world {
+		let params_path = world_params.map_or_else(|| repo_root.join(DEFAULT_WORLD_PARAMS_PATH), |p| resolve_world_params_path(p, repo_root));
+		let params = ProceduralParams::load_or_default(&params_path);
+		let is_reference = match world_layout {
+			Some(l) => l.eq_ignore_ascii_case("reference"),
+			None => params.layout == WorldLayout::Reference,
+		};
+		if is_reference {
+			if let Some(def) = &params.reference { (def.camera_yaw_deg as f64, "world definition camera_yaw_deg") } else { (0.0, "default") }
+		} else {
+			(0.0, "default")
+		}
+	} else {
+		(0.0, "default")
+	};
+
+	let snapped_deg = (yaw_deg / 60.0).round() * 60.0;
+	if (yaw_deg - snapped_deg).abs() >= 1e-3 {
+		return Err(format!(
+			"Refusing non-60° yaw ({yaw_deg}°, from {source}) in sprite mode for {label}: sprite mode snaps to 60° steps (nearest {snapped_deg}°), which would misalign the comparison. Pass a multiple of 60° via --yaw or use --renderer scatter/impostor/3d."
+		));
+	}
+	Ok(())
+}
+
 pub fn run(args: CompareArgs, repo_root: &Path) -> Result<(), String> {
+	let common_args = split_args(&args.common);
+	let a_args = split_args(&args.a);
+	let b_args = split_args(&args.b);
+
+	let a_full: Vec<String> = [common_args.as_slice(), a_args.as_slice()].concat();
+	let b_full: Vec<String> = [common_args.as_slice(), b_args.as_slice()].concat();
+	validate_sprite_yaw("render A", &a_full, repo_root)?;
+	validate_sprite_yaw("render B", &b_full, repo_root)?;
+
 	let bin_path = ensure_release_binary(repo_root, args.no_build)?;
 	std::fs::create_dir_all(&args.out_dir).map_err(|e| format!("Failed to create {}: {e}", args.out_dir.display()))?;
 
 	let a_path = args.out_dir.join("a.png");
 	let b_path = args.out_dir.join("b.png");
 	let preview_path = args.out_dir.join("preview.png");
-
-	let common_args = split_args(&args.common);
-	let a_args = split_args(&args.a);
-	let b_args = split_args(&args.b);
 
 	// Batched path: when A and B share world selection, render both in one
 	// --batch process (world/Vulkan/assets loaded once). Differing worlds
@@ -283,4 +379,33 @@ pub fn run(args: CompareArgs, repo_root: &Path) -> Result<(), String> {
 		save_preview(&ca, &cb, args.preview_width, &args.out_dir.join(format!("crop{i}_preview.png")))?;
 	}
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn repo_root() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf() }
+
+	#[test]
+	fn sprite_yaw_rejects_non_60_deg() {
+		let root = repo_root();
+		assert!(validate_sprite_yaw("render A", &split_args("--renderer sprite --yaw 15"), &root).is_err());
+		assert!(validate_sprite_yaw("render A", &split_args("--renderer=sprite --yaw=0.01"), &root).is_err());
+		assert!(validate_sprite_yaw("render A", &split_args("--yaw -30"), &root).is_err());
+		// Reference world camera_yaw_deg is 225.0 when --yaw is omitted.
+		assert!(validate_sprite_yaw("render A", &split_args("--renderer sprite --world-params worlds/reference.json"), &root).is_err());
+	}
+
+	#[test]
+	fn sprite_yaw_allows_60_deg_steps_and_other_renderers() {
+		let root = repo_root();
+		for yaw in [-120, -60, 0, 60, 120, 180, 240, 300, 360] {
+			let args = split_args(&format!("--renderer sprite --yaw {yaw}"));
+			assert!(validate_sprite_yaw("render A", &args, &root).is_ok(), "yaw {yaw} should be allowed");
+		}
+		assert!(validate_sprite_yaw("render A", &split_args("--renderer sprite --world-params worlds/reference.json --yaw 240"), &root).is_ok());
+		assert!(validate_sprite_yaw("render A", &split_args("--renderer scatter --yaw 15"), &root).is_ok());
+		assert!(validate_sprite_yaw("render B", &split_args("--renderer 3d --world-params worlds/reference.json"), &root).is_ok());
+	}
 }
