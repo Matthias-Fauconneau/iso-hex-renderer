@@ -12,6 +12,7 @@ Quick reference for axis signs, Y-flips, rotations, and shadow/projection transf
 ## 2. View Yaw & Tile Rotation
 
 - **View yaw (`view_angle`)**: Increasing `view_angle` (`e` / right-drag right) rotates the camera CCW around `+Y` (`Quat::from_rotation_y(view_angle)` in `build_iso_ortho_view_proj`), rotating world geometry CW on screen.
+- **External yaw is a compass bearing**: CLI `--yaw` and the reference definition's `camera_yaw_deg` are compass bearings (0° = north (−Z), 90° = east (+X), 180° = south (+Z), 270° = west (−X), increasing clockwise viewed from above). The internal `view_angle` is the negation of the bearing, converted once at ingestion (`parse_yaw_degrees` and the preset application in `effective_camera_with`, both in `src/cli.rs`). Internally the heading (direction into the screen) is `(−sin(view_angle), −cos(view_angle))` in (X, Z); e.g. compass 225° (south-west) is internal view angle 135°. Do not flip the internal convention: baked sun-caster textures encode it.
 - **2.5D view-space XZ** (`view_cells`, `build_shadow_casters`, `sample_caster_shadow`, `sun_view`):
   ```text
   wx = wx0 * cos(v) - wz0 * sin(v)

@@ -11,12 +11,21 @@ as in procedural worlds.
 A normal `ProceduralParams` file with `layout: "reference"` plus a
 `reference` block (`ReferenceWorldDef` in `crates/world/src/procedural.rs`):
 
-- `strait_center_z`, `strait_slope`, `strait_curve`, `half_width` —
-  analytic strait centreline/coasts in world coords (x east, z south).
-  `half_width` 44 puts the south (far) coast outside the benchmark
-  frame at the preset zoom, as in the target.
-- `coast_bulges` — `[{x, width, protrusion}]` gaussian bulges of the
-  north shoreline toward the strait, one per distributary mouth,
+- `strait_center_offset`, `strait_slope`, `strait_curve`, `half_width`,
+  `strait_angle_deg` — analytic strait centreline/coasts in axis
+  coordinates: with `u`/`v` the along-strait/crossing unit vectors at
+  `strait_angle_deg` from +x (east) toward +z (south), a point's axis
+  coordinates are `s = p·u`, `t = p·v`, and the centreline is
+  `t(s) = strait_center_offset + strait_slope·s + strait_curve·sin(0.02s)`.
+  At 45° the strait runs NW–SE and the crossing direction (+t) points
+  south-west, matching the real Bab-el-Mandeb orientation. `half_width`
+  44 puts the far (south-west) coast outside the benchmark frame at
+  the preset zoom, as in the target. (The modelled strait is ~610 GLB m
+  wide; the real strait was ~5 km wide at 50 kya lowstand — widening
+  to physical scale is deferred future work, not a parameter tweak.)
+- `coast_bulges` — `[{along, width, protrusion}]` gaussian bulges of
+  the north-east shoreline toward the strait (+t), one per
+  distributary mouth (`along` is the `s` coordinate of its centre),
   reproducing the delta-front profile in `specs/bab.jpeg` (the
   single-bulge form did not match it).
 - `islets` — `[{x, z, radius, height}]` rocky islet/rocklet bumps in
@@ -75,10 +84,10 @@ water so shelf tint dissolves offshore instead of ending in rectangles.
 ```
 
 (Preset camera: viewpoint on the north-east (Arabia/Yemen) shore
-looking south-west across the strait — engine yaw 180 is the
-due-south heading — zoom 0.17, pan `[-1774, -5017]` centred at
-world (-6,-24) — delta
-front centre-left, islet group (west, x=-40) right-of-centre in the
+looking south-west across the strait — compass yaw 225 (see
+`specs/coordinates.md` for the yaw convention) — zoom 0.17, pan
+`[3133, -4870]` centred at world (10.6,-23.3) — delta
+front centre-left, islet group (s=-40) right-of-centre in the
 sea band, far (south) coast outside the frame. Pan is stored in
 base (yaw-0) pixel space and is yaw-invariant; solve new pans with
 `--frame-world`/`--frame-hex` and verify with `--pick 960,540`.)
