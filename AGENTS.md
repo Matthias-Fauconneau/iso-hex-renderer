@@ -70,6 +70,7 @@ All detailed formulas, axis orientations, and matrix layouts live in `specs/`. A
 - **`specs/shadows.md`**: Runtime shadow modes (`map`/`caster`/`proj`/`both`), sun-caster caching, height gating, tradeoffs.
 - **`specs/biome.md`**: Biome-map channels (savanna/shelf/mud/sand), `biome_weight` gating, cached lattice build, runtime application order.
 - **`specs/water.md`**: Decoupled hex-fan water rendering, depth tinting, and stencil edge guard.
+- **`specs/reference-world.md`**: Hand-authored benchmark world vs `specs/bab.jpeg` — geography/lobe/islet/bar fields, river graph semantics, camera, acceptance criteria, diagnostics.
 - **`specs/testing.md`**: `asset-tools e2e` verification tiers (unit tests, asset invariants, headless GPU parity), `--quick`/`--filter` semantics, and run-scope rules.
 - **`specs/ulam-tiles.md`**: Authoring seamless `.ulam` tile scripts (edge profiles, bank pinning, and pipeline checks).
 - **`specs/gallery/tile-families.md`**: Per-family tile galleries, edge/vertex bitmask grouping, and active vs. unused variant notes after smoothing.
