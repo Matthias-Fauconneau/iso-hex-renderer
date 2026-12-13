@@ -52,7 +52,7 @@ pub struct ReferenceWorldDef {
 	pub half_width: f64,
 	/// Delta-front lobes on the north coast: gaussian bulges of the north
 	/// shoreline toward the strait (+z), one per distributary mouth, so
-	/// the front reads as a sequence of rounded lobes separated by embayments.
+	/// reproducing the delta-front profile in specs/bab.jpeg.
 	pub coast_lobes: Vec<ReferenceCoastLobe>,
 	/// Rocky islets/rocklets in the strait (elevation bumps with reef aprons).
 	pub islets: Vec<ReferenceIslet>,

@@ -16,9 +16,9 @@ A normal `ProceduralParams` file with `layout: "reference"` plus a
   `half_width` 44 puts the south (far) coast outside the benchmark
   frame at the preset zoom, as in the target.
 - `coast_lobes` — `[{x, width, protrusion}]` gaussian bulges of the
-  north shoreline toward the strait, one per distributary mouth, so
-  the delta front reads as a sequence of rounded lobes separated by
-  embayments (the single-bulge form read as one smooth lobe).
+  north shoreline toward the strait, one per distributary mouth,
+  reproducing the delta-front profile in `specs/bab.jpeg` (the
+  single-bulge form did not match it).
 - `islets` — `[{x, z, radius, height}]` rocky islet/rocklet bumps in
   the strait east of the front, each with the reef apron below.
 - `shelf_width`, `shelf_depth` — wide shallow reef shelf: the
