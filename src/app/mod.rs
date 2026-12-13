@@ -174,6 +174,7 @@ pub struct App {
 	pub load_renderer_ms: f64,
 	pub load_world_ms: f64,
 	skip_clear: bool,
+	start_time: Instant,
 }
 
 /// Camera/yaw state derived from an [`AppConfig`] at startup. Shared by
@@ -277,6 +278,7 @@ impl App {
 			load_renderer_ms,
 			load_world_ms,
 			skip_clear: cfg.skip_clear,
+			start_time: Instant::now(),
 		})
 	}
 

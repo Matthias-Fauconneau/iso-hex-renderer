@@ -1,9 +1,14 @@
 struct WaterPlaneUniforms {
     view_proj: mat4x4<f32>,
+    world_to_biome_uv: vec4<f32>,
+    sun_dir: vec3<f32>,
+    time_secs: f32,
+    view_dir: vec3<f32>,
+    lighting_mode: u32,
     glb_to_world: f32,
     use_world_y_depth: u32,
     sin_pitch: f32,
-    world_to_biome_uv: vec4<f32>,
+    _pad0: f32,
 };
 
 @group(0) @binding(0) var<uniform> u: WaterPlaneUniforms;
@@ -102,6 +107,57 @@ struct FragmentOutput {
     @builtin(frag_depth) depth: f32,
 };
 
+// Multi-octave directional wave gradient in world XZ, attenuated by pixel
+// footprint so far-zoom renders stay free of aliasing shimmer.
+fn wave_gradient(xz: vec2<f32>, t: f32, px_world: f32) -> vec2<f32> {
+    var grad = vec2<f32>(0.0, 0.0);
+    // Gentle domain warp breaks up periodic wave alignment.
+    let warp = vec2<f32>(
+        sin(xz.y * 0.55 + t * 0.35),
+        cos(xz.x * 0.52 - t * 0.28),
+    ) * 0.28;
+    let p = xz + warp;
+
+    // Octave 1: broad coastal swell
+    let d1 = vec2<f32>(0.84, 0.54);
+    let k1 = 2.2;
+    let w1 = 1.0 - smoothstep(0.6, 2.2, px_world * k1);
+    grad += d1 * (cos(dot(p, d1) * k1 + t * 1.15) * 0.045 * w1);
+
+    // Octave 2: cross swell
+    let d2 = vec2<f32>(-0.52, 0.85);
+    let k2 = 4.6;
+    let w2 = 1.0 - smoothstep(0.5, 1.8, px_world * k2);
+    grad += d2 * (cos(dot(p, d2) * k2 - t * 1.45) * 0.055 * w2);
+
+    // Octave 3: medium wind chop
+    let d3 = vec2<f32>(0.91, -0.41);
+    let k3 = 9.5;
+    let w3 = 1.0 - smoothstep(0.45, 1.4, px_world * k3);
+    grad += d3 * (cos(dot(p, d3) * k3 + t * 2.05) * 0.055 * w3);
+
+    // Octave 4: fine surface ripples (close-zoom detail)
+    let d4 = vec2<f32>(-0.35, -0.94);
+    let k4 = 19.0;
+    let w4 = 1.0 - smoothstep(0.4, 1.2, px_world * k4);
+    grad += d4 * (cos(dot(p, d4) * k4 - t * 2.7) * 0.040 * w4);
+
+    return grad;
+}
+
+// Fine, subtle shallow-water caustic shimmer on sunlit sand.
+fn shallow_caustics(xz: vec2<f32>, t: f32, px_world: f32) -> f32 {
+    let aa = 1.0 - smoothstep(0.03, 0.12, px_world);
+    if (aa <= 0.001) {
+        return 0.0;
+    }
+    let p = xz * 7.5;
+    let a = sin(p.x * 1.3 + sin(p.y * 1.7 + t * 1.2));
+    let b = cos(p.y * 1.5 - cos(p.x * 1.4 - t * 1.0));
+    let c = pow(clamp(1.0 - abs(a + b) * 0.5, 0.0, 1.0), 5.0);
+    return c * aa;
+}
+
 @fragment
 fn fs_main(in: VertexOutput) -> FragmentOutput {
     var out: FragmentOutput;
@@ -112,65 +168,125 @@ fn fs_main(in: VertexOutput) -> FragmentOutput {
     let px = clamp(vec2<i32>(in.clip_pos.xy), vec2<i32>(0), dim - vec2<i32>(1));
     let terrain_z = textureLoad(terrain_depth, px, 0);
 
-    var ray_depth = 0.0;
+    var raw_ray_depth = 0.0;
     if (terrain_z >= 0.9999) {
-        ray_depth = 0.12;
+        raw_ray_depth = 0.15;
     } else if (u.use_world_y_depth != 0u) {
         let vertical_depth = max((terrain_z - water_z) * 10.0, 0.0);
-        ray_depth = vertical_depth / max(u.sin_pitch, 0.01);
+        raw_ray_depth = vertical_depth / max(u.sin_pitch, 0.01);
     } else {
-        ray_depth = max((terrain_z - water_z) * 100.0, 0.0);
+        raw_ray_depth = max((terrain_z - water_z) * 100.0, 0.0);
     }
-    // Shelf-driven depth tint (formerly baked into terrain depth by the
-    // benthic shift in hex_tile/mesh3d, which corrupted the fan depth
-    // test at mouths): adjust ray depth here, where it only affects tint.
-    let raw_ray_depth = ray_depth;
-    var shelf_t = 0.0;
-    if (terrain_z < 0.9999) {
-        let water_level = 0.49 * u.glb_to_world;
-        let terrain_y = in.world_y - ray_depth * u.sin_pitch;
-        let submerged_t = clamp((water_level - terrain_y) / (water_level - 0.027), 0.0, 1.0);
-        let raw_uv = in.world_xz * u.world_to_biome_uv.xy + u.world_to_biome_uv.zw;
-        let biome_uv = clamp(raw_uv, vec2<f32>(0.0), vec2<f32>(1.0));
-        shelf_t = textureSampleLevel(biome_map, biome_sampler, biome_uv, 0.0).g;
-        // Fade modulation out at the biome-map border: outside the map
-        // the clamped edge texels (far-shore shelf) would otherwise
-        // create a hard tint discontinuity in open sea.
-        let border = smoothstep(0.0, 0.03, min(min(raw_uv.x, 1.0 - raw_uv.x), min(raw_uv.y, 1.0 - raw_uv.y)));
-        shelf_t *= border;
-        let dy = mix(-0.65, 0.26, shelf_t) * (1.0 / 6.0) * submerged_t;
-        ray_depth = max(ray_depth - dy / max(u.sin_pitch, 0.01), 0.0);
-    }
-    ray_depth = min(ray_depth, 0.25);
 
-    // Wide ramp: channel depths are only ~0.03 world, so a steep ramp
-    // stripes shallow banks (bowed-tile centres) as bright bands.
-    let color_t = 1.0 - exp(-ray_depth * 10.0);
-    let alpha_t = 1.0 - exp(-ray_depth * 10.0);
     // Elevated upland river water reads olive-teal in the reference (vs the
     // blue-teal sea): tint by local fan-center height.
     let river_t = smoothstep(0.42, 0.50, in.fan_center_y) * smoothstep(0.38, 0.44, in.fan_min_y);
     // Sloped channel/mouth fans read darker blue-teal than flat sea fans
     // at the same depth (target distributaries vs shelf shallows).
     let chan_t = smoothstep(0.05, 0.20, in.fan_spread);
-    let sea_shallow = mix(vec3<f32>(0.025, 0.28, 0.33), vec3<f32>(0.045, 0.42, 0.44), shelf_t);
-    let shallow_rgb = mix(mix(sea_shallow, vec3<f32>(0.055, 0.28, 0.26), river_t), vec3<f32>(0.028, 0.20, 0.25), chan_t * 0.8);
-    let deep_rgb = mix(mix(vec3<f32>(0.005, 0.048, 0.115), vec3<f32>(0.025, 0.10, 0.09), river_t), vec3<f32>(0.006, 0.048, 0.095), chan_t * 0.8);
-    let rgb = mix(shallow_rgb, deep_rgb, color_t);
-    // Breaking surf / wave foam strictly along the geometric shoreline (unshifted depth)
+
+    // Shelf-driven bathymetry: keep the coastal reef shelf genuinely shallow
+    // and transparent so the sand, seagrass, rocks, and decals show through,
+    // while deepening open sea beyond the shelf via virtual depth so the flat
+    // BED_Y mesh disappears beneath deep ocean absorption.
+    var shelf_t = 0.0;
+    let raw_uv = in.world_xz * u.world_to_biome_uv.xy + u.world_to_biome_uv.zw;
+    let biome_uv = clamp(raw_uv, vec2<f32>(0.0), vec2<f32>(1.0));
+    shelf_t = textureSampleLevel(biome_map, biome_sampler, biome_uv, 0.0).g;
+    // Fade modulation out at the biome-map border so clamped edge texels
+    // cannot band the open sea.
+    let border = smoothstep(0.0, 0.03, min(min(raw_uv.x, 1.0 - raw_uv.x), min(raw_uv.y, 1.0 - raw_uv.y)));
+    shelf_t *= border;
+
+    var ray_depth = raw_ray_depth;
+    if (terrain_z >= 0.9999) {
+        ray_depth = mix(0.42, 0.12, shelf_t);
+    } else {
+        // Gate open-sea deepening away from the immediate shoreline so water
+        // always feathers cleanly to zero opacity at the beach/bank edge.
+        let offshore_t = smoothstep(0.012, 0.065, raw_ray_depth) * (1.0 - river_t);
+        let deep_boost = (1.0 - shelf_t) * 0.30 * offshore_t;
+        ray_depth = raw_ray_depth * mix(1.0, 0.72, shelf_t) + deep_boost;
+    }
+    ray_depth = clamp(ray_depth, 0.0, 0.45);
+
+    // Beer-Lambert absorption: shallow depth stays clear and luminous,
+    // transitioning smoothly into rich deep marine teal/blue offshore.
+    let color_t = 1.0 - exp(-ray_depth * 7.0);
+    let body_alpha = 1.0 - exp(-ray_depth * 6.8);
+
+    let sea_shallow = mix(vec3<f32>(0.0, 0.44, 0.50), vec3<f32>(0.0, 0.58, 0.58), shelf_t);
+    let shallow_rgb = mix(mix(sea_shallow, vec3<f32>(0.055, 0.26, 0.22), river_t), vec3<f32>(0.025, 0.20, 0.25), chan_t * 0.75);
+    let deep_rgb = mix(mix(vec3<f32>(0.004, 0.048, 0.125), vec3<f32>(0.022, 0.095, 0.085), river_t), vec3<f32>(0.006, 0.048, 0.095), chan_t * 0.75);
+    var body_rgb = mix(shallow_rgb, deep_rgb, color_t);
+
+    // Breaking surf / lacy wave foam strictly along the coastal shoreline
     var foam = 0.0;
     if (terrain_z < 0.9999 && river_t < 0.5 && chan_t < 0.5) {
-        let p = in.world_xz * 1.35;
-        let n1 = sin(p.x * 1.7 + sin(p.y * 2.3)) * cos(p.y * 1.9 + cos(p.x * 2.1));
-        let n2 = sin(p.x * 4.1 - p.y * 3.7) * 0.5;
-        let breakup = smoothstep(-0.35, 0.45, n1 + n2);
-        let shore_foam = smoothstep(0.014, 0.001, raw_ray_depth) * breakup;
-        foam = clamp(shore_foam * 0.78, 0.0, 0.80) * (1.0 - river_t) * (1.0 - chan_t);
+        let p = in.world_xz * 1.65;
+        let n1 = sin(p.x * 1.7 + sin(p.y * 2.3 + u.time_secs * 0.6)) * cos(p.y * 1.9 + cos(p.x * 2.1 - u.time_secs * 0.5));
+        let n2 = sin(p.x * 4.3 - p.y * 3.9 + u.time_secs * 0.8) * 0.5;
+        let breakup = smoothstep(-0.15, 0.55, n1 + n2);
+        let shore_band = smoothstep(0.0, 0.003, raw_ray_depth) * smoothstep(0.018, 0.004, raw_ray_depth);
+        foam = clamp(shore_band * breakup * 0.72, 0.0, 0.72) * (1.0 - river_t) * (1.0 - chan_t);
     }
-    let rgb_with_foam = mix(rgb, vec3<f32>(0.84, 0.90, 0.92), foam);
-    // Shallow water needs enough opacity to read as water: at 0.14 the
-    // dark open-water bed dominated and the reef shelf looked grey-teal.
-    let alpha = mix(mix(0.74, 0.94, alpha_t), 0.96, foam);
-    out.color = vec4<f32>(rgb_with_foam, alpha);
+
+    if (u.lighting_mode == 0u) {
+        // Albedo mode: flat Beer-Lambert water without surface specular/Fresnel.
+        let rgb = mix(body_rgb, vec3<f32>(0.84, 0.90, 0.92), foam);
+        let alpha = clamp(max(body_alpha, foam * 0.85), 0.0, 0.96);
+        out.color = vec4<f32>(rgb, alpha);
+        return out;
+    }
+
+    // Surface wave normal in world space, anti-aliased via screen footprint.
+    let px_world = max(max(length(dpdx(in.world_xz)), length(dpdy(in.world_xz))), 1e-4);
+    let wave_amp = smoothstep(0.0, 0.025, raw_ray_depth) * mix(1.25, 0.55, river_t);
+    let grad = wave_gradient(in.world_xz, u.time_secs, px_world) * wave_amp;
+    let N = normalize(vec3<f32>(-grad.x, 1.0, -grad.y));
+    let V = normalize(u.view_dir);
+    let L = normalize(u.sun_dir);
+
+    // Subtle sunlit caustics in shallow clear shelf water.
+    let caustic_band = smoothstep(0.004, 0.018, raw_ray_depth) * (1.0 - smoothstep(0.035, 0.08, raw_ray_depth)) * shelf_t * (1.0 - river_t);
+    if (caustic_band > 0.001) {
+        let c = shallow_caustics(in.world_xz, u.time_secs, px_world);
+        body_rgb += vec3<f32>(0.04, 0.07, 0.06) * c * caustic_band;
+    }
+
+    // Water volume diffuse + hemisphere ambient (keeps turquoise saturated).
+    let sun_color = vec3<f32>(1.0, 0.96, 0.88);
+    let sky_ambient = vec3<f32>(0.55, 0.72, 0.95);
+    let ground_ambient = vec3<f32>(0.28, 0.24, 0.18);
+    let n_dot_l = max(dot(N, L), 0.0);
+    let water_light = sun_color * (0.35 + 0.50 * n_dot_l) + mix(ground_ambient, sky_ambient, N.y * 0.5 + 0.5) * 0.25;
+    let lit_body_rgb = body_rgb * water_light;
+
+    // Dielectric Fresnel reflection (F0 = 0.02 for air-water).
+    let n_dot_v = max(dot(N, V), 0.001);
+    let fresnel = (0.02 + 0.78 * pow(1.0 - n_dot_v, 5.0)) * smoothstep(0.0, 0.012, raw_ray_depth);
+
+    // Reflected sky gradient.
+    let R = reflect(-V, N);
+    let sky_t = clamp(R.y, 0.0, 1.0);
+    let sky_rgb = mix(vec3<f32>(0.44, 0.64, 0.84), vec3<f32>(0.18, 0.38, 0.72), pow(sky_t, 0.70));
+
+    // Sun specular glints (crisp microfacet sparkle + broad sheen).
+    let H = normalize(L + V);
+    let n_dot_h = max(dot(N, H), 0.0);
+    let spec_crisp = pow(n_dot_h, 240.0) * 1.25;
+    let spec_broad = pow(n_dot_h, 32.0) * 0.04;
+    let sun_spec = sun_color * (spec_crisp + spec_broad) * smoothstep(0.0, 0.015, raw_ray_depth);
+
+    // Physically consistent over-blending:
+    // out = seabed*(1-body_a)*(1-fresnel) + body*body_a*(1-fresnel) + sky*fresnel + spec + foam
+    let transmit = (1.0 - body_alpha) * (1.0 - fresnel);
+    let water_alpha = clamp(1.0 - transmit, 0.0, 0.98);
+    let final_alpha = clamp(max(water_alpha, foam * 0.90), 0.0, 0.98);
+    let foam_rgb = vec3<f32>(0.88, 0.93, 0.95) * (sun_color * n_dot_l + sky_ambient * 0.45);
+    let premul_rgb = lit_body_rgb * body_alpha * (1.0 - fresnel) + sky_rgb * fresnel + sun_spec;
+    let blended_premul = mix(premul_rgb, foam_rgb * final_alpha, foam);
+
+    out.color = vec4<f32>(blended_premul / max(final_alpha, 0.001), final_alpha);
     return out;
 }
