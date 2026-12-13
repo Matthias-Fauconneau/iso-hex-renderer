@@ -75,6 +75,7 @@ All detailed formulas, axis orientations, and matrix layouts live in `specs/`. A
 - **`specs/ulam-tiles.md`**: Authoring seamless `.ulam` tile scripts (edge profiles, bank pinning, and pipeline checks).
 - **`specs/gallery/tile-families.md`**: Per-family tile galleries, edge/vertex bitmask grouping, and active vs. unused variant notes after smoothing.
 - **`specs/thinking-levels.md`**: Session effort heuristics, failure mode mitigations, and cross-boundary debugging strategies.
+- **`specs/design-issues.md`**: Open cross-cutting design questions (numbered DI entries with context, costs, options, interim rules).
 - **`specs/audits/`**: Targeted audit records and historical verification logs.
 
 ## 6. File Map
