@@ -18,7 +18,7 @@ Options, unevaluated:
 
 Note the primary renderer is sprite (see `specs/rendering.md`), so bake count is the operative cost: every entry in the catalogue is a baked sprite set at six yaws.
 
-Interim rule: new signatures still get archetypes per the missing-signature rule in `specs/reference-world.md` until this is resolved. No part of the catalogue spec depends on the outcome.
+Interim rule (adopted 2026-12-13): stop authoring new `bab_XXX` variants for rare derived signatures after `bab_260`–`bab_268`; rely on `resolve_bab_fallback` / `resolve_bab_tier0` (with sea-edge and must-be-land hard filters) to absorb rare signatures. Status: mitigated.
 
 ## DI-2: Asymmetric smoothed water classification breaks shared-edge agreement (opened 2026-12-13, open)
 
