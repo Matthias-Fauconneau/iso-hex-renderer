@@ -45,14 +45,25 @@ pub enum WorldLayout {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReferenceWorldDef {
-	/// Strait centreline: `zc(x) = strait_center_z + strait_slope*x + strait_curve*sin(x*0.02)`.
-	pub strait_center_z: f64,
+	/// Strait centreline in axis coordinates (see `strait_angle_deg`):
+	/// `tc(s) = strait_center_offset + strait_slope*s + strait_curve*sin(s*0.02)`.
+	pub strait_center_offset: f64,
 	pub strait_slope: f64,
 	pub strait_curve: f64,
 	pub half_width: f64,
-	/// Delta-front bulges on the north coast: gaussian bulges of the north
-	/// shoreline toward the strait (+z), one per distributary mouth, so
-	/// reproducing the delta-front profile in specs/bab.jpeg.
+	/// Bearing of the strait axis in world coordinates, in degrees
+	/// from +x (east) toward +z (south). With `u = (cos, sin)` along
+	/// the axis and `v = (-sin, cos)` across it (toward the far
+	/// shore), a world point `p` has axis coordinates
+	/// `s = p·u` (along-strait) and `t = p·v` (crossing). 45° makes
+	/// the strait run NW–SE with crossing direction SW. All authored
+	/// coordinates (`islets`, `bars`, `rivers`) are in world frame;
+	/// `coast_bulges` centres are `s` coordinates.
+	#[serde(default)]
+	pub strait_angle_deg: f64,
+	/// Delta-front bulges on the north-east coast: gaussian bulges of
+	/// the shoreline toward the strait (+t), one per distributary
+	/// mouth, reproducing the delta-front profile in specs/bab.jpeg.
 	pub coast_bulges: Vec<ReferenceCoastBulge>,
 	/// Rocky islets/rocklets in the strait (elevation bumps with reef aprons).
 	pub islets: Vec<ReferenceIslet>,
@@ -78,7 +89,8 @@ pub struct ReferenceWorldDef {
 	pub stream_meander: f64,
 	/// Benchmark camera (informational; CLI flags win): the viewpoint
 	/// is the north-east (Arabia/Yemen) shore looking south-west
-	/// across the strait (engine yaw 180, the due-south heading).
+	/// across the strait (`camera_yaw_deg` is a compass bearing; see
+	/// specs/coordinates.md for the yaw convention).
 	pub camera_yaw_deg: f64,
 	pub camera_pan: [f64; 2],
 	pub camera_zoom: f64,
@@ -87,7 +99,8 @@ pub struct ReferenceWorldDef {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReferenceCoastBulge {
-	pub x: f64,
+	/// Centre position along the strait axis (`s` coordinate).
+	pub along: f64,
 	pub width: f64,
 	pub protrusion: f64,
 }
@@ -133,11 +146,12 @@ pub struct ReferenceRiver {
 impl Default for ReferenceWorldDef {
 	fn default() -> Self {
 		Self {
-			strait_center_z: 0.0,
+			strait_center_offset: 0.0,
 			strait_slope: 0.06,
 			strait_curve: 1.2,
 			half_width: 9.0,
-			coast_bulges: vec![ReferenceCoastBulge { x: 0.0, width: 7.0, protrusion: 5.0 }],
+			strait_angle_deg: 0.0,
+			coast_bulges: vec![ReferenceCoastBulge { along: 0.0, width: 7.0, protrusion: 5.0 }],
 			islets: Vec::new(),
 			shelf_width: 0.0,
 			shelf_depth: -0.225,
@@ -1013,16 +1027,23 @@ impl ProceduralWorld {
 						&fallback_def
 					}
 				};
-				let zc = def.strait_center_z + def.strait_slope * x + def.strait_curve * (x * 0.02).sin();
-				let delta_bulge: f64 = def.coast_bulges.iter().map(|bulge| bulge.protrusion * (-(((x - bulge.x) / bulge.width).powi(2))).exp()).sum();
-				let coast_n = zc - def.half_width + delta_bulge;
-				let coast_s = zc + def.half_width;
-				let d = if z < coast_n {
-					coast_n - z
-				} else if z > coast_s {
-					z - coast_s
+				// Axis coordinates: s along the strait, t across it
+				// toward the far shore. Centreline and bulges are
+				// defined in this frame; islets/bars/rivers below are
+				// authored in world coordinates.
+				let (sin_a, cos_a) = def.strait_angle_deg.to_radians().sin_cos();
+				let s = x * cos_a + z * sin_a;
+				let t = -x * sin_a + z * cos_a;
+				let tc = def.strait_center_offset + def.strait_slope * s + def.strait_curve * (s * 0.02).sin();
+				let delta_bulge: f64 = def.coast_bulges.iter().map(|bulge| bulge.protrusion * (-(((s - bulge.along) / bulge.width).powi(2))).exp()).sum();
+				let coast_n = tc - def.half_width + delta_bulge;
+				let coast_s = tc + def.half_width;
+				let d = if t < coast_n {
+					coast_n - t
+				} else if t > coast_s {
+					t - coast_s
 				} else {
-					-(z - coast_n).min(coast_s - z)
+					-(t - coast_n).min(coast_s - t)
 				};
 				let detail = fbm2(wx * 0.05 + 3.1, wz * 0.05 - 2.4, p.seed ^ 0xC3, 3) * 0.10 * smoothstep_f64(-1.0, 2.5, d)
 					+ fbm2(wx * 0.11 + 9.1, wz * 0.11 - 4.2, p.seed ^ 0xBEEF, 2) * 0.15 * smoothstep_f64(-0.5, 2.5, d);
