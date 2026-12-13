@@ -17,6 +17,7 @@
 ### Communication & Scoping
 - **Keep `AGENTS.md` High-Level**: Document implementation specifics, formulas, and numeric constants in `specs/` rather than here to prevent specification rot.
 - **Targeted, Logical Commits**: Partition distinct concerns (e.g. tooling, renderer passes, docs/specs) into separate commits. Include clear descriptions detailing the *why*, the invariants preserved, and the verification performed.
+- **Never Wrap Commit Bodies**: Write commit message bodies as unwrapped single lines per paragraph (no hard-wrapping at ~72 columns); terminals and mailers wrap for display. Applies in all repos, including upstream PR branches.
 - **Clarification First**: If a prompt or task is ambiguous, uses unexplained shorthand, or lacks crucial context, ask for clarification immediately rather than speculating.
 - **Confirm Design & Dependencies**: Ask before deviating from agreed architectural decisions or avoiding external crates/tools with hand-rolled workarounds. Propose missing CLI tools early when they improve workflows.
 - **Ask To Decode Binary Assets**: If inspecting or debugging binary asset payloads (such as .ktx2 textures, compressed meshes, or cache containers) is required and existing tools do not export standard inspectable formats, ask the user rather than writing ad-hoc parser or decoder scripts.
