@@ -56,7 +56,6 @@ pub struct E2eArgs {
 const QUICK_CASES: &[&str] = &[
 	"reference_sprite_vs_3d",
 	"reference_scatter_vs_3d",
-	"reference_impostor_vs_3d",
 	"reference_scatter_vs_3d_yaw15",
 	"reference_scatter_mesh_vs_sprite_zoom2",
 	"reference_mouth_sprite_vs_3d_zoom4",
@@ -77,7 +76,7 @@ struct ParityCase {
 /// and exercises the benchmark geography (delta distributaries, mangroves,
 /// reef shelf, islet) in every mode. Axes, one case each:
 ///
-/// - def view: sprite / scatter / impostor vs 3D (mode-pair baselines).
+/// - def view: sprite / scatter vs 3D (mode-pair baselines; standalone impostor strips elevated foliage and is only a parity target when augmented by scatter).
 /// - fractional yaw 15: scatter (free yaw) vs 3D off-axis.
 /// - albedo lighting: sprite vs 3D without shadows (textures/geometry).
 /// - zoom 2 scatter (mesh shading) vs sprite framed on the junction hex
@@ -105,7 +104,6 @@ struct ParityCase {
 const PARITY_CASES: &[ParityCase] = &[
 	ParityCase { name: "reference_sprite_vs_3d", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --yaw 240", max_pct_differ: 48.0, max_mae: 12.0 },
 	ParityCase { name: "reference_scatter_vs_3d", a_args: "--renderer scatter", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json", max_pct_differ: 52.0, max_mae: 13.0 },
-	ParityCase { name: "reference_impostor_vs_3d", a_args: "--renderer impostor", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json", max_pct_differ: 25.0, max_mae: 8.5 },
 	ParityCase { name: "reference_scatter_vs_3d_yaw15", a_args: "--renderer scatter", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --yaw 15 --frame-world 0,-24", max_pct_differ: 43.0, max_mae: 10.5 },
 	ParityCase { name: "reference_sprite_vs_3d_albedo", a_args: "--renderer sprite", b_args: "--renderer 3d --3d-shadow map", common_args: "--world-params worlds/reference.json --yaw 240 --lighting albedo", max_pct_differ: 21.5, max_mae: 4.5 },
 	ParityCase { name: "reference_scatter_mesh_vs_sprite_zoom2", a_args: "--renderer scatter --impostor-shading mesh", b_args: "--renderer sprite", common_args: "--world-params worlds/reference.json --yaw 240 --zoom 4.0 --frame-hex -6,20", max_pct_differ: 50.0, max_mae: 18.0 },
