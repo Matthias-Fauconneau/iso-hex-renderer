@@ -184,7 +184,7 @@ fn instance_tint(origin_xz: vec2<f32>) -> vec3<f32> {
     return vec3<f32>(b * (0.92 + 0.16 * h2), b * (0.97 + 0.10 * h1), b * (0.88 + 0.14 * (1.0 - h2)));
 }
 
-fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight: f32) -> vec3<f32> {
+fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, world_y: f32, biome_weight: f32) -> vec3<f32> {
     let biome_uv = clamp(world_xz * u.world_to_biome_uv.xy + u.world_to_biome_uv.zw, vec2<f32>(0.0), vec2<f32>(1.0));
     // Sample mud before the early-out so the mud gate below can use it.
     let mud_t = textureSampleLevel(textures[u.biome_map_tex_id], linear_sampler, biome_uv, 0.0).b;
@@ -203,6 +203,13 @@ fn apply_biome_shading(albedo_rgb: vec3<f32>, world_xz: vec2<f32>, biome_weight:
     let sand_t = textureSampleLevel(textures[u.biome_map_tex_id], linear_sampler, biome_uv, 0.0).a;
     let sand_w = sand_t * clamp(biome_weight * 2.5, 0.0, 1.0);
     rgb = mix(rgb, vec3<f32>(0.68, 0.59, 0.40), sand_w);
+    // Elevated mountain escarpments (tier >= 2): volcanic basalt & red-ochre strata
+    let strata_w = smoothstep(0.28, 0.72, world_y) * clamp(biome_weight * 2.0, 0.0, 1.0);
+    if (strata_w > 0.001) {
+        let band = sin(world_y * 26.0 + world_xz.x * 0.22 - world_xz.y * 0.18) * 0.5 + 0.5;
+        let rock_col = mix(vec3<f32>(0.16, 0.13, 0.11), vec3<f32>(0.38, 0.21, 0.13), band);
+        rgb = mix(rgb, rock_col, strata_w * 0.65);
+    }
     return rgb;
 }
 
@@ -216,7 +223,7 @@ fn shade_projected_texel(p: ProjectedTexel) -> vec3<f32> {
     // Feature variants (index >= u.feature_start) keep their baked albedo.
     var base_rgb = p.albedo.rgb;
     if ((tile.variant_yaw >> 8u) < u.feature_start) {
-        base_rgb = apply_biome_shading(base_rgb, unrot_xz, biome_weight);
+        base_rgb = apply_biome_shading(base_rgb, unrot_xz, tile.world_pos.y + 0.11, biome_weight);
     } else {
         base_rgb *= instance_tint(tile.tint_origin);
     }
