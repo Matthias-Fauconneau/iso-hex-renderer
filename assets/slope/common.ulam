@@ -273,7 +273,8 @@ fn slope_height(seed: int, x: float, z: float, edge_mask: int, vert_mask: int, a
 
 // --- Ground & Escarpment Mesh ---
 fn slope_ground_mesh(seed: int, edge_mask: int, vert_mask: int, apothem: float) -> Surface {
-    gridmesh(res_u: 56, res_v: 56, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
+    // Use res_u = 2 * res_v so 60-degree diagonal edges (spanning half of u) match +-X edges (57 vertices each), avoiding T-junctions on curved H-L transitions.
+    gridmesh(res_u: 112, res_v: 56, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
         p = uv_to_hex(u, v, apothem);
         x = p.x;
         z = p.z;
