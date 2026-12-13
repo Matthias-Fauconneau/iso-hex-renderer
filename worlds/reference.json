@@ -20,7 +20,7 @@
 	"mangrove_min_height": -0.18,
 	"mangrove_max_height": 0.24,
 	"layout": "reference",
-	"relief_amplitude": 0.0,
+	"relief_amplitude": 1.2,
 	"reference": {
 		"strait_center_offset": 16.5,
 		"strait_slope": 0.44,

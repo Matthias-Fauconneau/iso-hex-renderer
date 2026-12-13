@@ -440,6 +440,7 @@ pub const FEATURE_GROUPS: &[(&str, &[&str])] = &[
 	("sea_turtle", &["features/sea_turtle_01", "features/sea_turtle_02", "features/sea_turtle_03"]),
 	("pneumatophores", &["features/pneumatophores_01", "features/pneumatophores_02"]),
 	("shorebird", &["features/shorebird_01", "features/shorebird_02"]),
+	("dugout_canoe", &["features/dugout_canoe_01"]),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

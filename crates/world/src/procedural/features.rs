@@ -509,6 +509,17 @@ impl super::ProceduralWorld {
 			}
 		}
 
+		// Dugout canoe & early human waders in the Reference central mouth shallows
+		// (at most one human group per world — humans travel together, never in separate concurrent groups)
+		if self.params.layout == WorldLayout::Reference
+			&& self.mouth_tiles.contains(&(q, r))
+			&& !self.cells.iter().any(|c| registry().in_feature_group(c.variant_index, "dugout_canoe"))
+		{
+			let c_var = registry().feature_variant("dugout_canoe", 0);
+			let wy = (0.04 + self.align_y_offset) * GLB_TO_WORLD_SCALE;
+			self.cells.push(HexCell { q, r, world_pos: [cx, wy, cz], variant_index: c_var, yaw_index: 1, caster_height: 1., decal_slice: 0 });
+		}
+
 		// Craggy rocky outcrops on Reference-layout islets
 		if self.is_on_reference_islet(cx, cz)
 			&& (registry().is_full_land(variant_index) || (registry().dualblob_range().start + 2..registry().dualblob_range().end).contains(&variant_index))

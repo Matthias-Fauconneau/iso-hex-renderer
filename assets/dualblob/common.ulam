@@ -882,6 +882,67 @@ fn shorebird(seed: int, idx: int) -> Surface {
     combine(birds) |> material(roughness: 0.72, metallic: 0.0, name: "shorebird")
 }
 
+// --- Dugout Canoe & Early Modern Human Waders/Paddlers (bab1 scale) ---
+fn dugout_canoe(seed: int, idx: int) -> Surface {
+    // Carved wooden hull (~1.8 GLB units long)
+    hull = gridmesh(res_u: 10, res_v: 6, eval_point: fn(u: float, v: float) -> Vertex {
+        t = u - 0.5;
+        w = (v - 0.5) * 2.0;
+        beam = 0.24 * (1.0 - 4.0 * t * t * 0.92);
+        lx = t * 1.85;
+        lz = w * beam;
+        gunwale = 0.14 + 0.06 * abs(t) * 2.0;
+        ly = gunwale * (w * w * 0.85) + 0.02 * (1.0 - w * w);
+        (
+            position: (x: lx, y: ly, z: lz),
+            color: (
+                r: lerp(0.22, 0.34, abs(w)),
+                g: lerp(0.14, 0.23, abs(w)),
+                b: lerp(0.08, 0.14, abs(w)),
+            ),
+            biome_weight: 0.0,
+        )
+    });
+
+    // Helper: standing/wading/paddling human figure (~0.55 GLB units tall)
+    people = range(0, 5) |>> fn(p: int) -> Surface {
+        px = if p == 0 { -0.25 } else if p == 1 { 0.28 } else { -0.95 + (p - 2) * 0.55 + (rand(seed, idx, p, 140) - 0.5) * 0.25 };
+        pz = if p < 2 { 0.0 } else { 0.65 + (rand(seed, idx, p, 141) - 0.5) * 0.45 };
+        base_y = if p < 2 { 0.06 } else { -0.02 };
+        torso = bark_tube(
+            curve: spline([
+                (x: px, y: base_y + 0.22, z: pz),
+                (x: px, y: base_y + 0.44, z: pz),
+            ]),
+            r0: 0.048, r1: 0.056, res_u: 5, res_v: 4,
+        );
+        head = gridmesh(res_u: 5, res_v: 4, eval_point: fn(u: float, v: float) -> Vertex {
+            phi = u * 2.0 * pi;
+            psi = v * pi;
+            (
+                position: (
+                    x: px + sin(psi) * cos(phi) * 0.042,
+                    y: base_y + 0.50 + cos(psi) * 0.045,
+                    z: pz + sin(psi) * sin(phi) * 0.042,
+                ),
+                color: (r: 0.26, g: 0.17, b: 0.12),
+                biome_weight: 0.0,
+            )
+        });
+        leg_a = bark_tube(
+            curve: spline([(x: px - 0.025, y: base_y, z: pz), (x: px - 0.02, y: base_y + 0.23, z: pz)]),
+            r0: 0.020, r1: 0.026, res_u: 4, res_v: 3,
+        );
+        leg_b = bark_tube(
+            curve: spline([(x: px + 0.025, y: base_y, z: pz), (x: px + 0.02, y: base_y + 0.23, z: pz)]),
+            r0: 0.020, r1: 0.026, res_u: 4, res_v: 3,
+        );
+        combine([torso, head, leg_a, leg_b])
+    };
+
+    combine([hull, combine(people)]) |> material(roughness: 0.80, metallic: 0.0, name: "dugout_canoe")
+}
+
 // --- Offshore Mangrove Islet / Root Clump (Shallow water) ---
 fn mangrove_islet(seed: int, islet_idx: int, leaf: Surface) -> Surface {
     roots = range(0, 10) |>> fn(i: int) -> Surface {

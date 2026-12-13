@@ -26,8 +26,21 @@ impl super::ProceduralWorld {
 			0
 		} else {
 			let (wx, wz) = hex_to_world(q, r);
-			let h = fbm2(wx * 0.042 + 17.3, wz * 0.042 - 11.7, self.params.seed ^ 0x4849_4748, 3);
-			let elev = (h - 0.01) * 4.5 * self.params.relief_amplitude.max(0.);
+			let elev = if self.params.layout == WorldLayout::Reference {
+				let Some(def) = &self.params.reference else { return 0 };
+				let (sin_a, cos_a) = def.strait_angle_deg.to_radians().sin_cos();
+				let t = -wx * sin_a + wz * cos_a;
+				if t > -46.0 {
+					0.0
+				} else {
+					let ramp = ((-46.0 - t) / 22.0).clamp(0., 1.);
+					let h = fbm2(wx * 0.055 + 17.3, wz * 0.055 - 11.7, self.params.seed ^ 0x4849_4748, 3);
+					(ramp * 1.15 + (h * 0.5 + 0.35) * 0.85 * ramp) * self.params.relief_amplitude.max(0.)
+				}
+			} else {
+				let h = fbm2(wx * 0.042 + 17.3, wz * 0.042 - 11.7, self.params.seed ^ 0x4849_4748, 3);
+				(h - 0.01) * 4.5 * self.params.relief_amplitude.max(0.)
+			};
 			if elev <= 0. {
 				0
 			} else if elev <= 0.35 {
