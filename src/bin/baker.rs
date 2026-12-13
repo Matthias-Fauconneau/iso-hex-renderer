@@ -1006,7 +1006,8 @@ fn find_alpha_coverage_scale(alphas: &[f32], target_coverage: f32, alpha_ref: f3
 /// `take_max == true` takes 2x2 `max` (for binary foliage mask);
 /// `take_max == false` takes alpha-weighted 2x2 box average (in linear space when `is_srgb == true`),
 /// and when `preserve_alpha_coverage == true` scales each mip's alpha to preserve mip-0 coverage.
-fn build_rgba8_mips(w: usize, h: usize, mut src: Vec<u8>, take_max: bool, is_srgb: bool, preserve_alpha_coverage: bool, max_levels: Option<usize>) -> Vec<(Vec<u8>, u32, u32)> {
+/// When `dilate_passes > 0`, pads `a == 0` texels on each generated mip with adjacent foreground RGB so bilinear filtering and BC7 blocks never bleed black.
+fn build_rgba8_mips(w: usize, h: usize, mut src: Vec<u8>, take_max: bool, is_srgb: bool, preserve_alpha_coverage: bool, dilate_passes: usize, max_levels: Option<usize>) -> Vec<(Vec<u8>, u32, u32)> {
 	let limit = max_levels.unwrap_or(usize::MAX).max(1);
 	let (mut mw, mut mh) = (w, h);
 	let preserve_cov = preserve_alpha_coverage && !take_max;
@@ -1092,6 +1093,9 @@ fn build_rgba8_mips(w: usize, h: usize, mut src: Vec<u8>, take_max: bool, is_srg
 				}
 			}
 		}
+		if dilate_passes > 0 && !take_max {
+			dilate_rgba_rgb(nw, nh, &mut next, dilate_passes);
+		}
 		mips.push((next.clone(), nw as u32, nh as u32));
 		src = next;
 		unscaled_alphas = next_alphas;
@@ -1102,7 +1106,7 @@ fn build_rgba8_mips(w: usize, h: usize, mut src: Vec<u8>, take_max: bool, is_srg
 }
 
 /// Build `max_levels` of 2x2 alpha-weighted box mipmaps for `R16G16B16A16_UNORM` (normals).
-fn build_rgba16_mips(w: usize, h: usize, mut src: Vec<u16>, max_levels: Option<usize>) -> Vec<(Vec<u8>, u32, u32)> {
+fn build_rgba16_mips(w: usize, h: usize, mut src: Vec<u16>, dilate_passes: usize, max_levels: Option<usize>) -> Vec<(Vec<u8>, u32, u32)> {
 	let pack = |buf: &[u16]| -> Vec<u8> {
 		let mut bytes = Vec::with_capacity(buf.len() * 2);
 		for &v in buf {
@@ -1152,7 +1156,11 @@ fn build_rgba16_mips(w: usize, h: usize, mut src: Vec<u16>, max_levels: Option<u
 				}
 			}
 		}
-		mips.push((pack(&next), nw as u32, nh as u32));
+		let mut packed = pack(&next);
+		if dilate_passes > 0 {
+			dilate_rgba16_rgb(nw, nh, &mut packed, dilate_passes);
+		}
+		mips.push((packed, nw as u32, nh as u32));
 		src = next;
 		mw = nw;
 		mh = nh;
@@ -1290,7 +1298,8 @@ fn save_ktx2(raw_bytes: &[u8], width: u32, height: u32, is_rgba16f: bool, output
 			if mode == RenderMode::Normals {
 				dilate_rgba16_rgb(width as usize, height as usize, &mut bytes, 8);
 			}
-			(bytes, ctt::Format::R16G16B16A16_UNORM, ctt::ColorSpace::Linear, ctt::AlphaMode::Straight, width * 8)
+			// Use Premultiplied so ctt passes dilated straight-alpha channels through to BC7 without premultiply/unpremultiply zeroing RGB at a == 0.
+			(bytes, ctt::Format::R16G16B16A16_UNORM, ctt::ColorSpace::Linear, ctt::AlphaMode::Premultiplied, width * 8)
 		}
 	} else {
 		let is_srgb = mode == RenderMode::Albedo;
@@ -1302,7 +1311,8 @@ fn save_ktx2(raw_bytes: &[u8], width: u32, height: u32, is_rgba16f: bool, output
 			bytes,
 			if is_srgb { ctt::Format::R8G8B8A8_SRGB } else { ctt::Format::R8G8B8A8_UNORM },
 			if is_srgb { ctt::ColorSpace::Srgb } else { ctt::ColorSpace::Linear },
-			ctt::AlphaMode::Straight,
+			// Use Premultiplied so ctt passes dilated straight-alpha channels through to BC7 without premultiply/unpremultiply zeroing RGB at a == 0.
+			ctt::AlphaMode::Premultiplied,
 			width * 4,
 		)
 	};
@@ -1337,7 +1347,7 @@ fn save_ktx2(raw_bytes: &[u8], width: u32, height: u32, is_rgba16f: bool, output
 	let generate_mips = ktx2.mipmap && (ktx2.mipmap_modes.is_empty() || ktx2.mipmap_modes.contains(&mode));
 
 	if mode == RenderMode::Foliage {
-		let mips = if generate_mips { build_rgba8_mips(width as usize, height as usize, owned_bytes, true, false, false, ktx2.mipmap_count) } else { vec![(owned_bytes, width, height)] };
+		let mips = if generate_mips { build_rgba8_mips(width as usize, height as usize, owned_bytes, true, false, false, 0, ktx2.mipmap_count) } else { vec![(owned_bytes, width, height)] };
 		let bin_bytes = encode_foliage_bin(&mips);
 		let bin_path = output_path.with_extension("bin");
 		let mut f = OpenOptions::new().write(true).create(true).truncate(true).open(bin_path)?;
@@ -1347,17 +1357,20 @@ fn save_ktx2(raw_bytes: &[u8], width: u32, height: u32, is_rgba16f: bool, output
 
 	let bytes = if generate_mips {
 		let mips = match mode {
-			RenderMode::Albedo => build_rgba8_mips(width as usize, height as usize, owned_bytes, false, true, true, ktx2.mipmap_count),
+			RenderMode::Albedo => build_rgba8_mips(width as usize, height as usize, owned_bytes, false, true, true, 8, ktx2.mipmap_count),
 			RenderMode::WorldY => {
 				let u16s: Vec<u16> = owned_bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
 				build_r16_max_mips(width as usize, height as usize, u16s, ktx2.mipmap_count)
 			},
 			RenderMode::Normals => {
 				let u16s: Vec<u16> = owned_bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-				build_rgba16_mips(width as usize, height as usize, u16s, ktx2.mipmap_count)
+				build_rgba16_mips(width as usize, height as usize, u16s, 8, ktx2.mipmap_count)
 			},
-			RenderMode::Foliage => build_rgba8_mips(width as usize, height as usize, owned_bytes, true, false, false, ktx2.mipmap_count),
-			RenderMode::Shadow | RenderMode::BiomeMask => build_rgba8_mips(width as usize, height as usize, owned_bytes, false, false, false, ktx2.mipmap_count),
+			RenderMode::Foliage => build_rgba8_mips(width as usize, height as usize, owned_bytes, true, false, false, 0, ktx2.mipmap_count),
+			RenderMode::Shadow | RenderMode::BiomeMask => {
+				let dilate = if mode == RenderMode::Shadow { 8 } else { 0 };
+				build_rgba8_mips(width as usize, height as usize, owned_bytes, false, false, false, dilate, ktx2.mipmap_count)
+			},
 		};
 		let surfaces: Vec<ctt::SurfaceRef<'_>> = mips.iter().map(|(data, w, h)| ctt::SurfaceRef { data, width: *w, height: *h, depth: 1, stride: (*w) * (stride / width), slice_stride: 0 }).collect();
 		let ctt_image = ctt::ImageRef { surfaces: vec![surfaces], kind: ctt::TextureKind::Texture2D, desc: ctt::FormatDesc { format, color_space, alpha } };
@@ -2546,12 +2559,30 @@ mod tests {
 				rgba[idx + 3] = 255;
 			}
 		}
-		let mips = build_rgba8_mips(4, 4, rgba, false, true, true, Some(3));
+		let mips = build_rgba8_mips(4, 4, rgba, false, true, true, 0, Some(3));
 		assert_eq!(mips.len(), 3);
 		// Mip 1 (2x2): all 4 texels should be scaled to >= 128 (~0.5 alpha) to preserve 25%+ coverage.
 		assert!(mips[1].0.chunks_exact(4).all(|px| px[3] >= 128));
 		// Mip 2 (1x1): scaled to >= 128 as well.
 		assert!(mips[2].0[3] >= 128);
+	}
+
+	#[test]
+	fn build_rgba8_mips_dilates_transparent_texels_on_sub_mips() {
+		// 4x4 with only (0,0) opaque green; mip 1 (2x2) has (0,0) non-transparent and (1,0),(0,1),(1,1) transparent.
+		let mut rgba = vec![0u8; 4 * 4 * 4];
+		rgba[0] = 80;
+		rgba[1] = 180;
+		rgba[2] = 40;
+		rgba[3] = 255;
+		let mips = build_rgba8_mips(4, 4, rgba, false, true, false, 2, Some(2));
+		assert_eq!(mips.len(), 2);
+		let mip1 = &mips[1].0;
+		// All 3 transparent texels on mip 1 should inherit the foreground RGB rather than staying (0, 0, 0).
+		for idx in 1..4 {
+			assert_eq!(&mip1[idx * 4..idx * 4 + 3], &[80, 180, 40]);
+			assert_eq!(mip1[idx * 4 + 3], 0);
+		}
 	}
 
 	#[test]
